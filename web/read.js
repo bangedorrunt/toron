@@ -309,9 +309,15 @@ export function reads(root, app, move) {
     const out = []
     for (const block of msg.querySelectorAll('.md :is(p, li, h1, h2, h3, h4, h5, h6, td, th)')) {
       if (block.closest('pre, .rolls.rendered') || block.querySelector('p, li')) continue
+      // Formulas are said in words by their aria-label; raw TeX and the drawn math are not read as text.
+      for (const m of block.querySelectorAll('math[aria-label]')) {
+        const range = document.createRange()
+        range.selectNode(m)
+        out.push({ words: m.getAttribute('aria-label').trim(), range })
+      }
       const nodes = [], walk = document.createTreeWalker(block, NodeFilter.SHOW_TEXT)
       let text = ''
-      for (let n; (n = walk.nextNode());) if (!n.parentElement.closest('math, svg')) { nodes.push([text.length, n]); text += n.data }
+      for (let n; (n = walk.nextNode());) if (!n.parentElement.closest('math, svg, .tex .raw')) { nodes.push([text.length, n]); text += n.data }
       const spot = (i, end) => { let k = nodes.length - 1; while (k > 0 && (end ? nodes[k][0] >= i : nodes[k][0] > i)) k--; return [nodes[k][1], i - nodes[k][0]] }
       const cut = globalThis.Intl?.Segmenter ? [...new Intl.Segmenter(undefined, { granularity: 'sentence' }).segment(text)].map(s => [s.index, s.segment]) : [[0, text]]
       for (const [i, words] of cut) {

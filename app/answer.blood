@@ -137,7 +137,7 @@ priv fn before_name(c: Vec<u32>) -> u64 {
     }
     i
 }
-priv fn scalars(s: str) -> Vec<u32> { let out: Vec<u32> = []; for c in s.chars() { let x: u32 = c; out.push(x) }; out }
+pub fn scalars(s: str) -> Vec<u32> { let out: Vec<u32> = []; for c in s.chars() { let x: u32 = c; out.push(x) }; out }
 /// Whether `w` reads as the name of a file with an ending: not a number with a sign or a price, and no word like `.NET`.
 priv fn names_file(w: str) -> bool {
     let c = scalars(w)

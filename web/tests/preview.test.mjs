@@ -52,7 +52,7 @@ test('read aloud skips a hidden markdown preview', () => {
     const el = {
       className: rendered ? 'rolls rendered' : 'md',
       closest(q) { return rendered && q.includes('rendered') ? el : q === 'pre' ? null : null },
-      querySelector: () => null,
+      querySelector: () => null, querySelectorAll: () => [],
     }
     textNode.parentElement = el
     return { el, textNode }

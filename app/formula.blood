@@ -9,7 +9,8 @@ fn formula(tex: str, wide: bool) -> Option<str> {
     let t = Sums { s: scalars(tex), i: 0, bad: false, wide, deep: 0 }
     let inner = t.row("")
     if t.bad || t.i < t.s.len() || inner == "" { return .None }
-    .Some("<math display=\"${if wide { "block" } else { "inline" }}\">$inner</math>")
+    let said = spoken_tex(tex)
+    .Some("<math display=\"${if wide { "block" } else { "inline" }}\" aria-label=\"${escaped(said)}\">$inner</math>")
 }
 
 priv const SIGNS: str = "alpha α beta β gamma γ delta δ epsilon ϵ varepsilon ε zeta ζ eta η theta θ vartheta ϑ iota ι kappa κ lambda λ mu μ nu ν xi ξ pi π varpi ϖ rho ρ varrho ϱ sigma σ varsigma ς tau τ upsilon υ phi ϕ varphi φ chi χ psi ψ omega ω Gamma Γ Delta Δ Theta Θ Lambda Λ Xi Ξ Pi Π Sigma Σ Upsilon Υ Phi Φ Psi Ψ Omega Ω infty ∞ partial ∂ nabla ∇ emptyset ∅ varnothing ∅ ell ℓ hbar ℏ Re ℜ Im ℑ aleph ℵ forall ∀ exists ∃ nexists ∄ angle ∠ triangle △ prime ′ top ⊤ bot ⊥ ldots … dots … cdots ⋯ vdots ⋮ ddots ⋱"
@@ -198,4 +199,109 @@ priv fn Sums.block(mut t: Sums) -> str {
     if t.letters().replace("*", "") != kind { t.bad = true }
     let table = "<mtable>$rows</mtable>"
     if open == "" && close == "" { table } else { "<mrow><mo stretchy=\"true\">$open</mo>$table<mo stretchy=\"true\">$close</mo></mrow>" }
+}
+
+priv fn text_of(c: Vec<u32>) -> str { let out = ""; for x in c { out.push(std.text.from_scalar(x)) }; out }
+
+/// A braced argument of a TeX command, with the place just after it.
+priv fn group(c: Vec<u32>, from: u64) -> (str, u64) {
+    let i = from
+    while i < c.len() && c[i] == 32 || c[i] == 9 || c[i] == 10 { i += 1 }
+    if i >= c.len() || c[i] != '{' { return ("", from) }
+    let start = i + 1
+    let deep = 1u64
+    i = start
+    while i < c.len() && deep > 0 {
+        if c[i] == '{' { deep += 1 }
+        else if c[i] == '}' { deep -= 1 }
+        i += 1
+    }
+    let out = text_of(c[start..i - 1].to_vec())
+    (out, i)
+}
+
+/// English words for the symbols of TeX, as a screen reader says them.
+priv fn name_of(name: str) -> str {
+    match name {
+        "alpha" => "alpha", "beta" => "beta", "gamma" => "gamma", "delta" => "delta",
+        "epsilon" | "varepsilon" => "epsilon", "theta" | "vartheta" => "theta",
+        "lambda" => "lambda", "mu" => "mu", "pi" | "varpi" => "pi", "sigma" | "varsigma" => "sigma",
+        "phi" | "varphi" => "phi", "omega" => "omega",
+        "Gamma" => "capital gamma", "Delta" => "capital delta", "Theta" => "capital theta",
+        "Lambda" => "capital lambda", "Pi" => "capital pi", "Sigma" => "capital sigma",
+        "Phi" => "capital phi", "Omega" => "capital omega",
+        "infty" => "infinity", "partial" => "partial", "nabla" => "del", "emptyset" => "empty set",
+        "sum" => "sum", "prod" => "product", "int" => "integral", "oint" => "contour integral",
+        "lim" => "limit", "sin" => "sine", "cos" => "cosine", "tan" => "tangent",
+        "log" => "log", "ln" => "natural log", "exp" => "exp", "sqrt" => "square root",
+        "cdot" | "times" | "ast" => "times", "div" => "divided by", "pm" => "plus or minus",
+        "leq" | "le" => "less than or equal to", "geq" | "ge" => "greater than or equal to",
+        "neq" | "ne" => "not equal to", "approx" => "approximately", "equiv" => "equivalent to",
+        "to" | "rightarrow" | "gets" => "to", "Rightarrow" | "implies" => "implies",
+        "forall" => "for all", "exists" => "there exists", "in" => "in",
+        "quad" | "qquad" | ", " | ";" | ":" | "!" => ""
+        _ => name.clone(),
+    }
+}
+
+priv fn char_of(c: u32) -> str {
+    match c {
+        '+' => "plus", '-' => "minus", '=' => "equals", '<' => "less than", '>' => "greater than",
+        0x2212 => "minus", 0x00d7 | 0x00b7 | 0x2217 | 0x22c5 => "times",
+        0x00f7 => "divided by", 0x2264 => "less than or equal to", 0x2265 => "greater than or equal to",
+        0x2260 => "not equal to", 0x2248 => "approximately", 0x221e => "infinity",
+        0x2211 => "sum", 0x220f => "product", 0x222b => "integral",
+        0x2192 => "to", 0x21d2 => "implies", 0x2208 => "in", 0x2200 => "for all", 0x2203 => "there exists",
+        0x221a => "square root", 0x00b1 => "plus or minus", 0x2205 => "empty set",
+        0x03b1 => "alpha", 0x03b2 => "beta", 0x03b3 => "gamma", 0x03b4 => "delta",
+        0x03b8 => "theta", 0x03bb => "lambda", 0x03bc => "mu", 0x03c0 => "pi",
+        0x03c3 => "sigma", 0x03c6 => "phi", 0x03c9 => "omega",
+        0x0393 => "capital gamma", 0x0394 => "capital delta", 0x0398 => "capital theta",
+        0x039b => "capital lambda", 0x03a0 => "capital pi", 0x03a3 => "capital sigma",
+        0x03a6 => "capital phi", 0x03a9 => "capital omega",
+        '(' => " open paren ", ')' => " close paren ", '[' => " open bracket ", ']' => " close bracket ",
+        '{' | '}' | '$' | ',' | ';' | ':' | ' ' | 9 | 10 => "",
+        _ => std.text.from_scalar(c),
+    }
+}
+
+/// What Read aloud says for a formula, instead of its raw TeX.
+pub fn spoken_tex(tex: str) -> str {
+    let c = scalars(tex)
+    let out = ""
+    let i: u64 = 0
+    while i < c.len() {
+        let x = c[i]
+        if x == '\\' {
+            let j = i + 1
+            while j < c.len() && ((c[j] >= 'a' && c[j] <= 'z') || (c[j] >= 'A' && c[j] <= 'Z')) { j += 1 }
+            let name = text_of(c[i + 1..j].to_vec())
+            if name == "frac" || name == "dfrac" || name == "tfrac" || name == "cfrac" {
+                let (top, after) = group(c, j)
+                let (bottom, end) = group(c, after)
+                out.push("${spoken_tex(top)} over ${spoken_tex(bottom)} ")
+                i = end
+            } else if name == "sqrt" {
+                let (inside, end) = group(c, j)
+                out.push("square root of ${spoken_tex(inside)} ")
+                i = end
+            } else {
+                out.push(name_of(name))
+                out.push(" ")
+                i = j
+            }
+        } else if x == '^' || x == '_' {
+            out.push(if x == '^' { " to the " } else { " sub " })
+            i += 1
+        } else if x == '{' || x == '}' {
+            i += 1
+        } else {
+            out.push(char_of(x))
+            out.push(" ")
+            i += 1
+        }
+    }
+    let clean = out.trim()
+    while clean.contains("  ") { clean = clean.replace("  ", " ") }
+    clean.replace(" .", ".")
 }

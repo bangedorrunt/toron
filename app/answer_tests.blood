@@ -142,3 +142,11 @@ test "a file chip offers its menu, and opens the diff or the chosen editor" {
     m.on(.Change("src/a.rs"))
     assert m.panel && m.tab == .Changes && m.chose_change == "src/a.rs"
 }
+
+test "a rendered formula carries English words for Read aloud, not raw TeX" {
+    assert spoken_tex("\\frac{a}{b} + x^2") == "a over b plus x to the 2"
+    assert spoken_tex("\\sqrt{x} \\leq \\pi") == "square root of x less than or equal to pi"
+    assert spoken_tex("\\alpha_1 = \\infty") == "alpha sub 1 equals infinity"
+    let m = formula("\\frac{a}{b} + x^2", false) ?? assert false
+    assert m.contains("aria-label=\"a over b plus x to the 2\"")
+}
