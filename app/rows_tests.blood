@@ -122,3 +122,20 @@ test "Space lifts only the chip it is pressed on, and leaving settings ends the 
     m.on(.Go(.Thread { room: "1", ask: 0 }))
     assert m.row_lift == ""
 }
+
+fn row_markup(n: Node) -> str {
+    match n {
+        .Text(s) => s.clone()
+        .El(e) => {
+            let attrs = std.text.join(["$k=\"$v\"" for (k, v) in e.attrs], " ")
+            let head = if attrs == "" { "<${e.tag}>" } else { "<${e.tag} $attrs>" }
+            "$head${std.text.join([row_markup(k) for k in e.kids], "")}</${e.tag}>"
+        }
+    }
+}
+
+test "with untouched settings a row's markup is what main drew" {
+    let m = some_threads(["One"])?
+    let h = card(m, m.rooms[0], [0], .Done, "", std.Set.new<str>())
+    assert row_markup(h) == "<div class=\"swipe\" data-row=\"\"><div class=\"acts\"><button class=\"tool\" aria-label=\"Put away\" title=\"Put away\"><i class=\"i\" icon=\"archive\" aria-hidden=\"true\"></i></button></div><button class=\"card on\"><div class=\"top-of\"><span class=\"sq\" style=\"--h:223\">LA</span><span class=\"grow cut\">lantern</span><span class=\"st ok\"><i class=\"i\" icon=\"circle-check\" aria-hidden=\"true\"></i>Done</span></div><div class=\"t cut\">One</div><div class=\"below\"><span class=\"face s\" style=\"--h:1\">A</span><span class=\"cut\">ada</span><span class=\"grow\"></span></div></button></div>"
+}

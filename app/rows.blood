@@ -145,32 +145,49 @@ pub fn row_space(l: RowLayout) -> (RowLayout, str) {
 }
 
 /// One loop over the lanes, one `row_part`, used by the list and by the settings preview.
-pub fn row_body(m: Model, l: RowLayout, s: RowSample, stand: Node, unsent: Node) -> Vec<Node> {
+pub fn row_body(m: Model, l: RowLayout, move s: RowSample, stand: Node, unsent: Node) -> Vec<Node> {
+    let layout = l.clone()
+    let sample = s
     let kids: Vec<Node> = []
-    for (lane, _) in LANES {
-        if lane == "hidden" { continue }
-        let row: Vec<Node> = []
-        for t in l.lane(lane.clone()) { row.push(row_part(m, t, s.clone())) }
-        if lane == "top" {
-            if s.pin { row.push(icon("pin")) }
-            row.push(stand.clone())
-        }
-        if !row.is_empty() { kids.push(el("div", if lane == "top" { "top-of" } else if lane == "middle" { "mid-of" } else { "below" }, row)) }
-        if lane == "middle" && unsent is .El(_) { kids.push(unsent.clone()) }
+    let top: Vec<Node> = []
+    for t in layout.top {
+        let tok: RowToken = t.clone()
+        let sam: RowSample = sample.clone()
+        for n in row_part(m, move tok, move sam) { top.push(n.clone()) }
     }
+    if s.pin { top.push(icon("pin")) }
+    top.push(stand.clone())
+    kids.push(el("div", "top-of", top))
+    for t in layout.middle {
+        let tok: RowToken = t.clone()
+        let sam: RowSample = sample.clone()
+        for n in row_part(m, move tok, move sam) { kids.push(n.clone()) }
+    }
+    if unsent is .El(_) { kids.push(unsent.clone()) }
+    let below: Vec<Node> = []
+    let bottom = layout.bottom
+    let spaced = bottom.any({ t => t.id == "space" })
+    for t in bottom {
+        if t.id == "machine" && !below.is_empty() && !spaced { below.push(words("span", "grow", "")) }
+        let tok: RowToken = t.clone()
+        let sam: RowSample = sample.clone()
+        for n in row_part(m, move tok, move sam) { below.push(n.clone()) }
+    }
+    if !below.is_empty() { kids.push(el("div", "below", below)) }
     kids
 }
 
-fn row_part(m: Model, t: RowToken, s: RowSample) -> Node {
+/// The nodes one part gives, the way main drew them: a badge and its name side by side, no extra span.
+fn row_part(m: view Model, move t: RowToken, move s: RowSample) -> Vec<Node> {
     match t.id {
-        "title" => words("div", if t.form == "wrap" { "t wrap" } else { "t cut" }, s.title.clone())
-        "project" => if t.form == "compact" { el("span", "grow", [badge_of(m, s.hub.clone(), s.id, s.project.clone())]) } else { el("span", "grow cut", [badge_of(m, s.hub.clone(), s.id, s.project.clone()), words("span", "", s.project.clone())]) }
-        "age" => words("span", "num", s.age.clone())
-        "captain" => el("span", "grow", [face(s.captain.clone(), "s"), words("span", "cut", if s.captain == "" { "no captain any more" } else { s.captain.clone() })])
-        "model" => words("span", "cut faint", s.model.clone())
-        "changes" => if s.plus + s.minus > 0 { lines_of(s.plus, s.minus) } else { text("") }
-        "machine" => words("span", "cut", s.machine.clone())
-        _ => words("span", "grow", "")
+        "title" => [words("div", if t.form == "wrap" { "t wrap" } else { "t cut" }, s.title.clone())]
+        "project" => if t.form == "compact" { [el("span", "grow", [badge_of(m, s.hub.clone(), s.id, s.project.clone())])] } else { [badge_of(m, s.hub.clone(), s.id, s.project.clone()), words("span", "grow cut", s.project.clone())] }
+        "age" => [words("span", "num", s.age.clone())]
+        "captain" => [face(s.captain.clone(), "s"), words("span", "cut", if s.captain == "" { "no captain any more" } else { s.captain.clone() })]
+        "model" => if s.model != "" { [words("span", "cut faint", s.model.clone())] } else { [] }
+        "changes" => if s.plus + s.minus > 0 { [lines_of(s.plus, s.minus)] } else { [] }
+        "machine" => if s.machine != "" { [words("span", "cut", s.machine.clone())] } else { [] }
+        _ => [words("span", "grow", "")]
     }
 }
 

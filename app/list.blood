@@ -616,7 +616,7 @@ priv fn card(m: Model, r: Room, t: Vec<u64>, how: How, mark: str, chosen: std.Se
         pin: note.pin
     }
     let unsent_node = if unsent != "" { el("div", "unsent", [icon("pencil"), words("span", "grow cut", unsent)]) } else { text("") }
-    let kids = row_body(m, l, sample, stand, unsent_node)
+    let kids = row_body(m, l, sample.clone(), stand, unsent_node)
     let on: Vec<(str, Msg)> = [
         ("click", if m.choosing { .Choose { place: place.clone(), range: false } } else { .Go(place.clone()) })
         ("mod+click", .Choose { place: place.clone(), range: false })
