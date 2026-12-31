@@ -52,6 +52,25 @@ const pieces = {
     }
   },
   async tests() { const { isTestChangedFile: f } = await of('packages/shared/src/changedFileKind.ts'); return path => f(path) ? 'test' : '' },
+  async found() {
+    const pkg = readdirSync(`${root}/node_modules/.pnpm`).find(n => n.startsWith('@pierre+diffs@'))
+    const { searchDocument } = await of(`node_modules/.pnpm/${pkg}/node_modules/@pierre/diffs/dist/search/index.js`)
+    return (text, pat, exact, word, pattern) => {
+      const lines = text.split('\n'), starts = []
+      let at = 0
+      for (const l of lines) { starts.push(at); at += l.length + 1 }
+      const doc = {
+        lineCount: lines.length,
+        getLineText: i => lines[i],
+        getLineStartOffset: i => starts[i],
+        textLength: text.length,
+        charAt: o => (o < 0 || o >= text.length ? '' : text[o]),
+      }
+      return searchDocument(doc, { text: pat, regex: pattern === 'yes', wholeWord: word === 'yes', caseSensitive: exact === 'yes' })
+        .map(([a, b]) => `${Buffer.byteLength(text.slice(0, a), 'utf8')}+${Buffer.byteLength(text.slice(0, b), 'utf8') - Buffer.byteLength(text.slice(0, a), 'utf8')}`)
+        .join(' ')
+    }
+  },
   // Each part as it comes, with time enough in between that nothing is held back for coming too soon.
   async written() {
     const { makeAssistantStreamingFilter: f } = await of('apps/server/src/orchestration-v2/assistantStreaming.ts')

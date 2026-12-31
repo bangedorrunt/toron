@@ -216,16 +216,16 @@ test "a very long paste becomes a file, and a short one stays words" { provide {
     defer { b.close() }
     b.press(named("New thread"))?
     b.waits("document.querySelector('.comp textarea')")?
-    assert b.js(paste(20))? == "words" && b.js(paste(5999))? == "words"
+    assert b.js(paste(20))? == "words" && b.js(paste(32767))? == "words"
     let _ = b.js("window.keeps = 1500")?
-    assert b.js(paste(6000))? == "file"
+    assert b.js(paste(32768))? == "file"
     b.waits("document.querySelector('.clip')?.innerText.includes('pasted.txt')")?
     let _ = b.js("window.keeps = 1")?
-    b.waits("!document.querySelector('.clip') && document.querySelector('.comp textarea').value.includes('pasted.txt')")?
+    b.waits("!document.querySelector('.clip [data-halt]') && [...document.querySelectorAll('.clip')].some(n => n.innerText.includes('pasted.txt'))")?
 } }
 
 /// Pastes so many words into the message box, and says what became of them.
-priv fn paste(n: u64) -> str { "const f = document.querySelector('.comp textarea'), d = new DataTransfer(); d.setData('text/plain', 'word '.repeat($n)); const e = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: d }); f.focus(); return f.dispatchEvent(e) ? 'words' : 'file'" }
+priv fn paste(n: u64) -> str { "const f = document.querySelector('.comp textarea'), d = new DataTransfer(); d.setData('text/plain', 'x'.repeat($n)); const e = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: d }); f.focus(); return f.dispatchEvent(e) ? 'words' : 'file'" }
 
 priv const CONTROL: str = "\u{E009}"
 priv const ROWS: str = "[...document.querySelectorAll('.thrs .t')].map(e => e.innerText).join('|')"
@@ -234,22 +234,34 @@ test "a row of the list has its menu under the other button of the mouse, or und
     for (size, phone) in [(PHONE, true), (DESK, false)] {
         let b = Browser.filled(size.0, size.1, phone)?
         defer { b.close() }
-        let _ = b.js("window.badges = []; navigator.setAppBadge = n => { window.badges.push(n); return Promise.resolve() }")?
         b.asks(thread("Limit public search"))?
         b.waits("document.querySelector('.menu')?.innerText.includes('Put away')")?
         // The menu opens near the row it came from, and the count stands on the tab and badge.
-        assert b.js("const m = document.querySelector('.menu').getBoundingClientRect(), r = ${thread("Limit public search")}.getBoundingClientRect(); return Math.abs(m.left - r.left) < 80 && Math.abs(m.top - r.top) < 260")? == "true"
+        if phone {
+            assert b.measured("const m = document.querySelector('.menu').getBoundingClientRect(), r = ${thread("Limit public search")}.getBoundingClientRect(); const near = Math.abs(m.top - r.top) < Math.abs(m.bottom - r.top) ? m.top : m.bottom; return near > r.top - 10 && near < r.bottom + 10")? == "true"
+        } else {
+            assert b.measured("const m = document.querySelector('.menu').getBoundingClientRect(), r = ${thread("Limit public search")}.getBoundingClientRect(); return m.left >= r.left - 1 && m.left <= r.right + 1 && ((m.top > r.top - 10 && m.top < r.bottom + 10) || (m.bottom > r.top - 10 && m.bottom < r.bottom + 10))")? == "true"
+        }
         assert b.js("return document.title.startsWith('(') && document.title.endsWith(') toron') && Number(document.title.slice(1).split(')')[0]) > 0")? == "true"
         b.picture("menu-row")?
         // It opened nothing else, and what it does is done to that row.
         assert b.is("!document.querySelector('.chat')")?
         b.press(named("Put away"))?
-        assert b.js("return window.badges.some(n => n >= 0)")? == "true"
         b.waits("!${thread("Limit public search")} && document.querySelector('.undone')")?
         b.picture("undone")?
         b.press(named("Take it back"))?
         b.waits("!!${thread("Limit public search")}")?
     }
+} }
+
+test "the tab title and the app badge count down when you answer something" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    let _ = b.js("window.badges = []; navigator.setAppBadge = n => { window.badges.push(n); return Promise.resolve() }")?
+    let first = b.js("return Number(document.title.slice(1).split(')')[0])")?
+    b.opens("Move the nightly job")?
+    b.press("[...document.querySelectorAll('.page button')].find(e => e.innerText.includes('Run them now'))")?
+    b.waits("window.badges.length > 0 && window.badges.at(-1) === Number(document.title.slice(1).split(')')[0]) && Number(document.title.slice(1).split(')')[0]) < $first")?
 } }
 
 test "several rows are chosen with a finger, and put away together" { provide { std.sys.Host } {
@@ -320,49 +332,42 @@ test "PageUp and PageDown take one page on a tap, keep going when held, and leav
     defer { b.close() }
     b.opens("Notes from the offline work")?
     // The example's long thread has room above and below; put the caret in the empty field and watch whether our key takes PageDown.
-    let setup = "const c = document.querySelector('.chat'); window.took = []; addEventListener('keydown', ev => { if (ev.key === 'PageDown' || ev.key === 'PageUp') window.took.push(ev.defaultPrevented) }); const box = document.querySelector('.comp textarea'); box.value = ''; box.focus({ preventScroll: true }); const max = c.scrollHeight - c.clientHeight; c.scrollTop = Math.floor(max / 2); return [Math.round(c.scrollTop), Math.round(max), Math.round(Math.max(0, c.getBoundingClientRect().height - 36 - (document.querySelector('.comp')?.getBoundingClientRect().height ?? 0))), document.activeElement === box].join()"
+    let setup = "const c = document.querySelector('.chat'); window.took = []; addEventListener('keydown', ev => { if (ev.key === 'PageUp') window.at_up = Math.round(c.scrollTop); if (ev.key === 'PageDown' || ev.key === 'PageUp') window.took.push(ev.defaultPrevented) }); const box = document.querySelector('.comp textarea'); box.value = ''; box.focus({ preventScroll: true }); const max = c.scrollHeight - c.clientHeight; c.scrollTop = Math.floor(max / 2); return [Math.round(c.scrollTop), Math.round(max), Math.round(Math.max(0, c.getBoundingClientRect().height - 36 - (document.querySelector('.comp')?.getBoundingClientRect().height ?? 0))), document.activeElement === box].join()"
     let setup_got = b.js(setup)?.split(",")
     let nums = rounds(std.text.join(setup_got[..3].to_vec(), ","), 3)?
     let before = nums[0]
     let max = nums[1]
     let page = nums[2]
     assert if setup_got[3] == "true" && max > page * 12 && before > page * 4 && max - before > page * 6 { "ok" } else { "setup: before $before, max $max, page $page, focus ${setup_got[3]}" } == "ok"
+    let chat = "document.querySelector('.chat')"
     let measure = "return [Math.round(document.querySelector('.chat').scrollTop), window.took.join(), window.took.every(x => x === true)].join()"
-    // A tap with keyup after 80 ms finishes exactly one page, 700 ms later too.
+    // A tap with keyup after 80 ms finishes exactly one page, and stays there.
     b.key_for("\u{E00F}", 80)?
-    std.time.sleep(std.time.millis(700))
+    let one = b.calm(chat)?
     let got = b.js(measure)?.split(",")
-    let one = rounds(got[0], 1)?[0]
     assert if (one - before - page).abs() <= 2 && got[2] == "true" { "ok" } else { "tap ${before} -> $one, page $page, took ${got[1]} (${got[2]})" } == "ok"
     // Two taps 100 ms apart take two pages.
     b.key_for("\u{E00F}", 80)?
     std.time.sleep(std.time.millis(20))
     b.key_for("\u{E00F}", 80)?
-    std.time.sleep(std.time.millis(700))
-    let taps = rounds(b.js(measure)?.split(",")[0], 1)?[0]
+    let taps = b.calm(chat)?
     assert if (taps - one - page * 2).abs() <= 2 { "ok" } else { "two taps $one -> $taps, page $page" } == "ok"
     // A tap of 200 ms is still one page, not more.
     b.key_for("\u{E00F}", 200)?
-    std.time.sleep(std.time.millis(700))
-    let two = rounds(b.js(measure)?.split(",")[0], 1)?[0]
+    let two = b.calm(chat)?
     assert if (two - taps - page).abs() <= 2 { "ok" } else { "200 ms tap $taps -> $two, page $page" } == "ok"
-    // A hold of 700 ms goes further, and stands still 100 ms after the release.
-    b.key_for("\u{E00F}", 700)?
-    std.time.sleep(std.time.millis(100))
-    let held = rounds(b.js(measure)?.split(",")[0], 1)?[0]
-    std.time.sleep(std.time.millis(100))
-    let still = rounds(b.js(measure)?.split(",")[0], 1)?[0]
-    assert if held > two + page && still == held { "ok" } else { "hold $two -> $held, still $still, page $page" } == "ok"
+    // A hold of 1500 ms goes more than one page further, and stays there once calm after the release.
+    b.key_for("\u{E00F}", 1500)?
+    let still = b.calm(chat)?
+    assert if still > two + page { "ok" } else { "hold $two -> $still, page $page" } == "ok"
     // Pressing the other key while one is held takes over from it.
     b.key_switch("\u{E00F}", "\u{E00E}", 500)?
-    std.time.sleep(std.time.millis(250))
-    let switched = rounds(b.js(measure)?.split(",")[0], 1)?[0]
-    std.time.sleep(std.time.millis(450))
-    let settled = rounds(b.js(measure)?.split(",")[0], 1)?[0]
+    let switched = b.calm(chat)?
     let took = b.js("return window.took.join()")?
-    assert if switched < still - 2 && still - switched <= page + 4 && settled == switched { "ok" } else { "switch from $still to $switched, settled $settled, page $page, took $took" } == "ok"
+    let at_up = rounds(b.js("return window.at_up")?, 1)?[0]
+    assert if (at_up > still || at_up >= max - 2) && (at_up - switched - page).abs() <= 2 { "ok" } else { "switch from $still (PageUp at $at_up) to $switched, page $page, took $took" } == "ok"
     // A long message box, a side with changes and an open dialog keep their own PageUp.
-    let script = "const t = document.querySelector('.comp textarea'), key = n => new KeyboardEvent('keydown', { key: n, bubbles: true, cancelable: true }); t.value = Array.from({length: 40}, (_, i) => 'line ' + i).join('\\n'); const inBox = key('PageUp'); t.dispatchEvent(inBox); const boxOwn = !inBox.defaultPrevented; t.value = ''; const side = document.createElement('button'); side.className = 'beside'; document.querySelector('.app').append(side); const inSide = key('PageUp'); side.dispatchEvent(inSide); const sideOwn = !inSide.defaultPrevented; side.remove(); const veil = document.createElement('div'); veil.className = 'veil'; document.body.append(veil); const inDlg = key('PageUp'); window.dispatchEvent(inDlg); const dlgOwn = !inDlg.defaultPrevented; veil.remove(); return [boxOwn, sideOwn, dlgOwn].join()"
+    let script = "const t = document.querySelector('.comp textarea'), key = n => new KeyboardEvent('keydown', { key: n, bubbles: true, cancelable: true }); t.value = Array.from({length: 40}, (_, i) => 'line ' + i).join('\\n'); t.focus(); const inBox = key('PageUp'); t.dispatchEvent(inBox); const boxOwn = !inBox.defaultPrevented; t.value = ''; const side = document.createElement('button'); side.className = 'beside'; document.querySelector('.app').append(side); side.focus(); const inSide = key('PageUp'); side.dispatchEvent(inSide); const sideOwn = !inSide.defaultPrevented; side.remove(); const veil = document.createElement('div'); veil.className = 'veil'; document.querySelector('.app').append(veil); const dlg = document.createElement('input'); veil.append(dlg); dlg.focus(); const inDlg = key('PageUp'); dlg.dispatchEvent(inDlg); const dlgOwn = !inDlg.defaultPrevented; veil.remove(); return [boxOwn, sideOwn, dlgOwn].join()"
     assert b.js(script)? == "true,true,true"
 } }
 
@@ -405,7 +410,8 @@ test "words are found in a thread, what is marked is quoted with a remark, and y
     b.waits("document.querySelector('.within').innerText !== ${std.json.encode(first)} && (r => r.top > 0 && r.bottom < innerHeight)(document.querySelector('mark.on').getBoundingClientRect())")?
     b.types("\u{E00C}")?
     b.waits("!document.querySelector('.within') && !document.querySelector('mark')")?
-    // What is marked has a bar, and goes along with a remark.
+    // What is marked has a bar, and goes along with a remark; the glide to the last match must be over first.
+    let _ = b.calm("document.querySelector('.chat')")?
     let words = b.js(MARKS)?
     b.waits("document.querySelector('.marks')")?
     b.picture("marked")?
@@ -444,6 +450,35 @@ test "a thread opens where you left it, and a button leads to its end" { provide
         b.waits("Math.abs($chat.scrollTop - 40) < 30")?
         b.press("document.querySelector('.tail')")?
         b.waits("$chat.scrollHeight - $chat.scrollTop - $chat.clientHeight < 30 && !document.querySelector('.tail.up')")?
+    }
+} }
+
+test "the arrow to the end and the last line stay clear of the line above the box and a tall message" { provide { std.sys.Host } {
+    let free = "const t = document.querySelector('.tail').getBoundingClientRect(), c = document.querySelector('.compose').getBoundingClientRect(); const at = document.elementFromPoint(t.left + t.width / 2, t.top + t.height / 2); return !!at?.closest('.tail') && t.bottom <= c.top - 1"
+    let still = "(() => { const t = document.querySelector('.tail'); if (!t?.classList.contains('up')) return false; const now = t.getBoundingClientRect().bottom; const held = window.tail_bottom; window.tail_bottom = now; return held !== undefined && Math.abs(now - held) < 0.5 })()"
+    for (size, phone) in [(PHONE, true), (DESK, false)] {
+        let b = Browser.filled(size.0, size.1, phone)?
+        defer { b.close() }
+        b.opens("Queue edits made")?
+        // The subscriptions line stands above the box; the arrow must not lie under it.
+        b.waits("document.querySelector('.compose-banner')")?
+        let _ = b.js("document.querySelector('.chat').scrollTop = 40")?
+        b.waits("document.querySelector('.tail.up')")?
+        let _ = b.js("delete window.tail_bottom")?
+        b.waits(still)?
+        b.waits("(() => { $free })()")?
+        // At the end, the thread's last words finish above the box rather than behind it.
+        b.press("document.querySelector('.tail')")?
+        b.waits("!document.querySelector('.tail.up')")?
+        assert b.measured("const last = [...document.querySelectorAll('.chat .say')].pop()?.getBoundingClientRect(), c = document.querySelector('.compose').getBoundingClientRect(); return !last || last.bottom <= c.top + 1")? == "true"
+        // Six lines in the field grow it: the arrow stays free above the whole box.
+        let _ = b.js("const f = document.querySelector('.comp textarea'); f.value = 'one\\ntwo\\nthree\\nfour\\nfive\\nsix'; f.dispatchEvent(new Event('input', { bubbles: true }))")?
+        b.waits("parseFloat(document.querySelector('.comp textarea').style.height) > 100")?
+        let _ = b.js("document.querySelector('.chat').scrollTop = 40")?
+        b.waits("document.querySelector('.tail.up')")?
+        let _ = b.js("delete window.tail_bottom")?
+        b.waits(still)?
+        b.waits("(() => { $free })()")?
     }
 } }
 
@@ -530,17 +565,19 @@ test "a file shows how far it is, goes along with what you say, and falls on a t
     let _ = b.js(falls("other.txt", thread("Move the nightly job")))?
     b.waits("document.querySelector('.clip')?.innerText.includes('other.txt') && document.querySelector('.page').innerText.includes('Move the nightly job')")?
     b.picture("file-there")?
+    // In an answer box an uploaded file stays a chip until the answer is sent; only the upload ends.
+    b.waits("!document.querySelector('.clip [data-halt]') && [...document.querySelectorAll('.clip')].some(n => n.innerText.includes('other.txt'))")?
     // A picked file and a pasted file go up the same way.
     let _ = b.js("window.keeps = 1500")?
     let _ = b.js("const real = HTMLInputElement.prototype.click; HTMLInputElement.prototype.click = function() { if (this.type === 'file') { const d = new DataTransfer(); d.items.add(new File(['p'], 'picked.txt')); this.files = d.files; this.dispatchEvent(new Event('change', { bubbles: true })) } else real.call(this) }; document.querySelector('[data-attach]').click(); HTMLInputElement.prototype.click = real")?
-    b.waits("document.querySelector('.clip')?.innerText.includes('picked.txt')")?
+    b.waits("[...document.querySelectorAll('.clip')].some(n => n.innerText.includes('picked.txt'))")?
     let _ = b.js("window.keeps = 1")?
-    b.waits("!document.querySelector('.clip')")?
+    b.waits("!document.querySelector('.clip [data-halt]')")?
     let _ = b.js("window.keeps = 1500")?
     let _ = b.js("const d = new DataTransfer(); d.items.add(new File(['c'], 'clip.txt')); document.querySelector('.comp textarea').dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: d }))")?
-    b.waits("document.querySelector('.clip')?.innerText.includes('clip.txt')")?
+    b.waits("[...document.querySelectorAll('.clip')].some(n => n.innerText.includes('clip.txt'))")?
     let _ = b.js("window.keeps = 1")?
-    b.waits("!document.querySelector('.clip') && document.querySelector('.comp textarea').value.includes('clip.txt')")?
+    b.waits("!document.querySelector('.clip [data-halt]') && [...document.querySelectorAll('.clip')].some(n => n.innerText.includes('clip.txt'))")?
 } }
 
 test "a link brings words for a new thread, and the numbers of the threads show while the key is held" { provide { std.sys.Host } {
@@ -552,7 +589,7 @@ test "a link brings words for a new thread, and the numbers of the threads show 
     b.press(named("New thread"))?
     b.waits("document.querySelector('.comp textarea')")?
     assert b.js("const d = new DataTransfer(); d.setData('text/plain', location.origin + location.pathname + '#thread=1/0'); const f = document.querySelector('.comp textarea'); f.focus(); return f.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: d }))")? == "false"
-    b.waits("document.querySelector('.comp textarea').value.startsWith('ask 0')")?
+    b.waits("document.querySelector('.comp textarea').value.includes('Look at the tests ask 0') && !document.querySelector('.comp textarea').value.includes('testsask')")?
     let _ = b.js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Control', ctrlKey: true, bubbles: true }))")?
     b.waits("document.querySelectorAll('.card .jump').length > 2")?
     b.picture("numbers")?
@@ -715,6 +752,10 @@ test "it looks as you want it: a theme that you bring, a picture behind it, and 
     b.press(thread("Limit public search"))?
     b.waits("document.querySelector('.chat')")?
     b.looks("pictured", mut wrong)?
+    // F6 leaves the field even while you write in it.
+    let _ = b.js("document.querySelector('.comp textarea')?.focus()")?
+    b.types("\u{E036}")?
+    b.waits("!document.activeElement.matches('textarea')")?
     // F6 goes through the list, the thread and the field, and round.
     let was = b.js("return document.activeElement.className + document.activeElement.tagName")?
     b.types("\u{E036}")?
@@ -744,9 +785,9 @@ test "what it took is read by day and by hour, what a machine keeps is cleared, 
     b.waits("document.querySelectorAll('.cols .tcol').length === 30")?
     b.looks("took-days", mut wrong)?
     // Every column lies on the same line, and the highest fills its place.
-    assert b.js("const a = [...document.querySelectorAll('.cols .tcol')].map(e => e.getBoundingClientRect()); const low = Math.round(a[0].bottom); return a.every(r => Math.round(r.bottom) === low)")? == "true"
+    assert b.measured("const a = [...document.querySelectorAll('.cols .tcol')].map(e => e.getBoundingClientRect()); const low = Math.round(a[0].bottom); return a.every(r => Math.round(r.bottom) === low)")? == "true"
     // And no column goes over the line that says how high they go.
-    assert b.js("const top = document.querySelector('.took-most').getBoundingClientRect().bottom; return Math.min(...[...document.querySelectorAll('.cols .tcol i')].map(e => e.getBoundingClientRect().top)) >= top - 1")? == "true"
+    assert b.measured("const top = document.querySelector('.took-most').getBoundingClientRect().bottom; return Math.min(...[...document.querySelectorAll('.cols .tcol i')].map(e => e.getBoundingClientRect().top)) >= top - 1")? == "true"
     b.press("[...document.querySelectorAll('.cols .tcol')].findLast(e => e.querySelector('i')?.getBoundingClientRect().height > 4)")?
     b.looks("took-one-day", mut wrong)?
     b.types("t")?
@@ -786,7 +827,7 @@ test "an answer draws: a diagram that can be large, and a small page that works 
         let _ = b.js("document.querySelector('.md .dia').scrollIntoView({ block: 'start', behavior: 'instant' })")?
         let wrong: Vec<str> = []
         b.looks("drawn", mut wrong)?
-        assert wrong == []
+        if wrong != [] { b.stops(std.text.join(wrong, "\n"))? }
         if !phone { b.rests("document.querySelector('.md .shown .cap')")? }
         b.press("document.querySelector('.md .shown [data-do=whole]')")?
         b.waits("document.querySelector('.big iframe')?.getBoundingClientRect().height > 300")?
@@ -873,7 +914,7 @@ test "what is in an answer can be used: code copied, broken or run, a table in a
         let _ = b.js("document.querySelector('.md .tbl').scrollIntoView({ block: 'center', behavior: 'instant' })")?
         let wrong: Vec<str> = []
         b.looks(if phone { "answer-phone" } else { "answer" }, mut wrong)?
-        assert wrong == []
+        if wrong != [] { b.stops(std.text.join(wrong, "\n"))? }
         assert b.js("return [...document.querySelectorAll('.md .tbl tr')].map(r => getComputedStyle(r.children[1]).textAlign).join()")? == "right,right,right"
         // Its marks go along.
         let marks = b.js(copied("[...document.querySelectorAll('.md .tbl')].pop()", "[...document.querySelectorAll('.md .tbl')].pop()"))?
@@ -922,35 +963,100 @@ test "what is in an answer can be used: code copied, broken or run, a table in a
     b.picture("run")?
 } }
 
+test "closing the panel gives the focus back to where it came from" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    let button = named("Crew, changes, mail")
+    // The first button in `.tabs` is the phone-only Back button; on a desk press the Crew tab itself.
+    let tab = named("Crew")
+    b.opens("Limit public search")?
+    b.press(button)?
+    b.waits("document.querySelector('.beside .tabs')")?
+    b.press(tab)?
+    b.waits("document.activeElement === $tab")?
+    // Close with the x: focus goes back to the button that opened it.
+    b.press("document.querySelector('.beside [aria-label=Close]')")?
+    b.waits("!document.querySelector('.beside .tabs') && document.activeElement === $button")?
+    // Open again, step into a tab, close with Escape: focus goes back to the button.
+    b.press(button)?
+    b.waits("document.querySelector('.beside .tabs')")?
+    b.press(tab)?
+    b.types("\u{E00C}")?
+    b.waits("!document.querySelector('.beside .tabs') && document.activeElement === $button")?
+    // Closing while you write in the box leaves the focus in the box.
+    let box = "document.querySelector('.comp textarea')"
+    b.press(box)?
+    b.types("a word")?
+    b.waits("document.activeElement === $box")?
+    b.press(button)?
+    b.waits("document.querySelector('.beside .tabs')")?
+    b.press(box)?
+    b.types(" more")?
+    b.press("document.querySelector('.beside [aria-label=Close]')")?
+    b.waits("!document.querySelector('.beside .tabs') && document.activeElement === $box")?
+} }
 test "what is left of your subscriptions stands plainly on a desk and a phone" { provide { std.sys.Host } {
-    for (size, phone) in [(DESK, false), (PHONE, true)] {
-        let b = Browser.filled(size.0, size.1, phone)?
-        defer { b.close() }
-        b.opens("Limit public search")?
-        // Nothing from a harness's own account, workspace or error text is ever on the page.
-        assert b.js("return document.body.innerText.includes('sk-demo') || document.body.innerText.includes('example.com') || document.body.innerText.includes('@')")? == "false"
-        // Beside the thread: named harnesses, bars and reset times; Pi is not spoken of here,
-        // and OpenCode's 12% says nothing at the box.
-        b.waits("document.querySelector('.det')?.innerText.includes('Claude Code') && document.querySelector('.det')?.innerText.includes('OpenCode') && document.querySelector('.det')?.innerText.includes('Session: 62% used') && document.querySelector('.det')?.innerText.includes('Go session: 12% used') && !document.querySelector('.det')?.innerText.includes('no subscription limits here') && !document.querySelector('.compose-banner')")?
-        assert b.js("return document.querySelector('.det').innerText.includes('resets in') && document.querySelector('.det').innerText.includes('Look again at what is left')")? == "true"
-        let wrong: Vec<str> = []
-        b.looks("limits-beside", mut wrong)?
-        // "Look again" brings the little newer ones.
-        b.press("[...document.querySelectorAll('.det .row')].find(e => e.innerText.includes('Look again at what is left'))")?
-        b.waits("document.querySelector('.det')?.innerText.includes('Session: 65% used')")?
-        b.press(named("What it took"))?
-        b.waits("document.querySelector('.took-limits')?.innerText.includes('Weekly: 92% used') && document.querySelector('.took-limits')?.innerText.includes('Pi: This harness has no subscription limits here.')")?
-        b.looks("limits-usage", mut wrong)?
-        b.press(BACK)?
-        // A Claude Code thread says its own 92% at the box, with a button and a way to put it away.
-        b.opens("Queue edits made offline")?
-        b.waits("document.querySelector('.compose-banner')?.innerText.includes('Claude Code · Weekly: 92% used') && document.querySelector('.compose-banner button[aria-label=\"Put this away\"]')")?
-        b.looks("limits-box", mut wrong)?
-        b.press(named("Put this away"))?
-        b.waits("!document.querySelector('.compose-banner')")?
-        b.looks("limits-${if phone { "phone" } else { "desk" }}", mut wrong)?
-        assert wrong == []
+    let wrong: Vec<str> = []
+    let shown = "document.querySelector('[aria-label=\"What is left of your subscriptions\"]')"
+    let aligned = "const a = document.querySelector('.compose-banner').getBoundingClientRect(), c = document.querySelector('.compose .comp').getBoundingClientRect(); return Math.abs(a.left - c.left) < 2 && Math.abs(a.right - c.right) < 2"
+    let tick = "const n = document.querySelector(\".took-limits .meter .pace\"), p = n?.getBoundingClientRect(), at = p && document.elementFromPoint(p.left + p.width / 2, p.top + p.height / 2), over = at && !at.classList.contains(\"pace\") ? (at.getAttribute(\"aria-label\") || at.className || at.tagName) : \"\"; if (!p) return \"no pace\"; if (p.width >= 1 && p.height >= 3 && at?.classList.contains(\"pace\")) return \"true\"; return \"pace \" + Math.round(p.left) + \",\" + Math.round(p.top) + \" \" + Math.round(p.width) + \"x\" + Math.round(p.height) + \" view \" + innerWidth + \"x\" + innerHeight + \" over \" + (over || \"nothing\") + \" out \" + (p.top < 0 || p.bottom > innerHeight)"
+    let bar = "const m = document.querySelector('.took-limits .limits-bar .meter'), track = m?.querySelector('.track'), f = track?.querySelector('i'), t = document.querySelector('.took-limits .limits-bar .grow div')?.innerText ?? ''; const pct = +(t.match(/(\\d+)% (used|left)/)?.[1] ?? 0), w = track?.getBoundingClientRect().width ?? 0; return w >= 60 && Math.abs(f.getBoundingClientRect().width - w * pct / 100) <= 2"
+
+    // On a desk the bars stand beside the thread, and "Look again" stands there too.
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    b.press(named("Settings"))?
+    b.waits(shown)?
+    if b.js("return $shown.getAttribute('aria-checked')")? == "false" {
+        b.press(shown)?
+        b.waits("$shown.getAttribute('aria-checked') === 'true'")?
     }
+    b.opens("Limit public search")?
+    assert b.js("return document.body.innerText.includes('sk-demo') || document.body.innerText.includes('example.com') || document.body.innerText.includes('@')")? == "false"
+    b.waits("document.querySelector('.det')?.innerText.includes('OpenCode') && document.querySelector('.det')?.innerText.includes('Go session: 12% used') && !document.querySelector('.det')?.innerText.includes('Claude Code') && !document.querySelector('.det')?.innerText.includes('no subscription limits here') && !document.querySelector('.compose-banner')")?
+    b.looks("limits-beside", mut wrong)?
+    b.press("[...document.querySelectorAll('.det .row')].find(e => e.innerText.includes('Look again at what is left'))")?
+    b.waits("document.querySelector('.det')?.innerText.includes('Go session: 14% used')")?
+    b.press(named("What it took"))?
+    b.waits("document.querySelector('.took-limits')?.innerText.includes('Claude Code · Weekly: 92% used') && document.querySelector('.took-limits')?.innerText.includes('Pi: This harness has no subscription limits here.')")?
+    assert b.measured(tick)? == "true"
+    assert b.measured(bar)? == "true"
+    b.looks("limits-usage", mut wrong)?
+    b.opens("Queue edits made offline")?
+    b.waits("document.querySelector('.det')?.innerText.includes('Session: 65% used') && document.querySelector('.det')?.innerText.includes('Weekly: 92% used') && document.querySelector('.compose-banner')?.innerText.includes('Claude Code · Weekly: 92% used') && document.querySelector('.compose-banner button[aria-label=\"Put this away\"]')")?
+    assert b.measured(aligned)? == "true"
+    b.looks("limits-box", mut wrong)?
+    b.press(named("Put this away"))?
+    b.waits("!document.querySelector('.compose-banner')")?
+    b.looks("limits-desk", mut wrong)?
+
+    // On a phone the same numbers stand under "What it took", and at the box of a Claude Code thread.
+    let p = Browser.filled(PHONE.0, PHONE.1, true)?
+    defer { p.close() }
+    p.press(named("Settings"))?
+    p.press("[...document.querySelectorAll('.setnav .row')].find(e => e.querySelector('.grow').firstChild.data === 'General')")?
+    p.waits(shown)?
+    if p.js("return $shown.getAttribute('aria-checked')")? == "false" {
+        p.press(shown)?
+        p.waits("$shown.getAttribute('aria-checked') === 'true'")?
+    }
+    p.press(BACK)?
+    p.press("[...document.querySelectorAll('.setnav .row')].find(e => e.querySelector('.grow').firstChild.data === 'What it took')")?
+    p.waits("document.querySelector('.took-limits')?.innerText.includes('Claude Code · Weekly: 91% used') && document.querySelector('.took-limits')?.innerText.includes('Go session: 12% used') && document.querySelector('.took-limits')?.innerText.includes('Pi: This harness has no subscription limits here.')")?
+    assert p.measured(tick)? == "true"
+    p.press(named("Look again"))?
+    p.waits("document.querySelector('.took-limits')?.innerText.includes('Weekly: 92% used')")?
+    p.looks("limits-usage", mut wrong)?
+    p.press(BACK)?
+    p.press(BACK)?
+    p.opens("Queue edits made offline")?
+    p.waits("document.querySelector('.compose-banner')?.innerText.includes('Claude Code · Weekly: 92% used') && document.querySelector('.compose-banner button[aria-label=\"Put this away\"]')")?
+    assert p.measured(aligned)? == "true"
+    p.looks("limits-box", mut wrong)?
+    p.press(named("Put this away"))?
+    p.waits("!document.querySelector('.compose-banner')")?
+    p.looks("limits-phone", mut wrong)?
+    if wrong != [] { b.stops(std.text.join(wrong, "\n"))? }
 } }
 
 
@@ -985,4 +1091,154 @@ test "four waiting words move with their picture, fold and unfold, and take back
         b.looks(if phone { "queue-phone" } else { "queue-desk" }, mut wrong)?
     }
     assert wrong.is_empty()
+} }
+
+test "the Put by list leaves letters and plain Backspace to the field, and ignores a held Enter" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    b.opens("Limit public search")?
+    let field = "document.querySelector('.comp textarea')"
+    let putby = "document.querySelector('[aria-label^=\"Put by\"]')"
+    // The first one goes in by its key; the button appears once something is put by.
+    let _ = b.js("$field.focus()")?
+    b.types("First thing")?
+    b.holds(CONTROL, "s", 1)?
+    b.waits("$field.value === '' && document.querySelector('[aria-label^=\"Put by\"]')")?
+    let _ = b.js("$field.focus()")?
+    b.types("Second thing")?
+    b.press(putby)?
+    b.waits("$field.value === ''")?
+    b.press(putby)?
+    b.waits("document.querySelectorAll('.menu.aside .pick').length === 2")?
+    // Typing and plain Backspace belong to the field, not the list.
+    let _ = b.js("$field.focus()")?
+    b.types("ab")?
+    b.types("\u{E003}")?
+    b.waits("$field.value === 'a' && document.querySelectorAll('.menu.aside .pick').length === 2")?
+    // Words in the field before Enter: a held Enter brings back one line and sends nothing.
+    let before = b.js("return document.querySelectorAll('.chat .say').length")?
+    let _ = b.js("$field.focus()")?
+    b.types("a")?
+    b.key_for(ENTER, 600)?
+    b.waits("!document.querySelector('.menu.aside')")?
+    assert b.js("return document.querySelectorAll('.chat .say').length")? == before
+    assert b.js("return $field.value.includes('a') && $field.value.includes('Second thing') && !$field.value.includes('First thing')")? == "true"
+    // Cmd or Ctrl and Backspace lets one put-by line go.
+    b.press(putby)?
+    b.press(putby)?
+    b.waits("document.querySelectorAll('.menu.aside .pick').length === 2")?
+    b.holds(CONTROL, "\u{E003}", 1)?
+    b.waits("document.querySelectorAll('.menu.aside .pick').length === 1")?
+} }
+
+test "a large PNG is scaled, the switch turns it off, a GIF goes byte for byte, and HEIC says it cannot be read" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    b.opens("Limit public search")?
+    let make = "kind => new Promise(resolve => { const c = Object.assign(document.createElement('canvas'), { width: 3000, height: 1500 }); const x = c.getContext('2d'); x.fillStyle = '#f00'; x.fillRect(0, 0, 3000, 1500); c.toBlob(blob => { window.sent_blob = blob; const d = new DataTransfer(); d.items.add(new File([blob], 'pic.' + kind, { type: 'image/' + kind })); const f = document.querySelector('.comp textarea'); f.focus(); f.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: d })); resolve() }, 'image/' + kind) })"
+    let switch_on = "document.querySelector('[aria-label=\"Resize image attachments\"]')"
+    let _ = b.js("await ($make)('png')")?
+    b.waits("window.got?.type === 'image/png'")?
+    assert b.js("return createImageBitmap(window.got).then(p => p.width + 'x' + p.height)")? == "2000x1000"
+    // The switch on the device turns scaling off.
+    b.press(named("Settings"))?
+    b.press("[...document.querySelectorAll('.setnav .row')].find(e => e.querySelector('.grow').firstChild.data === 'Conversations')")?
+    b.waits(switch_on)?
+    if b.js("return $switch_on.getAttribute('aria-checked')")? == "true" { b.press(switch_on)?; b.waits("$switch_on.getAttribute('aria-checked') === 'false'")? }
+    b.opens("Limit public search")?
+    let _ = b.js("window.got = null; await ($make)('png')")?
+    b.waits("window.got?.type === 'image/png'")?
+    assert b.js("return createImageBitmap(window.got).then(p => p.width + 'x' + p.height)")? == "3000x1500"
+    // A GIF keeps its bytes and movement.
+    let _ = b.js("window.got = null; await ($make)('gif')")?
+    b.waits("window.got?.type === 'image/gif'")?
+    assert b.js("return window.got.size === window.sent_blob.size && window.got.name === 'pic.gif'")? == "true"
+    // An HEIC photo that the browser cannot read is not sent, and says why.
+    let _ = b.js("window.got = null; const d = new DataTransfer(); d.items.add(new File(['not a photo'], 'photo.heic', { type: 'image/heic' })); document.querySelector('.comp textarea').dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: d }))")?
+    b.waits("document.body.innerText.includes('photo.heic could not be read as an image. Save the photo as JPEG first.')")?
+    assert b.js("return window.got === null")? == "true"
+} }
+
+test "a dollar with a letter offers skills without losing words, and $$5 stays words" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    b.opens("Limit public search")?
+    let field = "document.querySelector('.comp textarea')"
+    let _ = b.js("$field.focus()")?
+    b.types("Fix the login with $$d")?
+    b.waits("document.querySelector('.veil input')?.value === 'd' && $field.value === 'Fix the login with $$d' && document.body.innerText.includes('Use diagrams')")?
+    b.press(named("Use diagrams"))?
+    b.waits("!document.querySelector('.veil input') && $field.value === 'Fix the login with Use the skill diagrams. '")?
+    // Money is no skill.
+    let _ = b.js("$field.value = ''; $field.focus()")?
+    b.types("Cost is $$5 and Pay $$5a today")?
+    assert b.js("return !document.querySelector('.veil input') && $field.value === 'Cost is $$5 and Pay $$5a today'")? == "true"
+    // `:name` replaces only that token, with words on both sides.
+    let _ = b.js("$field.value = 'Please :diagrams now'; $field.focus(); $field.setSelectionRange(16, 16)")?
+    b.types(" ")?
+    b.waits("$field.value === 'Please Use the skill diagrams.  now'")?
+} }
+
+
+test "a quick Ctrl+C leaves this thread, a tap of mod+e switches without the list, and a hold shows it" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    b.opens("Move the nightly job")?
+    let name = "document.querySelector('.page .top .name').innerText"
+    let before = b.js("return $name")?
+    b.holds(CONTROL, "c", 1)?
+    assert b.js("return $name")? == before
+    b.holds(CONTROL, "e", 1)?
+    b.waits("document.querySelector('.page .top .name').innerText !== ${std.json.encode(before)} && !document.querySelector('.switcher')")?
+    let held_before = b.js("return $name")?
+    b.key(true, CONTROL)?
+    b.key(true, "e")?
+    b.waits("document.querySelector('.switcher')")?
+    b.key(false, "e")?
+    b.key(false, CONTROL)?
+    b.waits("!document.querySelector('.switcher')")?
+    assert b.js("return $name")? != held_before
+    // Shift on the first press goes one back, and letting go commits that too.
+    let back_before = b.js("return $name")?
+    b.key(true, CONTROL)?
+    b.key(true, SHIFT)?
+    b.key(true, "e")?
+    b.key(false, "e")?
+    b.key(false, SHIFT)?
+    b.key(false, CONTROL)?
+    b.waits("document.querySelector('.page .top .name').innerText !== ${std.json.encode(back_before)} && !document.querySelector('.switcher')")?
+} }
+
+test "a colon skill works by keys on a fresh page, and keeps the words around it" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    b.opens("Limit public search")?
+    let field = "document.querySelector('.comp textarea')"
+    b.press(field)?
+    b.types("Please :diagrams now")?
+    b.waits("$field.value === 'Please Use the skill diagrams. now'")?
+    // With the caret in the middle of the words, the same thing works there.
+    b.types("\u{E011}")?
+    for _ in 0..7 { b.types("\u{E014}")? }
+    b.types(":diagrams ")?
+    b.waits("$field.value === 'Please Use the skill diagrams. Use the skill diagrams. now'")?
+    // Names that are not skills, or colons in times and addresses, stay words.
+    b.types("\u{E010} :nope 10:30 http://x ")?
+    assert b.js("return document.querySelector('.comp textarea').value")? == "Please Use the skill diagrams. Use the skill diagrams. now :nope 10:30 http://x "
+} }
+
+test "a late answer for a colon skill changes the words while you type on" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    let hold = "window.hold = ['/code', '/code']; window.held = []"
+    let _ = b.js(hold)?
+    b.opens("Limit public search")?
+    let field = "document.querySelector('.comp textarea')"
+    b.press(field)?
+    b.types("Please :diagrams now ")?
+    b.waits("window.held.length >= 2 && $field.value === 'Please :diagrams now '")?
+    let _ = b.js("for (const go of window.held.splice(0)) go()")?
+    b.waits("$field.value === 'Please Use the skill diagrams. now '")?
+    b.types("and more")?
+    b.waits("$field.value === 'Please Use the skill diagrams. now and more'")?
 } }

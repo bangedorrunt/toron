@@ -41,6 +41,19 @@ pub fn is_commit(s: str) -> bool {
     s.len() == 40
 }
 
+/// The blob a path names on the tip, or `COMMIT:path`, and its size in bytes.
+pub fn blob_of(repo: str, house: str, path: str) -> (str, u64) needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { Refused } {
+    let rev = tip_of(repo, house)
+    let what = if path.len() > 41 && path[40..].starts_with(":") && is_commit(path[..40].clone()) { path.clone() } else { "$rev:$path" }
+    (what.clone(), std.text.parse_u64(git(repo, ["cat-file", "-s", what])?) ?? 0)
+}
+
+/// The name a blob's line count is remembered under.
+pub fn page_key(repo: str, house: str, path: str) -> str needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { Refused } {
+    let (what, _) = blob_of(repo, house, path)?
+    "$repo\0$what"
+}
+
 /// The names of all files as they are on the tip, one to a line, or for a `path` what is in it; for `COMMIT:path` what
 /// was in it then.
 pub fn code_of(repo: str, house: str, path: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Refused } {
@@ -67,9 +80,32 @@ pub fn kind_of(path: str) -> str {
 }
 
 /// A file of the project on the tip, byte for byte. `house` lends the place where git puts it down.
+/// Whether `commit` is the landing of an ask in this project, so /raw?at= cannot name another commit.
+pub fn raw_commit_ours(w: core.World, prefix: str) -> bool {
+    let base = if prefix.ends_with("^") { prefix[..prefix.len() - 1].clone() } else { prefix.clone() }
+    if !is_commit(base) || (prefix != base && prefix != "$base^") { return false }
+    w.asks.any({ a => a.end is .Paid { said } && said == base })
+}
+
 pub fn raw_of(repo: str, house: str, path: str) -> Vec<u8> needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { Refused } {
     let blob = git(repo, ["rev-parse", "-q", "--verify", "${tip_of(repo, house)}:$path"]) catch { _ => fail Refused { why: "there is no $path" } }
-    if (std.text.parse_u64(git(repo, ["cat-file", "-s", blob.clone()])?) ?? 0) > FILE_MOST_BYTES { fail Refused { why: "$path is too big to show" } }
+    raw_blob(repo, house, move blob)?
+}
+
+/// The bytes of `at` (a commit and a path, as `COMMIT:path`), for a picture at a diff row.
+pub fn raw_of_at(repo: str, house: str, at: str) -> Vec<u8> needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { Refused } {
+    let sep = std.text.find(at, ":") ?? fail Refused { why: "that is no commit and path" }
+    let prefix = at[..sep].clone()
+    let base = if prefix.ends_with("^") { prefix[..prefix.len() - 1].clone() } else { prefix.clone() }
+    if !is_commit(base) || (prefix != base && prefix != "$base^") { fail Refused { why: "that is no commit" } }
+    let path = ""
+    std.url.decode_component(at[sep + 1..].clone(), mut path) catch { std.Malformed { .. } => fail Refused { why: "that path is not whole" } }
+    let blob = git(repo, ["rev-parse", "-q", "--verify", "--end-of-options", "$prefix:$path"]) catch { _ => fail Refused { why: "there is no $path at $prefix" } }
+    raw_blob(repo, house, move blob, 8_000_000)?
+}
+
+priv fn raw_blob(repo: str, house: str, move blob: str, most: u64 = FILE_MOST_BYTES) -> Vec<u8> needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { Refused } {
+    if (std.text.parse_u64(git(repo, ["cat-file", "-s", blob.clone()])?) ?? 0) > most { fail Refused { why: "that file is too big to show" } }
     let _ = try std.sys.Fs.make_dir_all("$house/run")
     let at = "$house/run/look-$blob"
     let cmd = std.sys.argv_command(["git", "-C", repo.clone(), "cat-file", "blob", blob])
@@ -77,8 +113,8 @@ pub fn raw_of(repo: str, house: str, path: str) -> Vec<u8> needs { std.sys.Clock
     let made: Option<std.sys.Output> = try std.sys.Process.run(cmd)
     let bytes = try std.sys.Fs.read(at)
     let _ = try std.sys.Fs.remove(at)
-    if made is .None { fail Refused { why: "git does not give $path" } }
-    bytes.ok() ?? fail Refused { why: "$path cannot be read" }
+    if made is .None { fail Refused { why: "git does not give that file" } }
+    bytes.ok() ?? fail Refused { why: "that file cannot be read" }
 }
 
 /// More places than these are not looked through.
@@ -200,4 +236,95 @@ pub fn kept(house: str, path: str) -> Option<str> {
     if !path.starts_with("$house/files/") { return .None }
     let name = path[house.len() + 7..].clone()
     if name == "" || name.contains("/") { .None } else { .Some(name) }
+}
+
+/// One page of lines from a text file, read from git's stdout in pieces so even 200 MB never sits in
+/// memory and no scratch file is shared between requests.
+@derive(std.Json)
+pub struct CodePage { pub path: str, pub from: u64, pub total: u64, pub text: str, pub more: bool = false }
+
+/// The most lines in one page, and the most bytes of one line.
+priv const PAGE_LINES: u64 = 500
+priv const LINE_BYTES: u64 = LINE_MOST
+/// No page starts past this many lines; it also keeps `from + count` from running past u64.
+priv const PAGE_FAR: u64 = 200_000_000
+
+/// Remembered line counts, by repository and blob name, so a later page stops git as soon as it
+/// has what it needs instead of streaming the whole blob again.
+pub fn page_of(repo: str, house: str, path: str, from: u64, count: u64, known: u64) -> (CodePage, Option<(str, u64)>) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Refused } {
+    if from > PAGE_FAR || count > PAGE_FAR { fail Refused { why: "that page is past the end of $path" } }
+    let (what, size) = blob_of(repo.clone(), house, path.clone())?
+    let key = "$repo\0$what"
+    if size > 200_000_000 { fail Refused { why: "$path is too big to show" } }
+    if known > 0 && from >= known { return (CodePage { path: path.clone(), from, total: known, text: "", more: false }, .None) }
+    let cmd = std.sys.argv_command(["git", "-C", repo.clone(), "cat-file", "blob", what.clone()])
+    let child = std.sys.spawn_io(cmd, .{ stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true }) catch {
+        _ => fail Refused { why: "git does not give $path" }
+    }
+    let buf = std.bytes.Bytes.with_capacity(262144)
+    let lines = from + std.num.min(count, PAGE_LINES)
+    let seen = 0u64
+    let total = 0u64
+    let shown = 0u64
+    let text = ""
+    let line: Vec<u8> = []
+    let cut = false
+    let done = false
+    let eof = false
+    while !eof && !done {
+        let got = child.read_stdout_within(mut buf, 100_000_000) catch { _ => 0 }
+        if got > 0 {
+            let chunk = buf.view_of()[..got]
+            if std.bytes.find_byte_opt(chunk, 0) is .Some(_) { std.sys.IoChild.abort(move child); fail Refused { why: "$path is no text" } }
+            if seen >= lines {
+                // The page is full: only count the lines that follow, in native code.
+                let n = std.bytes.count_byte(chunk, '\n')
+                total += n
+                seen += n
+            } else {
+                let i = 0u64
+                while i < got && !done {
+                    let nl = std.bytes.find_byte(chunk, i, got, '\n')
+                    let end = if nl == got { got } else { nl }
+                    if seen >= from && !cut {
+                        let take = std.num.min(LINE_BYTES - line.len(), end - i)
+                        for b in chunk[i..i + take] { line.push(b) }
+                        if i + take < end { cut = true }
+                    }
+                    if nl < got {
+                        total += 1
+                        if seen >= from && seen < lines {
+                            text.push(std.text.from_utf8_lossy(line.view_of()))
+                            if cut { text.push("…") }
+                            text.push("\n")
+                            shown += 1
+                        }
+                        line = []
+                        cut = false
+                        seen += 1
+                        if known > 0 && seen >= std.num.min(lines, known) { done = true }
+                        i = nl + 1
+                    } else { i = got }
+                }
+            }
+            buf.clear()
+            if known > 0 && seen + 1 >= known && cut && !done { done = true }
+        } else if (child.try_wait() catch { _ => .None }) is .Some(_) {
+            eof = true
+        }
+    }
+    // A last line with no line end is still a line, however long and however few lines came before.
+    if !eof { std.sys.IoChild.abort(move child) } else { let _ = try child.close() }
+    if !line.is_empty() || cut {
+        total += 1
+        if seen >= from && seen < lines {
+            text.push(std.text.from_utf8_lossy(line.view_of()))
+            if cut { text.push("…") }
+            text.push("\n")
+            shown += 1
+        }
+    }
+    let all = if known > 0 { known } else { total }
+    let found: Option<(str, u64)> = if known == 0 { .Some((key, all)) } else { .None }
+    (CodePage { path: path.clone(), from, total: all, text, more: from + shown < all }, found)
 }

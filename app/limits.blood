@@ -7,6 +7,32 @@ priv fn of_runs(one: core.SubLimits, runs: core.Runs) -> bool {
     one.harness == runs.harness && (runs.account == "" || one.account == runs.account)
 }
 
+/// One bar: the track with its fill of `percent` per cent, and an optional pace tick at `at`.
+pub fn meter_bar(percent: u64, fill: str, at: Option<u64> = .None, word: str = "") -> Node {
+    let pos: i64 = -1
+    if at is .Some(i) { pos = i.to_i64() }
+    let tick = if pos >= 0 { el("i", "pace", []).with("style", "left:$pos%") } else { text("") }
+    let m = el("div", if pos >= 0 { "meter pace-at" } else { "meter" }, [
+        el("div", "track", [el("i", fill, []).with("style", "width:$percent%")]),
+        tick
+    ]).with("style", if pos >= 0 { "--pace:$pos%" } else { "" })
+    if word == "" { m } else { m.with("role", "meter").with("aria-label", word) }
+}
+
+/// The bar and its pace tick: how much is shown (left or used), and where even pace stands.
+fn limit_bar(w: core.SubWindow, now: i64, show_used: bool) -> Node {
+    let used = core.limit_percent(w.used)
+    let shown = if show_used { used } else { core.window_left(w) }
+    let pace = core.window_pace(w, now)
+    let word = match pace { "ahead" => "Ahead of pace", "under" => "Under pace", _ => "On pace" }
+    let at: Option<u64> = .None
+    if w.lasts > 0 && w.resets_at > now && w.resets_at - now <= w.lasts {
+        let left = 100 * (w.resets_at - now) / w.lasts
+        at = .Some((if show_used { 100 - left } else { left }).to_u64())
+    }
+    meter_bar(shown.to_u64(), if w.used >= 80 || w.capped { "full" } else { "" }, at, if pace == "" { "" } else { word })
+}
+
 /// The rows beside a thread: each window of the harnesses that work here, with its bar and pace mark.
 pub fn limits_facts(all: Vec<core.SubLimits>, now: i64, show_used: bool, who: Vec<core.Runs>) -> Vec<Node> {
     let kids: Vec<Node> = []
@@ -16,12 +42,9 @@ pub fn limits_facts(all: Vec<core.SubLimits>, now: i64, show_used: bool, who: Ve
         for w in one.windows {
             if !core.window_holds(w, now, one.at) { continue }
             let used = core.limit_percent(w.used)
-            let pace_mark = if w.lasts > 0 && w.resets_at > now && w.resets_at - now <= w.lasts {
-                el("i", "pace", []).with("style", "left:${100 * (w.lasts - (w.resets_at - now)) / w.lasts}%")
-            } else { text("") }
             rows.push(el("div", "row held-by", [icon("gauge"), el("div", "grow", [
                 words("div", "", "${w.name}: ${if show_used { "$used% used" } else { "${core.window_left(w)}% left" }}"),
-                el("div", "meter", [el("i", if w.used >= 80 || w.capped { "full" } else { "" }, []).with("style", "width:$used%"), pace_mark]),
+                limit_bar(w, now, show_used),
                 words("div", "small mute", "${if w.resets_at > now { "resets in ${core.limit_duration(w.resets_at - now)}" } else { "" }}${if now - one.at >= 120_000 { ", read ${core.limit_duration(now - one.at)} ago" } else { "" }}")
             ])]))
         }
@@ -46,15 +69,12 @@ pub fn limits_page(m: Model) -> Node {
             any = true
             let name = if one.account == "" { "${harness_name(one.harness)} · ${w.name}" } else { "${harness_name(one.harness)} · ${one.account}: ${w.name}" }
             let amount = if show_used { "${core.limit_percent(w.used)}% used" } else { "${core.window_left(w)}% left" }
-            let starts = if w.resets_at > m.now { "starts anew ${opens(m.now, w.resets_at)} at " } else { "" }
-            let pace_mark = if w.lasts > 0 && w.resets_at > m.now && w.resets_at - m.now <= w.lasts {
-                el("i", "pace", []).with("style", "left:${100 * (w.lasts - (w.resets_at - m.now)) / w.lasts}%")
-            } else { text("") }
-            kids.push(el("div", "row", [
-                words("span", "grow", "$name: $amount"),
-                el("div", "meter", [el("i", if w.used >= 80 { "full" } else { "" }, []).with("style", "width:${core.limit_percent(w.used)}%"), pace_mark]),
-                if starts == "" { text("") } else { el("span", "mute small", [text(starts), moment(w.resets_at)]) }
-            ]))
+            let starts = if w.resets_at > m.now { el("div", "small mute", [text("starts anew ${opens(m.now, w.resets_at)} "), moment(w.resets_at)]) } else { text("") }
+            kids.push(el("div", "row limits-bar", [el("div", "grow", [
+                words("div", "", "$name: $amount"),
+                starts,
+                limit_bar(w, m.now, show_used)
+            ])]))
         }
         if !any && core.limits_trouble(one.status) != "" {
             kids.push(words("div", "row faint small", "${harness_name(one.harness)}: ${core.limits_trouble(one.status)}"))

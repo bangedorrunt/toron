@@ -32,8 +32,8 @@ test('ask sends a press with and without once and gives the whole answer back', 
     await ask(app, { id: 2, path: 'docs/tell-me.md', body: null })
     assert.equal(calls[0][0], 'p/1/tell?once=7&words=abc')
     assert.equal(calls[1][0], 'docs/tell-me.md')
-    assert.deepEqual(replies[0], [1, true, 'kept'])
-    assert.deepEqual(replies[1], [2, true, 'kept'])
+    assert.deepEqual(replies[0], [1, true, 200, 'kept'])
+    assert.deepEqual(replies[1], [2, true, 200, 'kept'])
   } finally {
     globalThis.fetch = prev
   }

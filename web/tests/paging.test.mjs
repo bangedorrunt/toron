@@ -1,6 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { paging_keys } from '../read.js'
+import fs from 'node:fs'
+
+const source = fs.readFileSync(new URL('../read.js', import.meta.url), 'utf8')
+const paging_keys = new Function(source.replace(/^import .*$/gm, '').replace(/^export /gm, '') + '\nreturn paging_keys')()
 
 const env = { top: 5000, max: 20000, dist: 704 }
 const down = (key, repeat = false) => ({ type: 'down', key, repeat })

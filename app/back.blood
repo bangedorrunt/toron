@@ -66,7 +66,7 @@ priv const CODE: str = "\u{0}"
 priv const MARKED: str = "\u{0}\u{0}"
 
 /// What belongs to the page and not to what was said.
-priv fn furniture(e: El) -> bool { e.tag == "button" && !has_class(e, "pic") || ["svg", "math", "video", "audio", "script", "style", "input"].any({ t => t == e.tag }) || has_class(e, "cap") }
+priv fn furniture(e: El) -> bool { e.tag == "button" && !has_class(e, "pic") || ["svg", "math", "video", "audio", "script", "style", "input"].any({ t => t == e.tag }) || has_class(e, "cap") || has_class(e, "rendered") }
 fn has_class(e: El, what: str) -> bool { " ${e.attr("class") ?? ""} ".contains(" $what ") }
 fn all_of(all: Vec<Node>) -> str { let s = ""; for n in all { match n { .Text(t) => s.push(t), .El(e) => if !furniture(e) { s.push(all_of(e.kids)) } } }; s }
 priv fn last_line_off(s: str) -> str { if s.ends_with("\n") { s[..s.len() - 1].clone() } else { s.clone() } }

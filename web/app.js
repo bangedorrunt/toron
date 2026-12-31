@@ -15,6 +15,18 @@ const enc = new TextEncoder(), dec = new TextDecoder()
 
 // ---- the tree -----------------------------------------------------------------------------------
 
+/// Where a selection stands after the model changed a field's words.
+export function caret(was, now, start, end, dir = 'none') {
+  if (was === now) return [start, end, dir]
+  if (start === 0 && end === 0 && was === '') return [now.length, now.length, dir]
+  if (start >= was.length && end >= was.length) return [now.length, now.length, dir]
+  if (now.startsWith(was.slice(0, start))) return [start, Math.min(now.length, end), dir]
+  if (now.endsWith(was.slice(end))) {
+    return [Math.max(0, now.length - (was.length - start)), Math.max(0, now.length - (was.length - end)), dir]
+  }
+  return [now.length, now.length, dir]
+}
+
 export function make(node) {
   if (typeof node === 'string') return document.createTextNode(node)
   const [tag, attrs, kids] = node
@@ -100,7 +112,6 @@ export async function open(wasm, root, out, broke) {
   }
   e.__wasm_call_ctors?.()
   const app = e.page_open(), came = Date.now()
-  globalThis.drawn = () => app.drawn?.()
   const lend = (texts, use) => {
     const held = texts.map(t => { const b = enc.encode(t), p = e.blood_alloc(b.length || 1, 16) >>> 0; new Uint8Array(e.memory.buffer, p, b.length).set(b); return [p, b.length] })
     try { return use(...held.flat()) } finally { for (const [p, n] of held) e.blood_free(p, n || 1) }
@@ -131,14 +142,18 @@ export async function open(wasm, root, out, broke) {
       if (at?.matches?.('textarea, input') && root.contains(at)) {
         let start = null, end = null
         try { start = at.selectionStart; end = at.selectionEnd } catch {}
-        held = { at, value: at.value, start, end, label: at.getAttribute('aria-label') }
+        held = { at, value: at.value, start, end, dir: at.selectionDirection ?? 'none', label: at.getAttribute('aria-label') }
       }
     }
     if (changes.length) { const after = page.before?.(); apply(root, changes); after?.() }
-    if (held && (!document.activeElement || document.activeElement === document.body)) {
-      const now = held.at.isConnected ? held.at : [...root.querySelectorAll('textarea, input')].find(n => n.getAttribute('aria-label') === held.label && n.value === held.value)
-      if (now) now.focus({ preventScroll: true })
-      if (now?.value === held.value && held.start != null) try { now.setSelectionRange(held.start, held.end) } catch {}
+    if (held) {
+      const now = held.at.isConnected ? held.at : [...root.querySelectorAll('textarea, input')].find(n => n.getAttribute('aria-label') === held.label)
+      const replaced = now !== held.at
+      if (now && (!document.activeElement || document.activeElement === document.body)) now.focus({ preventScroll: true })
+      if (now && held.start != null && (replaced || now.value !== held.value)) {
+        const [start, end, dir] = caret(held.value, now.value, held.start, held.end ?? held.start, held.dir)
+        try { now.setSelectionRange(start, end, dir) } catch {}
+      }
     }
     flush()
     page.drawn?.()
@@ -150,8 +165,15 @@ export async function open(wasm, root, out, broke) {
     if (over >= 0 && done > over && Date.now() - came > 5000) { const said = read(e.page_ended(app)); if (said) page.ended?.(JSON.parse(said)) }
     over = done
   }
+  globalThis.drawn = draw
   // A page that nobody sees gets no frames, and has to call you all the same.
   const soon = () => { if (!due) { due = true; document.hidden ? setTimeout(draw, 100) : requestAnimationFrame(draw) } }
+  // A key or paste must never write into a field that still shows what the model replaced a moment ago.
+  let composing = false
+  root.addEventListener('compositionstart', () => { composing = true }, true)
+  root.addEventListener('compositionend', () => { composing = false }, true)
+  root.addEventListener('beforeinput', ev => { if (composing || ev.isComposing) return; if (due) draw() }, true)
+  root.addEventListener('paste', () => { if (!composing && due) draw() }, true)
   document.addEventListener('visibilitychange', () => { e.page_sight(app, !document.hidden); if (due) draw(); else soon() })
   e.page_sight(app, !document.hidden)
   const tell = (name, ...texts) => { const said = !!lend(texts, (...a) => e['page_' + name](app, ...a)); soon(); return said }
@@ -172,7 +194,7 @@ export async function open(wasm, root, out, broke) {
     from: host => tell('from', host),
     recall: text => tell('recall', text),
     saved: () => read(e.page_saved(app)),
-    reply(id, ok, text) { lend([text], (p, n) => e.page_reply(app, id, ok, p, n)); soon() },
+    reply(id, ok, status, text) { lend([text], (p, n) => e.page_reply(app, id, ok, p, n, status)); soon() },
     known: link => JSON.parse(read(lend([link], (p, n) => e.page_known(app, p, n)))),
     written: html => read(lend([html], (p, n) => e.page_written(app, p, n))),
     table: (html, how) => read(lend([html, how], (p, n, q, m) => e.page_table(app, p, n, q, m))),
@@ -181,11 +203,11 @@ export async function open(wasm, root, out, broke) {
     spot: () => read(e.page_spot(app)),
     polls: () => read(e.page_polls(app)).split('\n').filter(Boolean),
     call: () => { const said = read(e.page_call(app)); return said ? JSON.parse(said) : null },
-    event(name, target, value = '') {
+    event(name, target, value = '', caret = 0) {
       e.page_clock(app, Date.now())
       const at = target && place(root, target)
       if (target && !at) return false
-      const took = !!lend([name, JSON.stringify(at ?? []), value], (...a) => e.page_event(app, ...a))
+      const took = !!lend([name, JSON.stringify(at ?? []), value], (...a) => e.page_event(app, ...a, caret))
       if (took) { const words = read(e.page_copies(app)); if (words) page.copy?.(words); flush(); soon() }
       return took
     },
@@ -215,9 +237,17 @@ export function listen(root, app) {
   root.addEventListener('input', ev => {
     const el = ev.target
     app.event('input', el, el.value)
-    if (el.tagName === 'TEXTAREA' && ev.data === '@' && /(^|\s)@$/.test(el.value.slice(0, el.selectionStart))) app.event('mention', el)
+    const before = el.value.slice(0, el.selectionStart), caret = new TextEncoder().encode(before).length
+    if (el.tagName === 'TEXTAREA' && ev.data === '@' && /(^|\s)@$/.test(before)) app.event('mention', el, '', caret)
     // A `/` alone asks what can be done from here.
     if (el.tagName === 'TEXTAREA' && ev.data === '/' && el.value === '/') app.event('slash', el)
+    // A letter after `$` offers skills; money like `$5` stays words.
+    const dollar = el.tagName === 'TEXTAREA' && /^\p{L}$/u.test(ev.data ?? '') && /(^|\s)\$\p{L}$/u.test(before)
+    if (dollar) app.event('dollar', el, ev.data, caret)
+    // Typing `:` and a letter asks for the skills, so `:name ` works even with no finder opened.
+    if (el.tagName === 'TEXTAREA' && /(?:^|\s):[\w-]$/u.test(before)) app.event('files', el, '')
+    const skill = el.tagName === 'TEXTAREA' && ev.data === ' ' && /(?:^|\s):([\w-]+)$/.exec(before.slice(0, -1))
+    if (skill) app.event('skill', el, skill[1], caret - 1)
   })
   // A field of the settings counts once you leave it.
   root.addEventListener('change', ev => { if (ev.target.matches('input, textarea')) app.event('change', ev.target, ev.target.value) })
@@ -225,6 +255,19 @@ export function listen(root, app) {
     if (ev.isComposing) return
     // A key you are choosing for something is not pressed for anything else.
     if (root.querySelector('.keycap.on')) { if (!/^(Shift|Control|Alt|Meta)$/.test(ev.key)) { app.event('key', null, named(ev)); ev.preventDefault() }; return }
+    // While the recent threads stand in a list, Tab steps and Enter commits.
+    if (document.querySelector('.switcher') && ['Tab', 'Enter'].includes(ev.key) && app.event('key', null, ev.key === 'Tab' && ev.shiftKey ? 'shift+Tab' : ev.key)) return ev.preventDefault()
+    // A held key that took a line from Put by does nothing more until it is let go.
+    if (ev.repeat && held === ev.key) return ev.preventDefault()
+    // With the Put by list open, only Escape, arrows, Enter and mod+Backspace belong to it.
+    const aside = document.querySelector('.menu.aside')
+    const k = aside && named(ev)
+    if (['Escape', 'ArrowUp', 'ArrowDown', 'Enter', 'mod+Backspace'].includes(k) && app.event('key', null, k)) {
+      if (k === 'Enter' || k === 'mod+Backspace') held = ev.key
+      ev.preventDefault()
+      if (k === 'Escape') document.querySelector('.comp textarea')?.focus({ preventScroll: true })
+      return
+    }
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(ev.target.tagName)
     // On a touch keyboard Enter is a new line; there is a button to send with.
     const line = ev.key === 'Enter' && ev.target.tagName === 'TEXTAREA' && !move.keys()
@@ -257,13 +300,31 @@ export function listen(root, app) {
       const a = s?.anchorNode?.parentElement?.closest?.('.chat [data-quotes]'), z = s?.focusNode?.parentElement?.closest?.('.chat [data-quotes]')
       if (picked && a && a === z && root.contains(a) && app.event('marked', null, picked)) return ev.preventDefault()
     }
-    if ((!typing || /^(mod|alt)\+./.test(key) && !(key.startsWith('alt+') && ev.key.length === 1)) && app.event('key', null, key)) ev.preventDefault()
+    const free = !typing || /^((mod|alt)\+.|(shift\+)?F\d)/.test(key) && !(key.startsWith('alt+') && ev.key.length === 1)
+    // The bound recent shortcut chooses at once; its list shows only if a modifier stays held.
+    if (free && app.event('recent', null, key)) {
+      ev.preventDefault()
+      const mod = ev.ctrlKey ? 'Control' : ev.metaKey ? 'Meta' : ''
+      if (!mod) { app.event('key', null, 'recent_commit'); return }
+      recent_hold = mod
+      recent_pending = true
+      clearTimeout(recent_show)
+      recent_show = setTimeout(() => { if (recent_pending) app.event('key', null, 'recent_show') }, 200)
+      return
+    }
+    if (free && app.event('key', null, key)) ev.preventDefault()
   })
   // The list of the last threads stays for as long as its key is held.
-  let holds = 0
+  let holds = 0, held = '', recent_hold = '', recent_pending = false, recent_show = 0
   const lift = () => { clearTimeout(holds); app.event('key', null, 'lift') }
-  addEventListener('keyup', ev => { if (/^(Control|Meta|Alt)$/.test(ev.key)) lift() })
-  addEventListener('blur', lift)
+  const recent_done = () => { recent_pending = false; recent_hold = ''; clearTimeout(recent_show) }
+  addEventListener('keyup', ev => {
+    if (ev.key === held) held = ''
+    if (recent_pending && recent_hold === ev.key) { recent_done(); app.event('key', null, 'recent_commit') }
+    if (/^(Control|Meta|Alt)$/.test(ev.key)) lift()
+  })
+  addEventListener('blur', () => { if (recent_pending) { recent_done(); app.event('key', null, 'recent_cancel') }; lift() })
+  addEventListener('pointerdown', () => { if (recent_pending && !document.querySelector('.switcher')) { recent_done(); app.event('key', null, 'recent_cancel') } })
 }
 
 // ---- the daemons --------------------------------------------------------------------------------
@@ -398,7 +459,7 @@ export async function ask(app, { id, path, body, once }) {
     clearTimeout(late); under.delete(stop)
   }
   const away = once && (!res || res.status === 503 || res.status === 401)
-  app.reply(id, !!res?.ok, away ? '' : (await res?.text().catch(() => ''))?.trim() ?? '')
+  app.reply(id, !!res?.ok, res?.status ?? 0, away ? '' : (await res?.text().catch(() => ''))?.trim() ?? '')
   if (away && app.up) setTimeout(() => app.event('sends', null), 1500)
 }
 

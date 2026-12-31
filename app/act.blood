@@ -24,7 +24,7 @@ fn Act.grows(mut a: Act, words: str, base: str, files: Vec<str>) {
     if n > a.shows { a.shows = n; a.lay(base, files) }
 }
 pub fn Act.of(said: core.Said, root: u64, base: str, files: Vec<str> = []) -> Act { let a = Act { said: said.clone(), root }; a.lay(base, files); a }
-fn Act.lay(mut a: Act, base: str, files: Vec<str>) { if ["text", "think", "you"].any({ k => k == a.said.kind }) { a.html = html_of(if a.writes { a.said.text[..a.shows].clone() } else { a.said.text.clone() }, base, files) } }
+fn Act.lay(mut a: Act, base: str, files: Vec<str>) { if ["text", "think", "you"].any({ k => k == a.said.kind }) { a.html = html_of(if a.writes { a.said.text[..a.shows].clone() } else { a.said.text.clone() }, base, files, "", 3) } }
 
 /// The same act told again, further on.
 fn Act.more(mut a: Act, s: core.Said) {

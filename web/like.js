@@ -35,6 +35,10 @@ export function still_pending(moving, pending) { return moving !== null && movin
 
 export function likes(root, app, tell) {
   const $ = s => root.querySelector(s), page = document.documentElement, KEPT = 'toron-behind'
+  let focus_was = null, focus_part = ''
+  const popup = () => root.querySelector('.veil, .dlg, .menu, .float')
+  addEventListener('pointerdown', () => { focus_was = null })
+  addEventListener('focusin', () => { if (document.activeElement !== focus_was) focus_was = null })
   const store = globalThis.localStorage
 
   // ---- what you choose from your files
@@ -80,12 +84,20 @@ export function likes(root, app, tell) {
   // ---- without a mouse
   const does = {
     part(by) {
-      const all = PARTS.map(s => $(s)).filter(n => n?.offsetWidth || n?.getClientRects().length), here = document.activeElement
+      if (popup()) app.event('key', null, 'Escape')
+      const all = PARTS.map(s => [s, $(s)]).filter(([, n]) => n?.offsetWidth || n?.getClientRects().length), here = document.activeElement
       if (!all.length) return
-      const at = all.findIndex(n => n === here || n.contains(here) || n.closest('.side, .beside')?.contains(here))
-      const to = all[(at < 0 ? (by > 0 ? 0 : all.length - 1) : at + by + all.length) % all.length]
+      const at = all.findIndex(([, n]) => n === here || n.contains(here) || n.closest('.side, .beside')?.contains(here))
+      const [part, to] = all[(at < 0 ? (by > 0 ? 0 : all.length - 1) : at + by + all.length) % all.length]
       if (to.matches('.chat, .scroll')) to.tabIndex = -1
+      focus_was = to
+      focus_part = part
       to.focus({ preventScroll: true })
+    },
+    closed(what) {
+      if (what !== 'panel' || !panelFocus?.isConnected) return
+      panelFocus.focus({ preventScroll: true })
+      panelFocus = null
     },
     window(to) { open(location.pathname + to, '_blank') },
     go(to) { location.href = to },
@@ -93,8 +105,10 @@ export function likes(root, app, tell) {
   // A move swaps the words between rows: keep the same button at the place the words had to come to.
   let moving = null
   const forget = () => { moving = null }
-  const was_reply = app.reply.bind(app)
-  app.reply = (...a) => { if (should_forget(moving, a[1])) forget(); return was_reply(...a) }
+  if (app.reply) {
+    const was_reply = app.reply.bind(app)
+    app.reply = (...a) => { if (should_forget(moving, a[1])) forget(); return was_reply(...a) }
+  }
   root.addEventListener('click', ev => {
     const b = ev.target.closest?.('button')
     const label = b?.getAttribute('aria-label')
@@ -119,9 +133,20 @@ export function likes(root, app, tell) {
     if (!here || here === document.body || here.getAttribute?.('aria-label') === 'Move up' || here.getAttribute?.('aria-label') === 'Move down') next?.focus({ preventScroll: true })
   }
   let did = root.dataset.hand ?? ''
+  let panelFocus = null
   const then = app.drawn
   app.drawn = () => {
+    const before = document.activeElement
     then()
+    if (focus_was && before === focus_was && document.activeElement === document.body && !popup()) {
+      const back = focus_was.isConnected ? focus_was : $(focus_part)
+      focus_was = null
+      if (back?.isConnected) back.focus({ preventScroll: true })
+    }
+    if (root.classList.contains('panel')) {
+      const here = document.activeElement
+      if (here && here !== document.body && !here.closest('.beside')) panelFocus = here
+    }
     follow_words()
     const now = root.dataset.hand ?? ''
     if (now === did) return
@@ -131,9 +156,12 @@ export function likes(root, app, tell) {
   }
   // Up and down through what stands in a list, once you are in it.
   root.addEventListener('keydown', ev => {
+    if (ev.key === 'Enter' && ev.target.matches?.('.found .hit-line')) { ev.target.click(); ev.preventDefault(); return }
     const step = { ArrowDown: 1, ArrowUp: -1 }[ev.key]
-    if (!step || ev.metaKey || ev.ctrlKey || ev.altKey || ev.shiftKey || !ev.target.matches?.('.side button, .setnav button, .tree button, .menu button')) return
-    const all = [...ev.target.closest('.side, .setnav, .tree, .menu').querySelectorAll('button')].filter(b => b.offsetParent !== null && !b.matches('.card .tool'))
+    const inList = ev.target.matches?.('.side button, .setnav button, .tree button, .menu button, .found .hit-line')
+    if (!step || ev.metaKey || ev.ctrlKey || ev.altKey || ev.shiftKey || !inList) return
+    const scope = ev.target.closest('.side, .setnav, .tree, .menu, .found')
+    const all = [...scope.querySelectorAll('button')].filter(b => b.offsetParent !== null && !b.matches('.card .tool'))
     const to = all[all.indexOf(ev.target) + step]
     if (to) { to.focus(); ev.preventDefault(); ev.stopPropagation() }
   })

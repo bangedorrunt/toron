@@ -100,14 +100,20 @@ fn Model.unstashes(mut m: Model, to: To, i: u64) {
     m.menu = .None
 }
 
+/// The field that a Put by line goes back into on this page.
+fn Model.aside_to(m: Model) -> To {
+    if m.at is .Thread { room, ask } { let r = m.room_of(room); if r.thread(ask) is .Some(t) { return m.writes_to(r, t) } }
+    To.New
+}
+
 /// What is there to take back into the field of this page, the newest first.
 fn Model.asides(m: Model) -> Vec<Node> {
-    let to = if m.at is .Thread { room, ask } { let r = m.room_of(room); if r.thread(ask) is .Some(t) { m.writes_to(r, t) } else { To.New } } else { To.New }
+    let to = m.aside_to()
     let rows: Vec<Node> = [words("div", "lab", "Put by")]
     for i in 0..m.kept.aside.len() {
         let a = m.kept.aside[i]
         let more = if a.files.is_empty() { "" } else { count(a.files.len(), "file", "files") }
-        rows.push(el("div", "pick two", [
+        rows.push(el("div", if i == m.by { "pick two on" } else { "pick two" }, [
             el("button", "grow cut", [text(if a.text.trim() == "" { more } else { first_line(a.text.trim()) }), words("small", "", std.text.join([x.clone() for x in [if a.text.trim() == "" { "" } else { more }, ago(m.now, a.at)] if x != ""], " · "))]).when("click", .Unstash { to: to.clone(), i })
             tool("trash", "Let it go", .Unput(i))
         ]).keyed("by ${a.at} $i"))

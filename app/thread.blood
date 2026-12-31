@@ -124,7 +124,7 @@ priv fn facts(m: Model, r: Room, t: Vec<u64>, seat: Option<u64>) -> Node {
     if m.shows("panes", "facts") { kids.push(el("button", "row", [icon("square-terminal"), words("span", "grow", "Panes")]).when("click", .Side(.Panes))) }
     let now = r.running(m)
     if m.shows("servers", "facts") { for p in now.ports { kids.push(el("div", "row still", [icon("globe"), server(r, p), tool("square", "End ${now.name}", .Act { room: r.who.clone(), name: "" })])) } }
-    if m.shows("memory", "facts") && seat is .Some(s) && m.holds(r, s) is .Some((n, most)) { kids.push(el("div", "row held-by", [icon("brain"), el("span", "grow", [words("span", "small mute", "Keeps ${tokens(n)}${if most > 0 { " of ${tokens(most)}" } else { "" }} in mind"), if most > 0 { el("div", "meter", [el("i", if n * 10 >= most * 9 { "high" } else if n * 10 >= most * 8 { "full" } else { "" }, []).with("style", "width:${if n > most { 100 } else { 100 * n / most }}%")]) } else { text("") }])])) }
+    if m.shows("memory", "facts") && seat is .Some(s) && m.holds(r, s) is .Some((n, most)) { kids.push(el("div", "row held-by", [icon("brain"), el("span", "grow", [words("span", "small mute", "Keeps ${tokens(n)}${if most > 0 { " of ${tokens(most)}" } else { "" }} in mind"), if most > 0 { meter_bar(if n > most { 100 } else { 100 * n / most }, if n * 10 >= most * 9 { "high" } else if n * 10 >= most * 8 { "full" } else { "" }) } else { text("") }])])) }
     let took = r.spent(t)
     if m.shows("time", "facts") && took != "" { kids.push(words("div", "faint small none", took)) }
     let at = [core.runs_of(r.world.seats[s].model) for s in r.seats_of(t) if s < r.world.seats.len()]
@@ -452,7 +452,7 @@ priv fn crew_box(m: Model, r: Room, work: Vec<u64>) -> Node {
     let done: u64 = 0
     let all: u64 = 0
     for a in work { if !(r.world.asks[a].end is .Dropped(_)) { all += 1; if !r.world.open(a) { done += 1 } } }
-    let rows: Vec<Node> = [el("div", "hd", [icon("users"), words("span", "grow", "Crew"), words("span", "mute num", "$done of $all done")]), el("div", "meter", [el("i", "", []).with("style", "width:${if all == 0 { 0 } else { 100 * done / all }}%")])]
+    let rows: Vec<Node> = [el("div", "hd", [icon("users"), words("span", "grow", "Crew"), words("span", "mute num", "$done of $all done")]), meter_bar(if all == 0 { 0 } else { 100 * done / all }, "")]
     for a in work { rows.push(crew_row(r, a)) }
     el("div", "box msg", rows)
 }

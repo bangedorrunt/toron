@@ -5,7 +5,7 @@ namespace app
 /// `n` lines from those numbers on that the patch leaves out, or all up to the end when that is `REST`.
 @derive(Eq)
 struct Row { kind: str, text: str = "", old: u64 = 0, new: u64 = 0, n: u64 = 0 }
-struct File { path: str, was: str = "", word: str = "", plus: u64 = 0, minus: u64 = 0, rows: Vec<Row> = [] }
+struct File { path: str, was: str = "", word: str = "", added: bool = false, plus: u64 = 0, minus: u64 = 0, rows: Vec<Row> = [] }
 const REST: u64 = 0xffff_ffff
 
 /// The files of a patch as git writes it.
@@ -35,10 +35,10 @@ fn files_of(patch: str) -> Vec<File> {
             old = a
             new = b
         } else if head {
-            if l.starts_with("new file") { out[n].word = "new" }
+            if l.starts_with("new file") { out[n].word = "new"; out[n].added = true }
             if l.starts_with("deleted file") { out[n].word = "gone" }
             if l.starts_with("rename from ") { out[n].word = "moved"; out[n].was = l["rename from ".len()..].clone() }
-            if l == "GIT binary patch" || l.starts_with("Binary files ") { out[n].word = "not text" }
+            if (l == "GIT binary patch" || l.starts_with("Binary files ")) && out[n].word == "" { out[n].word = "not text" }
         } else if l.starts_with("+") { out[n].plus += 1; out[n].rows.push(Row { kind: "plus", text: l[1..].clone(), new }); new += 1; ended = false }
         else if l.starts_with("-") { out[n].minus += 1; out[n].rows.push(Row { kind: "minus", text: l[1..].clone(), old }); old += 1; ended = false }
         else if l.starts_with(" ") { out[n].rows.push(Row { kind: "same", text: l[1..].clone(), old, new }); old += 1; new += 1; ended = false }
@@ -158,6 +158,21 @@ fn patch_rows(m: Model, r: Room, d: Diff) -> Vec<Node> {
             } else {
                 for k in gone { rows.push(show.line(m, k, "d")); show.asks(m, r, [k], mut rows) }
                 for k in came { rows.push(show.line(m, k, "a")); show.asks(m, r, [k], mut rows) }
+            }
+        }
+        // A binary picture has no lines to show: show the picture itself, before and after when it changed.
+        if (f.word == "not text" || f.word == "gone" || f.word == "new" || f.word == "moved") && look_of(f.path) == "picture" {
+            let alt = escaped(f.path)
+            if d.at != "" {
+                let base = d.at[..d.at.len() - 1].clone()
+                let before_path = if f.was != "" { f.was.clone() } else { f.path.clone() }
+                let before = escaped(r.raw_at("$base^:", before_path))
+                let after = escaped(r.raw_at("$base:", f.path.clone()))
+                if f.word == "gone" { rows.push(html("div", "diff-pic", "<img src=\"$before\" alt=\"Before: $alt\">")) }
+                else if f.added { rows.push(html("div", "diff-pic", "<img src=\"$after\" alt=\"$alt\">")) }
+                else { rows.push(html("div", "diff-pic", "<img src=\"$before\" alt=\"Before: $alt\"><img src=\"$after\" alt=\"After: $alt\">")) }
+            } else if f.word != "gone" {
+                rows.push(html("div", "diff-pic", "<img src=\"${escaped(r.raw(f.path.clone()))}\" alt=\"$alt\">"))
             }
         }
         let top: Vec<Node> = [icon("file-text"), words("span", "grow cut", if f.was != "" { "${f.was} → ${f.path}" } else { f.path.clone() })]

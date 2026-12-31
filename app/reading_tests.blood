@@ -706,3 +706,55 @@ priv fn press_in(n: Node, name: str, label: str, mut m: Model) -> bool {
     }
     false
 }
+
+/// What the page shows, what is in the field, what goes out, and what the app says aloud.
+priv fn finder_state(m: Model) -> str {
+    let rows = std.text.join([read_all(.El(e.clone())) for e in view(m).all_of("pick")], "|")
+    "${read_all(view(m))}##$rows##${std.json.encode(m.kept)}##${std.json.encode(m.out)}##${m.hand}##${m.copies}##${m.word}"
+}
+
+/// Every row of a finder, pressed with the mouse, must leave the page as Enter on that row does.
+priv fn finder_press_is_enter(mut m: Model, f: Find) {
+    let i: u64 = 0
+    for h in f.hits {
+        let picked = f.clone()
+        picked.pick = i
+        let enter = m.clone()
+        enter.find = .Some(picked.clone())
+        enter.on(.Take)
+        let press = m.clone()
+        press.find = .Some(picked)
+        let rows = view(press).all_of("pick")
+        if i >= rows.len() { assert false }
+        let row = rows[i].clone()
+        if row.on.is_empty() { assert false }
+        press.on(row.on[0].1.clone())
+        assert if finder_state(enter) == finder_state(press) { "ok" } else { "row ${h.name}: ${finder_state(enter)} != ${finder_state(press)}" } == "ok"
+        i += 1
+    }
+}
+
+test "pressing any row of the four finders is the same as Enter on it" {
+    let m = some_said([("# Same", "Done"), ("Same", "Done"), ("Same", "Done")])?
+    m.on(.Draft { to: .New, text: "Say " })
+    // Everything: ordinary finder.
+    m.on(.Find)
+    let .Some(f) = m.find.clone() else { assert false }
+    finder_press_is_enter(mut m.clone(), f)
+    // What a slash offers.
+    m.on(.Slash(.New))
+    let .Some(f) = m.find.clone() else { assert false }
+    finder_press_is_enter(mut m.clone(), f)
+    // What a dollar offers, once the files come.
+    m.on(.Draft { to: .New, text: "Fix $$d" })
+    m.on(.Dollar { to: .New, q: "d", at: 7 })
+    m.reply(m.out[m.out.len() - 1].id, true, ".claude/skills/diagrams/SKILL.md\n")
+    let .Some(f) = m.find.clone() else { assert false }
+    finder_press_is_enter(mut m.clone(), f)
+    // What an @ offers, once the files come.
+    m.on(.Draft { to: .New, text: "Look at @re" })
+    m.on(.Mention { to: .New, at: 9 })
+    m.reply(m.out[m.out.len() - 1].id, true, "src/repo.rs\nREADME.md\n")
+    let .Some(f) = m.find.clone() else { assert false }
+    finder_press_is_enter(mut m.clone(), f)
+}

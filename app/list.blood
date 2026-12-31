@@ -88,6 +88,31 @@ fn Model.is_in_list(m: Model, r: Room, t: Vec<u64>, how: How) -> bool {
     m.in_view(r) && (!m.is_folded(r) || how is .Ask || here)
 }
 
+/// After putting away or putting off the thread you are reading, open the next one left in the list,
+/// wrapping round, or begin a new thread in the same project.
+pub fn Model.after_park(mut m: Model, room: str, ask: u64) {
+    let here = m.at == .Thread { room: room.clone(), ask }
+    if !here { return }
+    let one = Place.Thread { room: room.clone(), ask }
+    let all = m.threads()
+    let left = m.row_places()
+    let from: u64 = 0
+    for i in 0..all.len() {
+        let p = Place.Thread { room: m.rooms[all[i].0].who.clone(), ask: all[i].1[0] }
+        if p == one { from = i + 1; break }
+    }
+    let next: Option<Place> = .None
+    for k in 0..all.len() {
+        let at = (from + k) % all.len()
+        let p = Place.Thread { room: m.rooms[all[at].0].who.clone(), ask: all[at].1[0] }
+        if left.contains(p.clone()) { next = .Some(p); break }
+    }
+    if next is .Some(p) { m.go(p) } else {
+        m.go(.Home { room: m.room_of(room).who.clone(), seat: 0 })
+        m.on(.New)
+    }
+}
+
 /// The next thread that needs you, after the one you are in.
 fn Model.next_need(m: Model) -> Option<Place> {
     let all: Vec<Place> = []
@@ -223,35 +248,80 @@ fn Model.stands_yet(m: Model, p: Place) -> bool {
     }
 }
 
-/// The threads you looked at, the last one first.
-fn Model.latest(m: Model) -> Vec<Place> { [p.clone() for p in m.recent if m.stands_yet(p)] }
+/// Whether this thread was put away by hand or by age.
+fn Model.away_thread(m: Model, p: Place) -> bool {
+    let .Thread { room, ask } = p else { return false }
+    let r = m.room_of(room)
+    let t = r.thread(ask) ?? return false
+    m.is_away(r, t, r.stands(t, r.waits()))
+}
 
-/// One further in the list of those; it opens with the one before this.
-fn Model.switches(mut m: Model, by: i64) {
+/// The threads you looked at, the last one first, filled up to ten with the newest use.
+fn Model.latest(m: Model) -> Vec<Place> {
+    let all: Vec<Place> = []
+    for p in m.recent { if m.stands_yet(p.clone()) && !m.away_thread(p.clone()) { all.push(p.clone()) } }
+    if all.len() >= 10 { return all }
+    let rest: Vec<(i64, Place)> = []
+    for r in m.rooms {
+        for t in r.threads() {
+            let at: Place = .Thread { room: r.who.clone(), ask: t[0] }
+            if !all.contains(at.clone()) && !m.away_thread(at.clone()) { rest.push((r.moved(t), at)) }
+        }
+    }
+    rest.sort_by_key() { one => ~one.0 }
+    for one in rest { if all.len() >= 10 { break }; all.push(one.1.clone()) }
+    all
+}
+
+/// Says in words which thread the recent shortcut has chosen.
+fn Model.says_recent(mut m: Model, at: Place) {
+    if at is .Thread { room, ask } {
+        let r = m.room_of(room)
+        if r.thread(ask) is .Some(t) { m.call = m.title(r, t) }
+    }
+}
+
+/// The thread the recent shortcut chose, or the one before where you are on its first press.
+fn Model.recent_step(mut m: Model, by: i64) {
     let all = m.latest()
-    let first: i64 = if m.at is .Thread { .. } { 0 } else { -1 }
-    if all.is_empty() || all.len() == 1 && first == 0 { return }
+    if all.is_empty() { return }
     let n = all.len().to_i64()
-    let now = if m.switcher is .Some(k) { k.to_i64() } else { first }
-    m.switcher = .Some(((now + by + n) % n).to_u64())
+    let k: i64 = if m.recent_at.clone() is .Some(at) {
+        let i: i64 = 0
+        while i < n && all[i.to_u64()] != at { i += 1 }
+        i
+    } else if m.at == all[0] { 0 } else { -1 }
+    let next = ((k + by + n) % n).to_u64()
+    m.recent_at = .Some(all[next].clone())
+    m.says_recent(all[next].clone())
 }
-fn Model.switched(mut m: Model) {
-    let k = m.switcher ?? return
-    m.switcher = .None
-    let all = m.latest()
-    if k < all.len() { m.go(all[k].clone()) }
+
+/// The modifier stayed down: draw the list around the chosen thread.
+fn Model.recent_show(mut m: Model) {
+    if m.recent_at is .Some(_) { m.recent_shown = true }
 }
+
+/// The modifier let go, or Enter in the list: open the chosen thread if it still stands.
+fn Model.recent_commit(mut m: Model) {
+    let .Some(at) = m.recent_at.clone() else { return }
+    m.recent_at = .None
+    m.recent_shown = false
+    if m.stands_yet(at.clone()) { m.go(at) }
+}
+
+/// The window lost the focus, Escape, or a pointer pressed before the list showed.
+fn Model.recent_cancel(mut m: Model) { m.recent_at = .None; m.recent_shown = false }
 
 priv fn switcher(m: Model) -> Node {
-    let k = m.switcher ?? return text("")
+    if !m.recent_shown { return text("") }
+    let chosen = m.recent_at.clone() ?? return text("")
     let rows: Vec<Node> = []
-    let i: u64 = 0
     for p in m.latest() {
         let .Thread { room, ask } = p.clone() else { continue }
         let r = m.room_of(room)
         let t = r.thread(ask) ?? continue
-        rows.push(el("button", if i == k { "pick on" } else { "pick" }, [badge(m, r), words("span", "grow cut", m.title(r, t)), status(m, r, t, r.stands(t, r.waits()), "seen")]).with("aria-selected", if i == k { "true" } else { "false" }).when("click", .Go(p.clone())))
-        i += 1
+        let on = p == chosen
+        rows.push(el("button", if on { "pick on" } else { "pick" }, [badge(m, r), words("span", "grow cut", m.title(r, t)), status(m, r, t, r.stands(t, r.waits()), "seen")]).with("aria-selected", if on { "true" } else { "false" }).when("click", .RecentTake { at: p.clone() }))
     }
     el("div", "switcher g thick", rows).with("role", "listbox").with("aria-label", "Threads you looked at").keyed("switcher")
 }
