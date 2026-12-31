@@ -1178,10 +1178,11 @@ test "words are found inside threads, and a slash offers what can be done from t
     let .Some(dollar) = m.find.clone() else { assert false }
     assert dollar.text == "d" && dollar.hits.len() == 1
     m.on(.Take)
-    assert m.draft(.New) == "Fix the login with Use the skill diagrams.  and then test"
+    assert m.draft(.New) == "Fix the login with Use the skill diagrams. and then test"
+    m.on(.FilesOf)
     m.on(.Draft { to: .New, text: "Please :diagrams now" })
     m.on(.Skill { to: .New, name: "diagrams", at: 16 })
-    assert m.draft(.New) == "Please Use the skill diagrams.  now"
+    assert m.draft(.New) == "Please Use the skill diagrams. now"
     m.on(.Draft { to: .New, text: "Cost is $5, time 10:30" })
     m.on(.Skill { to: .New, name: "nope", at: 22 })
     assert m.draft(.New) == "Cost is $5, time 10:30"
@@ -1649,7 +1650,8 @@ test "a skill pick replaces only the token at the caret, for any words around it
         let at = before.len() + ":diagrams".len()
         m.on(.Draft { to: .New, text: text.clone() })
         m.on(.Skill { to: .New, name: "diagrams", at })
-        assert m.draft(.New) == "${before}Use the skill diagrams. ${after}"
+        let gap = if after.starts_with(" ") || after.starts_with("\n") { "" } else { " " }
+        assert m.draft(.New) == "${before}Use the skill diagrams.${gap}${after}"
     }
     // A colon inside a word is no skill.
     m.on(.Draft { to: .New, text: "10:diagrams" })
@@ -1715,4 +1717,21 @@ test "the example's files let a dollar with a letter pick the diagrams skill wit
     assert if m.find is .Some(f) && f.at == caret { "ok" } else { "at=${(m.find ?? return).at.show(mut "")} caret=${caret.show(mut "")} len=${m.draft(.New).len().show(mut "")}" } == "ok"
     m.on(.Take)
     assert m.draft(.New) == "${before}Use the skill diagrams. "
+}
+
+test "a colon skill asks for files, keeps one space, and waits when the answer is late" {
+    let m = some_said([("Do", "Done")])?
+    m.on(.FilesOf)
+    m.on(.Draft { to: .New, text: "Please :diagrams now" })
+    m.on(.Skill { to: .New, name: "diagrams", at: 16 })
+    // The answer comes after the space: the pending name is applied when the files arrive.
+    let id = m.out[m.out.len() - 1].id
+    assert m.pending_skill is .Some(_)
+    m.reply(id, true, ".claude/skills/diagrams/SKILL.md\n")
+    assert m.draft(.New) == "Please Use the skill diagrams. now" && m.pending_skill is .None
+    // A name that is no skill stays as it was.
+    m.on(.Draft { to: .New, text: "Please :nope " })
+    m.on(.Skill { to: .New, name: "nope", at: 12 })
+    assert m.draft(.New) == "Please :nope " && m.pending_skill is .Some(_)
+    m.pending_skill = .None
 }

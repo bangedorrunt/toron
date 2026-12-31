@@ -1240,3 +1240,21 @@ test "drawing on a picture keeps its pixels, follows the hand, and undo restores
         assert if after == "0,128,128" { "ok" } else { "after undo $after" } == "ok"
     }
 } }
+
+test "a colon skill works by keys on a fresh page, and keeps the words around it" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    b.opens("Limit public search")?
+    let field = "document.querySelector('.comp textarea')"
+    b.press(field)?
+    b.types("Please :diagrams now")?
+    b.waits("$field.value === 'Please Use the skill diagrams. now'")?
+    // With the caret in the middle of the words, the same thing works there.
+    b.types("\u{E011}")?
+    for _ in 0..7 { b.types("\u{E014}")? }
+    b.types(":diagrams ")?
+    b.waits("$field.value === 'Please Use the skill diagrams. Use the skill diagrams. now'")?
+    // Names that are not skills, or colons in times and addresses, stay words.
+    b.types("\u{E013}:nope 10:30 http://x ")?
+    assert b.js("return document.querySelector('.comp textarea').value")? == "Please Use the skill diagrams. Use the skill diagrams. now:nope 10:30 http://x "
+} }
