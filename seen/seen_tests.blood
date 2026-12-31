@@ -1390,19 +1390,25 @@ test "a drawn picture waiting in the box takes its own place on Enter, keeping t
         let _ = b.js("window.keeps = 1")?
         let paste = "const make = color => { const c = Object.assign(document.createElement('canvas'), { width: 200, height: 100 }), x = c.getContext('2d'); x.fillStyle = color; x.fillRect(0, 0, 200, 100); const bin = atob(c.toDataURL('image/png').split(',')[1]), a = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i); return new File([a], color === '#008080' ? 'first.png' : 'second.png', { type: 'image/png' }) }; const d = new DataTransfer(); for (const f of [make('#008080'), make('#0000ff')]) d.items.add(f); const t = document.querySelector('.comp textarea'); t.focus(); t.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: d }))"
         let _ = b.js(paste)?
+        std.sys.Stdio.eprintln("step pasted")
         b.waits("document.querySelectorAll('.comp .clip-pic').length === 2")?
         let _ = b.js("[...document.querySelectorAll('.comp .clip-pic')][1].click()")?
+        std.sys.Stdio.eprintln("step opened")
         let draw = "document.querySelector('.big [title=\"Draw\"]')"
         b.waits("$draw && !$draw.hidden")?
         let _ = b.js("$draw.click()")?
+        std.sys.Stdio.eprintln("step draw pressed")
         b.waits("document.querySelector('.big .paint')")?
         let _ = b.js("document.querySelector('.big .painting [title=\"Red\"]').click()")?
+        std.sys.Stdio.eprintln("step red pressed")
         let rect = b.js("const r = document.querySelector('.big .paint').getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)].join()")?.split(",")
         let got = rounds(std.text.join(rect, ","), 4)?
         let (left, top, wide, high) = (got[0], got[1], got[2], got[3])
         let xy = place(left, top, wide, high, 0.5, 0.5).split(" ")
         let _ = b.acts(["{\"type\":\"pointerMove\",\"duration\":0,\"x\":${xy[0]},\"y\":${xy[1]}}", "{\"type\":\"pointerDown\",\"duration\":0,\"button\":0}", "{\"type\":\"pause\",\"duration\":50}", "{\"type\":\"pointerUp\",\"duration\":0,\"button\":0}"])?
+        std.sys.Stdio.eprintln("step stroked")
         b.types(ENTER)?
+        std.sys.Stdio.eprintln("step entered")
         let shut = b.js("for (const end = Date.now() + 10000; Date.now() < end; ) { if (!document.querySelector('.big') && document.querySelectorAll('.comp .clip-pic').length === 2) return 'yes'; await new Promise(g => setTimeout(g, 50)) } return 'never: big=' + !!document.querySelector('.big') + ' drawing=' + !!document.querySelector('.big.drawing') + ' done=' + !!document.querySelector('.big [data-paint=done]')")?
         assert shut == "yes"
         let check = "return await Promise.all([...document.querySelectorAll('.comp .clip-pic img')].map(async img => { const r = await fetch(img.src), b = await r.blob(), u = URL.createObjectURL(b), i = new Image(); await new Promise(g => { i.onload = g; i.src = u }); const c = Object.assign(document.createElement('canvas'), { width: i.width, height: i.height }), x = c.getContext('2d'); x.drawImage(i, 0, 0); const at = (fx, fy) => [...x.getImageData(Math.round(i.width * fx), Math.round(i.height * fy), 1, 1).data].slice(0, 3).join(); return [at(0.1, 0.1), at(0.5, 0.5)].join('|') }))"
