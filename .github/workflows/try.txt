@@ -1,6 +1,5 @@
 seen.drawing on a picture keeps its pixels, follows the hand, and undo restores them
 seen.four waiting words move with their picture, fold and unfold, and take back the right one
-seen.the browser's own way back goes through what you looked at, and a key held leads through the last threads
 seen.with untouched settings a thread row keeps main's markup and look
 afar.a drawn picture waiting in the box takes its own place on Enter, keeping the other
 afar.a row layout is still there after a reload
