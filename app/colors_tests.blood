@@ -28,3 +28,16 @@ test "a theme of VS Code gives its colors, with remarks and commas as such files
     assert !bright.night && bright.paint.has("fg") is .None
     for bad in ["", "{", "[]", "{\"colors\":{}}", "{\"colors\":{\"editor.background\":\"red\"}}"] { assert (try theme_of(bad)).is_err() }
 }
+
+test "a VS Code theme that omits roles gets readable derived values" {
+    // t3code vscodeThemeImport.test.ts: fills every role the file omits with a readable derived value.
+    let t = theme_of("{\"type\":\"dark\",\"name\":\"Bare\",\"colors\":{\"editor.background\":\"#10131a\"}}")?
+    let bg = rgb_of("#10131a") ?? return
+    assert t.paint.has("bg") == .Some(bg)
+    let fg = t.paint.at("fg", t.night)
+    let main = t.paint.at("main", t.night)
+    let ok = t.paint.at("ok", t.night)
+    assert fg.against(bg) >= 4.5
+    assert main.against(bg) >= 3.0
+    assert ok.against(bg) >= 3.0
+}

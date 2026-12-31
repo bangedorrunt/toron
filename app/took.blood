@@ -25,8 +25,8 @@ fn Model.takes_in(mut m: Model, room: str) {
 }
 
 /// An hour or a day in which something was taken, by the clocks you go by: which one, and what it is called.
-pub fn Model.stretch(m: Model, at: i64, hours: bool) -> i64 { let s = at / 1000 + m.clock.offset(at); s / (if hours { 3600 } else { 86_400 }) }
-pub fn Model.stretch_name(m: Model, slot: i64, hours: bool, whole: bool) -> str {
+fn Model.stretch(m: Model, at: i64, hours: bool) -> i64 { let s = at / 1000 + m.clock.offset(at); s / (if hours { 3600 } else { 86_400 }) }
+fn Model.stretch_name(m: Model, slot: i64, hours: bool, whole: bool) -> str {
     let day = if hours { slot / 24 } else { slot }
     let (_, month, d) = date_of(day)
     let date = "${MONTHS[month.to_u64() - 1]} $d"
