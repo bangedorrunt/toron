@@ -71,3 +71,72 @@ test "a model's cache prices say they are read prices, while token prices do not
     }
     assert hints.filter({ h => h == "as read" }).len() == 2 && read_all(view(m)).contains("Your own price for a million tokens")
 }
+
+test "a step shows what it changed only when it finished well, not when it failed" {
+    let patch = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1 +1 @@\n-a\n+b\n"
+    let m = started("Make it fast")?
+    let _ = m.wakes(1)
+    m.on(.Go(ASKED))
+    m.now = 4000
+    let _ = m.wants()
+    m.rooms[0].world.programs.push(core.Program { asks: [0], patch: patch.clone() })
+    m.rooms[0].see(m.now)
+    m.hear("p/1/said/1", core.Said { kind: "for", id: "0" })
+    m.hear("p/1/said/1", core.Said { at: 3200, id: "t1", kind: "tool", name: "bash", given: "{\"file\":\"a.rs\"}", text: "", ms: 2500 })
+    m.on(.Fold("did 1/0"))
+    m.readies()
+    assert read_all(view(m)).contains("What changed in a.rs")
+    let n = started("Make it fast")?
+    let _ = n.wakes(1)
+    n.on(.Go(ASKED))
+    n.now = 4000
+    let _ = n.wants()
+    n.rooms[0].world.programs.push(core.Program { asks: [0], patch: patch.clone() })
+    n.rooms[0].see(n.now)
+    n.hear("p/1/said/1", core.Said { kind: "for", id: "0" })
+    n.hear("p/1/said/1", core.Said { at: 3200, id: "t1", kind: "tool", name: "bash", given: "{\"file\":\"a.rs\"}", text: "", ms: 2500, bad: true })
+    n.on(.Fold("did 1/0"))
+    n.readies()
+    assert !read_all(view(n)).contains("What changed in a.rs")
+}
+
+test "the working line tells what the captain itself is doing, not another seat's tool" {
+    let m = started("Make it fast")?
+    m.on(.Go(.Thread { room: "1", ask: 0 }))
+    m.rooms[0].world.seats[1].at = .Busy
+    m.rooms[0].now = [(2, core.Said { kind: "tool", name: "bash", given: "make", text: "", ms: 2000 })]
+    assert read_all(view(m)).contains("thinking")
+    m.rooms[0].now = [(1, core.Said { kind: "tool", name: "bash", given: "make", text: "", ms: 2000 })]
+    assert read_all(view(m)).contains("Ran make")
+}
+
+test "a file's own menu does not mark an action as already on" {
+    let m = started("Say hello")?
+    m.on(.Go(.Thread { room: "1", ask: 0 }))
+    m.on(.Menu(.File { room: "1", path: "src/a.rs:3" }))
+    let picks = 0u64
+    for e0 in walk_els(view(m)) {
+        let e = e0.clone()
+        if e.tag == "button" && e.attr("class") == .Some("pick") {
+            picks += 1
+            for k in e.kids { if k is .El(c) { assert c.attr("icon") != .Some("check") } }
+        }
+    }
+    assert picks >= 4
+}
+
+test "a wide picture behind the page stays wide, while a project picture is square" {
+    let m = started("Say hello")?
+    m.on(.Go(.Settings { tab: "look", room: "" }))
+    let picks: Vec<str> = []
+    for e0 in walk_els(view(m)) {
+        let e = e0.clone()
+        if e.attr("data-pick") is .Some(p) { picks.push(p.clone()) }
+    }
+    assert picks.contains("wide") && !picks.contains("square")
+}
+
+test "a limit under a sign is said as a limit, and an accent over one is said as an accent" {
+    assert spoken_math("<math><munder><mo>lim</mo><mrow><mi>x</mi></mrow></munder></math>") == "the lim as x of"
+    assert spoken_math("<math><mover><mi>x</mi><mo>^</mo></mover></math>").contains("hat")
+}
