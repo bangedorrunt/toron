@@ -190,10 +190,12 @@ pub struct Model {
     earlier: Option<(str, u64)> = .None
     /// What is being read aloud.
     reads: Option<Reads> = .None
-    /// What the screen reader hears in its polite regions, and when the last step went out.
+    /// What the screen reader has heard, and what it hears in its polite regions now.
+    heard: Option<Heard> = .None
+    status_memory: Option<StatusMemory> = .None
+    status_call: str = ""
     message_call: str = ""
     step_call: str = ""
-    announce_at: i64 = 0
     /// The last thing the page is to do by hand, which no picture of it can say, and the how manieth it is.
     hand: str = ""
     hand_at: u64 = 0
@@ -1033,28 +1035,68 @@ fn Model.list(mut m: Model, hub: str, harness: str) {
 
 // What is yours
 
-/// The most recent words of each kind from the agents in the open thread.
-priv fn Model.announces(mut m: Model) {
+/// The screen reader's own small machine, fed from this thread's words, steps and status.
+fn Model.announces(mut m: Model) {
+    m.status_call = ""
     m.message_call = ""
     m.step_call = ""
-    let level = m.pref("announce")
-    if level == "status" { return }
-    let .Thread { room, ask } = m.at.clone() else { return }
-    let r = m.room_of(room)
-    let t = r.thread(ask) ?? return
-    let words: (i64, str) = (0, "")
-    let step: (i64, str) = (0, "")
-    for (_, said) in r.now {
-        if t.contains(ask) && (said.kind == "text" || said.kind == "more" || said.kind == "you") && said.at > words.0 { words = (said.at, said.text.clone()) }
-        if said.kind == "tool" && said.name != "" && said.at > step.0 { step = (said.at, said.name.clone()) }
+    let .Thread { room, ask } = m.at.clone() else { m.heard = .None; m.status_memory = .None; return }
+    // Read only what this thread holds, then let go of the room before writing into `m`.
+    let (thread_status, detail) = {
+        let r = m.room_of(room)
+        let t = r.thread(ask) ?? return
+        let how = r.stands(t, r.waits())
+        let status = match how { .Ask => "input", .Work => "working", .Done => "idle" }
+        let approval = 0u64
+        for a in t {
+            if r.world.open(a) && r.world.asks[a].kind is .Review { .. } && r.world.asks[a].to == .Some(core.YOU) { approval = a; break }
+        }
+        let thread_status = ActivityStatus {
+            status: if approval > 0 { "approval" } else { status }
+            request_id: if approval > 0 { "$approval" } else if how is .Ask { "$ask" } else { "" }
+            run_id: "${t[0]}"
+            run_status: match how { .Done => "completed", .Work => "running", _ => "" }
+        }
+        let msgs: Vec<Announced> = []
+        for s in m.streams {
+            if s.room != room || !t.contains(s.root) { continue }
+            for i in 0..s.acts.len() {
+                let a = s.acts[i]
+                let kind = a.said.kind
+                if kind != "text" && kind != "more" || a.said.text == "" || kind == "you" { continue }
+                let went_on = false
+                for j in i + 1..s.acts.len() {
+                    let k = s.acts[j].said.kind
+                    if k == "tool" || k == "text" || k == "more" { went_on = true; break }
+                }
+                msgs.push(Announced { id: "${s.room}/${s.seat}/${a.said.id}", text: a.said.text.clone(), finished: went_on, fresh: true })
+            }
+        }
+        let step: Option<str> = .None
+        let last = 0i64
+        for (_, said) in r.now {
+            if said.at <= last { continue }
+            let label: Option<str> = if said.kind == "think" && said.text != "" {
+                .Some("Thinking")
+            } else if said.kind == "tool" && said.name != "" && !said.bad {
+                let words = "${verb(said.name.clone())} ${about(said.given.clone())}".trim().clone()
+                if words == "" { .None } else { .Some(announce_plain(words, ACTIVITY_MAX)) }
+            } else {
+                .None
+            }
+            last = said.at
+            match label { .Some(l) => step = .Some(l), .None => {} }
+        }
+        let author = if 1 < r.world.seats.len() { r.name_of(.Some(1)) } else { "ada" }
+        (thread_status, Detail { author, activity: step, messages: msgs, tail: "" })
     }
-    if words.0 > 0 { m.message_call = words.1 }
-    if level != "everything" || m.message_call != "" || m.call != "" { return }
-    // A step waits two seconds after the last one, and a message or status cancels it.
-    if step.0 > 0 && m.now - m.announce_at >= 2_000 {
-        m.step_call = "Step: ${step.1}"
-        m.announce_at = m.now
-    }
+    let got_status = next_status(m.status_memory, thread_status)
+    m.status_memory = .Some(got_status.memory)
+    m.status_call = match got_status.announcement { .Some(a) => a.clone(), .None => "" }
+    let got = next_announcement(m.heard, m.pref("announce"), thread_status.status, detail, m.now)
+    m.heard = .Some(got.heard)
+    m.message_call = std.text.join(got.messages, ". ")
+    match got.activity { .Some(a) => m.step_call = a.clone(), .None => {} }
 }
 
 /// Has the page do something: `see NAME`, `turn BY`, `end`, `place`.

@@ -1,0 +1,164 @@
+namespace app
+
+/// Cases taken from t3code's `turnDetailAnnouncement.test.ts` and `threadActivityAnnouncement.test.ts`.
+priv fn spoke(id: str, finished: bool = true, fresh: bool = false) -> Announced {
+    Announced { id: id.clone(), text: id.clone(), finished, fresh }
+}
+priv fn frame(activity: Option<str>, msgs: Vec<Announced>, status: str = "working") -> Detail {
+    Detail { author: "T3 Code", activity: activity.clone(), messages: msgs.clone(), tail: "" }
+}
+priv fn speak(level: str, frames: Vec<Detail>) -> Vec<str> {
+    let was: Option<Heard> = .None
+    let spoken: Vec<str> = []
+    for next in frames {
+        let got = next_announcement(was, level, "working", next, 0)
+        was = .Some(got.heard.clone())
+        for m in got.messages { spoken.push(m.clone()) }
+        match got.activity { .Some(a) => spoken.push(a.clone()), .None => {} }
+    }
+    spoken
+}
+
+test "says each message and step once at the status level" {
+    let turn: Vec<Detail> = [
+        frame(.None, []),
+        frame(.Some("Running git".clone()), [spoke("first", false)]),
+        frame(.Some("Running git".clone()), [spoke("first", false)]),
+        frame(.Some("Reading a.ts".clone()), [spoke("first"), spoke("second", false)]),
+        frame(.None, [spoke("first"), spoke("second")])
+    ]
+    assert speak("status", turn) == []
+}
+
+test "says each message and step once at the messages level" {
+    let turn: Vec<Detail> = [
+        frame(.None, []),
+        frame(.Some("Running git".clone()), [spoke("first", false)]),
+        frame(.Some("Running git".clone()), [spoke("first", false)]),
+        frame(.Some("Reading a.ts".clone()), [spoke("first"), spoke("second", false)]),
+        frame(.None, [spoke("first"), spoke("second")])
+    ]
+    assert speak("messages", turn) == ["T3 Code: first", "T3 Code: second"]
+}
+
+test "says each message and step once at the everything level" {
+    let turn: Vec<Detail> = [
+        frame(.None, []),
+        frame(.Some("Running git".clone()), [spoke("first", false)]),
+        frame(.Some("Running git".clone()), [spoke("first", false)]),
+        frame(.Some("Reading a.ts".clone()), [spoke("first"), spoke("second", false)]),
+        frame(.None, [spoke("first"), spoke("second")])
+    ]
+    assert speak("everything", turn) == ["Running git", "T3 Code: first", "Reading a.ts", "T3 Code: second"]
+}
+
+test "stays silent about what was there when the thread opened" {
+    assert speak("everything", [
+        frame(.Some("Running git".clone()), [spoke("first")]),
+        frame(.Some("Running git".clone()), [spoke("first")]),
+        frame(.Some("Reading a.ts".clone()), [spoke("first"), spoke("second", true, true)])
+    ]) == ["T3 Code: second", "Reading a.ts"]
+}
+
+test "a step waits its turn, and a newer step takes the place of the one that waited" {
+    let base = next_announcement(.None, "everything", "working", frame(.None, []), 0)
+    let first = next_announcement(.Some(base.heard), "everything", "working", frame(.Some("Running git".clone()), []), 0)
+    assert first.activity == .Some("Running git")
+    let second = next_announcement(.Some(first.heard), "everything", "working", frame(.Some("Reading a.ts".clone()), []), 1000)
+    assert second.activity is .None
+    let third = next_announcement(.Some(second.heard), "everything", "working", frame(.Some("Reading a.ts".clone()), []), 2000)
+    assert third.activity == .Some("Reading a.ts")
+    // A newer step while one is waiting takes its place.
+    let base = next_announcement(.None, "everything", "working", frame(.None, []), 0)
+    let a = next_announcement(.Some(base.heard), "everything", "working", frame(.Some("Running git".clone()), []), 100)
+    let b = next_announcement(.Some(a.heard), "everything", "working", frame(.Some("Reading a.ts".clone()), []), 1000)
+    assert b.heard.pending == .Some("Reading a.ts")
+    let c = next_announcement(.Some(b.heard), "everything", "working", frame(.Some("Editing b.blood".clone()), []), 1500)
+    assert c.heard.pending == .Some("Editing b.blood")
+}
+
+test "a message holds steps for as long as it takes to read it, at most fifteen seconds" {
+    let text = std.text.repeat("a", 400)
+    let base = next_announcement(.None, "everything", "working", frame(.None, []), 0)
+    let first = next_announcement(.Some(base.heard), "everything", "working", frame(.None, [Announced { id: "m", text, finished: true, fresh: true }]), 0)
+    assert first.messages.len() == 1 && first.heard.quiet_until == 15_000
+    let early = next_announcement(.Some(first.heard), "everything", "working", frame(.Some("Running git".clone()), []), 14_000)
+    assert early.activity is .None
+    let late = next_announcement(.Some(early.heard), "everything", "working", frame(.Some("Running git".clone()), []), 15_000)
+    assert late.activity == .Some("Running git")
+}
+
+test "plain words drop markdown and cut between whole signs, saying when there is more" {
+    assert announce_plain("**Bold** and | table |", 2000) == "Bold and | table |"
+    let long = std.text.repeat("x", 2500)
+    assert announce_plain(long, 2000) == "${std.text.repeat("x", 2000)} More in the thread."
+    assert announce_plain("a😀b", 2) == "a😀…"
+}
+
+test "a step is cut to a hundred and twenty signs" {
+    assert announce_plain(std.text.repeat("z", 200), 120) == "${std.text.repeat("z", 120)}…"
+}
+
+test "a step is said again after a pause for a question" {
+    let base = next_announcement(.None, "everything", "working", frame(.None, []), 0)
+    let working = next_announcement(.Some(base.heard), "everything", "working", frame(.Some("Running git".clone()), []), 2000)
+    assert working.activity == .Some("Running git")
+    let asked = next_announcement(.Some(working.heard), "everything", "input", frame(.None, []), 4000)
+    assert asked.activity is .None
+    let resumed = next_announcement(.Some(asked.heard), "everything", "working", frame(.Some("Running git".clone()), []), 6000)
+    assert resumed.activity == .Some("Running git")
+}
+
+test "nothing is said once the turn is idle, however late its words arrive" {
+    let working = next_announcement(.None, "everything", "working", frame(.Some("Running git".clone()), [spoke("first", false)]), 0)
+    let idle = next_announcement(.Some(working.heard), "everything", "idle", frame(.None, [spoke("first", true, true)]), 2000)
+    assert idle.messages.is_empty() && idle.activity is .None
+}
+
+test "raising the level mid-turn replays nothing, and changing it starts from what is there" {
+    let status = next_announcement(.None, "status", "working", frame(.Some("Running git".clone()), [spoke("first", true, true)]), 0)
+    assert status.messages.is_empty() && status.activity is .None
+    let everything = next_announcement(.Some(status.heard), "everything", "working", frame(.Some("Running git".clone()), [spoke("first", true, true)]), 2000)
+    assert everything.messages.is_empty() && everything.activity is .None
+    // Only a step that changes afterwards is read.
+    let later = next_announcement(.Some(everything.heard), "everything", "working", frame(.Some("Reading a.ts".clone()), []), 4000)
+    assert later.activity == .Some("Reading a.ts")
+}
+
+/// Cases from t3code's `threadActivityAnnouncement.test.ts`.
+priv fn status_speak(snapshots: Vec<ActivityStatus>) -> Vec<str> {
+    let memory: Option<StatusMemory> = .None
+    let spoken: Vec<str> = []
+    for s in snapshots {
+        let got = next_status(memory, s)
+        memory = .Some(got.memory)
+        match got.announcement { .Some(a) => spoken.push(a.clone()), .None => {} }
+    }
+    spoken
+}
+priv fn status_idle(run: str, outcome: str) -> ActivityStatus { ActivityStatus { status: "idle", run_id: run.clone(), run_status: outcome.clone() } }
+priv fn status_busy(status: str = "working") -> ActivityStatus {
+    ActivityStatus { status: status.clone(), run_id: "run-2", run_status: "running", request_id: if status == "working" { "" } else { "request-1" } }
+}
+
+test "follows a turn from start to finish" {
+    assert status_speak([status_idle("run-1", "completed"), status_busy(), status_busy(), status_idle("run-2", "completed")]) == ["Working", "Done"]
+}
+
+test "stays silent when a thread opens mid-turn or after one" {
+    assert status_speak([status_idle("run-1", "completed"), status_idle("run-1", "completed")]) == []
+    assert status_speak([status_busy(), status_busy()]) == []
+}
+
+test "announces each request once without repeating that work resumed" {
+    assert status_speak([status_busy(), status_busy("approval"), status_busy("approval"), status_busy(), status_busy("input"), status_idle("run-2", "completed")]) == ["Needs approval", "Needs your input", "Done"]
+}
+
+test "a queued message cancelled before it began keeps the last run that did" {
+    assert announced_run("run-3", "cancelled", "", [("run-1", "completed"), ("run-3", "cancelled")]) == ("run-1", "completed")
+    assert announced_run("run-2", "running", "t", [("run-1", "completed")]) == ("run-2", "running")
+}
+
+// The three `offeredPromptSuggestion` cases are left out: toron has no suggestion chips
+// for a rolled-back run or Edit-from-here. `isDetailBehindShell` cannot happen here either:
+// toron reads one state from one log, so there is no detail projection that can lag a shell.

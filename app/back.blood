@@ -492,7 +492,7 @@ priv fn plain_in(all: Vec<Node>, code: bool, mut s: str, mut pic: u64) {
         }
     }
 }
-priv fn plain_of(all: Vec<Node>) -> str { let (s, pic) = ("", 0u64); plain_in(all, false, mut s, mut pic); s }
+pub fn plain_of(all: Vec<Node>) -> str { let (s, pic) = ("", 0u64); plain_in(all, false, mut s, mut pic); s }
 priv fn cut_spaces(s: str) -> str { std.text.join([w.clone() for w in s.replace("\n", " ").replace("\t", " ").split(" ") if w != ""], " ") }
 
 priv const CELL: str = "border:1px solid #d0d7de;padding:6px 12px;vertical-align:top"

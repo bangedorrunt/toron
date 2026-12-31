@@ -14,10 +14,11 @@ pub fn view(m: Model) -> Node {
     if m.menu is .None && m.dialog is .None { kids.push(rests(m)) }
     kids.push(switcher(m))
     kids.push(undone(m))
-    kids.push(el("div", "aloud-only", [text(m.call)]).with("role", "status").with("aria-live", "polite").keyed("call"))
-    kids.push(el("div", "aloud-only", [text(m.message_call)]).with("role", "status").with("aria-live", "polite").keyed("message-call"))
-    kids.push(el("div", "aloud-only", [text(m.step_call)]).with("role", "status").with("aria-live", "polite").keyed("step-call"))
-    if m.hand.starts_with("move") { kids.push(el("div", "aloud-only", [text("Waiting message moved")]).with("role", "status").with("aria-live", "polite").keyed("moved")) } else { text("") }
+    kids.push(el("div", "aloud-only", [text(m.call)]).with("aria-live", "polite").keyed("call"))
+    kids.push(el("div", "aloud-only", [text(m.status_call)]).with("aria-live", "polite").keyed("status-call"))
+    kids.push(el("div", "aloud-only", [text(m.message_call)]).with("aria-live", "polite").keyed("message-call"))
+    kids.push(el("div", "aloud-only", [text(m.step_call)]).with("aria-live", "polite").keyed("step-call"))
+    if m.hand.starts_with("move") { kids.push(el("div", "aloud-only", [text("Waiting message moved")]).with("aria-live", "polite").keyed("moved")) } else { text("") }
     if m.dialog is .Some(d) { kids.push(dialog(m, d).keyed("dialog")) }
     if m.find is .Some(f) { kids.push(finder(f).keyed("find")) }
     if m.word != "" { kids.push(el("button", "word g thick", [icon("info"), words("span", "", m.word)]).with("role", "alert").keyed("word").when("click", .Hush)) }

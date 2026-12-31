@@ -1,0 +1,221 @@
+namespace app
+
+/// One message in the open thread, as it stands now.
+pub struct Announced { pub id: str, pub text: str, pub finished: bool = true, pub fresh: bool = true }
+
+/// What the open thread holds for a screen reader now: the agent's own name, its
+/// current step, and the replies that have been finished.
+pub struct Detail {
+    pub author: str
+    pub activity: Option<str> = .None
+    pub messages: Vec<Announced> = []
+    pub tail: str = ""
+}
+
+/// What the screen reader has heard (or has waiting to hear) so far.
+pub struct Heard {
+    pub activity: Option<str> = .None
+    pub messages: Vec<(str, bool)> = []
+    pub tail: str = ""
+    pub pending: Option<str> = .None
+    pub quiet_until: i64 = 0
+}
+
+/// What to write into the polite live regions now, and what to remember.
+pub struct Spoken {
+    pub heard: Heard
+    pub messages: Vec<str> = []
+    pub activity: Option<str> = .None
+}
+
+/// Long enough for a short label before the next one, and 50 ms a letter for a message.
+pub const ACTIVITY_GAP: i64 = 2_000
+pub const MESSAGE_HOLD_CHAR: i64 = 50
+pub const MESSAGE_HOLD_MAX: i64 = 15_000
+pub const MESSAGE_MAX: u64 = 2_000
+pub const ACTIVITY_MAX: u64 = 120
+
+/// How long the reader needs for `text` before a step may follow it.
+pub fn hold_after(text: str) -> i64 {
+    std.num.min(MESSAGE_HOLD_MAX, std.num.max(ACTIVITY_GAP, text.len().to_i64() * MESSAGE_HOLD_CHAR))
+}
+
+/// Where the whole signs (graphemes) of `text` end, up to `max` of them.
+pub fn grapheme_prefix(text: str, max: u64) -> (str, bool) {
+    let cells: Vec<(u64, u64)> = []
+    let at = 0u64
+    for ch in text.chars() {
+        let size = size_of(ch)
+        if glue(ch) && !cells.is_empty() {
+            let (s, e) = cells[cells.len() - 1]
+            cells[cells.len() - 1] = (s, e + size)
+        } else {
+            cells.push((at, at + size))
+        }
+        at += size
+    }
+    let out = ""
+    for i in 0..std.num.min(cells.len(), max) {
+        let (s, e) = cells[i]
+        out = "$out${text[s..e]}"
+    }
+    (out, cells.len() > max)
+}
+
+/// A mark, joiner or variation selector that belongs to the sign before it.
+priv fn glue(ch: u32) -> bool {
+    ch == 0x200d || ch == 0xfe0f || ch >= 0x300 && ch <= 0x36f || ch >= 0x1ab0 && ch <= 0x1aff || ch >= 0x1dc0 && ch <= 0x1dff || ch >= 0x20d0 && ch <= 0x20ff || ch >= 0xfe20 && ch <= 0xfe2f
+}
+
+/// The one Markdown reader's plain words, cut between whole signs to `max`.
+pub fn announce_plain(text: str, max: u64) -> str {
+    let words = plain_of(nodes_of(html_of(text))).trim().clone()
+    let (kept, cut) = grapheme_prefix(words, max)
+    if !cut { return kept }
+    if max >= MESSAGE_MAX { "$kept More in the thread." } else { "$kept…" }
+}
+
+/// The first look at a thread and a change of level are silent baselines. A finished
+/// message is read once, with the author's name; a step waits its turn and a newer
+/// step takes the place of one that is still waiting.
+pub fn next_announcement(was: Option<Heard>, level: str, status: str, detail: Detail, now: i64) -> Spoken {
+    let before = was ?? Heard {}
+    let activity_now: Option<str> = if status == "working" { detail.activity.clone() } else { Option<str>.None }
+    let heard = Heard {
+        activity: activity_now
+        messages: [(m.id.clone(), m.finished) for m in detail.messages]
+        tail: detail.tail.clone()
+        pending: .None
+        quiet_until: before.quiet_until
+    }
+    if was is .None || level == "status" || status == "idle" {
+        heard.pending = .None
+        heard.quiet_until = now
+        return Spoken { heard }
+    }
+    let said: Vec<str> = []
+    for m in detail.messages {
+        if m.finished && !before.messages.any({ (x) -> bool => x.0 == m.id && x.1 }) && (m.fresh || before.messages.any({ (x) -> bool => x.0 == m.id })) {
+            let text = announce_plain(m.text.clone(), MESSAGE_MAX)
+            if text != "" { said.push("${detail.author}: $text") }
+        }
+    }
+    let changed: Option<str> = if level == "everything" && heard.activity != before.activity { heard.activity.clone() } else { Option<str>.None }
+    if !said.is_empty() {
+        // Messages and the step that came with them are one announcement.
+        heard.quiet_until = now + hold_after(std.text.join(said, " "))
+        heard.pending = .None
+        return Spoken { heard, messages: said, activity: changed }
+    }
+    let step: Option<str> = match changed {
+        .Some(label) => .Some(label)
+        .None => if now >= before.quiet_until { before.pending.clone() } else { Option<str>.None }
+    }
+    match step {
+        .Some(label) if now < before.quiet_until => heard.pending = .Some(label)
+        .Some(label) => {
+            heard.quiet_until = now + ACTIVITY_GAP
+            heard.pending = .None
+            return Spoken { heard, activity: .Some(label) }
+        }
+        .None => heard.pending = .None
+    }
+    Spoken { heard }
+}
+
+/// The thread's turn status, as the run and the request stand now.
+pub struct ActivityStatus {
+    pub status: str
+    pub request_id: str = ""
+    pub run_id: str = ""
+    pub run_status: str = ""
+}
+
+/// Memory of the turn under way, the run already settled, and the last idle run.
+pub struct StatusMemory {
+    pub snapshot: ActivityStatus
+    /// The turn's run: `""` between turns, `"unknown"` until one shows up.
+    pub turn_run: str = ""
+    pub settled_run: str = ""
+    pub idle_run: str = ""
+}
+
+pub struct StatusSpoken { pub memory: StatusMemory, pub announcement: Option<str> = .None }
+
+/// What the run's ending is called, or nothing while it is still going.
+pub fn outcome_text(status: str) -> Option<str> {
+    match status {
+        "completed" => .Some("Done")
+        "failed" => .Some("Failed")
+        "interrupted" | "cancelled" => .Some("Stopped")
+        _ => .None
+    }
+}
+
+fn active_run(status: str) -> bool {
+    ["preparing", "starting", "running", "waiting"].any({ x => x == status })
+}
+fn starting_run(status: str) -> bool {
+    ["queued", "preparing", "starting"].any({ x => x == status })
+}
+
+/// Which run to hear about when a queued message was cancelled before it began.
+pub fn announced_run(activity_run: str, activity_status: str, started_at: str, runs: Vec<(str, str)>) -> (str, str) {
+    if !(activity_status == "cancelled" && started_at == "") || activity_run == "" { return (activity_run.clone(), activity_status.clone()) }
+    for r in runs {
+        if r.1 == "completed" || r.1 == "failed" || r.1 == "interrupted" || r.1 == "cancelled" || r.1 == "rolled_back" { return (r.0.clone(), r.1.clone()) }
+    }
+    ("", "")
+}
+
+/// Decides what a screen reader hears when the open thread's turn changes state.
+/// The first snapshot is a silent baseline, so opening or switching threads replays nothing.
+pub fn next_status(was: Option<StatusMemory>, next: ActivityStatus) -> StatusSpoken {
+    let idle = next.status == "idle"
+    let before = was ?? StatusMemory { snapshot: next.clone() }
+    let idle_run = if idle && !starting_run(next.run_status) { next.run_id.clone() } else { before.idle_run.clone() }
+    let new_run = if !idle && active_run(next.run_status) && next.run_id != "" && next.run_id != idle_run { next.run_id.clone() } else { "" }
+    if was is .None {
+        return StatusSpoken { memory: StatusMemory {
+            snapshot: next.clone()
+            turn_run: if idle { "" } else if new_run != "" { new_run } else { "unknown" }
+            settled_run: if outcome_text(next.run_status) is .Some(_) { next.run_id.clone() } else { "" }
+            idle_run
+        } }
+    }
+    let p = before
+    let memory = StatusMemory { snapshot: next.clone(), turn_run: p.turn_run.clone(), settled_run: p.settled_run.clone(), idle_run }
+    if !idle {
+        let turn_started = p.turn_run == "" || new_run != "" && p.turn_run != "unknown" && new_run != p.turn_run
+        let turn = if turn_started || p.turn_run == "unknown" { if new_run != "" { new_run } else { "unknown" } } else { p.turn_run.clone() }
+        memory.turn_run = turn
+        let announcement: Option<str> = if next.status == "approval" {
+            if p.snapshot.status == "approval" && p.snapshot.request_id == next.request_id { .None } else { .Some("Needs approval") }
+        } else if next.status == "input" {
+            if p.snapshot.status == "input" && p.snapshot.request_id == next.request_id { .None } else { .Some("Needs your input") }
+        } else if turn_started { .Some("Working") } else { .None }
+        return StatusSpoken { memory, announcement }
+    }
+    let outcome = outcome_text(next.run_status)
+    if p.turn_run == "" {
+        if outcome is .Some(_) { memory.settled_run = next.run_id.clone() }
+        return StatusSpoken { memory }
+    }
+    if next.run_status == "rolled_back" {
+        memory.turn_run = ""
+        memory.settled_run = next.run_id.clone()
+        return StatusSpoken { memory }
+    }
+    if outcome is .None { return StatusSpoken { memory } }
+    if next.run_id == p.settled_run {
+        memory.turn_run = ""
+        return StatusSpoken { memory }
+    }
+    if p.turn_run == "unknown" && next.run_id == p.idle_run {
+        memory.settled_run = next.run_id.clone()
+        return StatusSpoken { memory }
+    }
+    memory.turn_run = ""
+    memory.settled_run = next.run_id.clone()
+    StatusSpoken { memory, announcement: outcome }
+}

@@ -759,34 +759,63 @@ test "pressing any row of the four finders is the same as Enter on it" {
     finder_press_is_enter(mut m.clone(), f)
 }
 
-test "thread activity is read at the level you set, and steps wait their turn and give way to a message" {
+test "thread activity is read at the level you set, with steps waiting their turn" {
     let m = started("Say hello")?
     let epoch = m.wakes(1)
     m.on(.Go(ASKED))
     m.on(.Put { spot: .Here, key: "announce", value: "status" })
     m.now = 4000
-    m.polled("p/1/now", "1 ${std.json.encode(core.Said { at: 4000, kind: "text", text: "A plan" })}\n2 ${std.json.encode(core.Said { at: 4000, kind: "tool", name: "look", given: "ls" })}\n")
+    let _ = m.wants()
+    m.hear("p/1/said/1", core.Said { kind: "for", id: "0" })
     m.readies()
     assert m.message_call == "" && m.step_call == ""
+    // At status level nothing of the words or steps is read.
+    m.hear("p/1/said/1", core.Said { at: 4000, id: "t1", kind: "tool", name: "bash", given: "make" })
+    m.hear("p/1/said/1", core.Said { at: 4100, id: "a1", kind: "text", text: "**A plan**" })
+    m.hear("p/1/said/1", core.Said { at: 4150, id: "t2", kind: "tool", name: "grep", given: "x" })
+    m.readies()
+    assert m.message_call == "" && m.step_call == ""
+    // Raising the level mid-turn replays nothing that was already there; a new finished word does sound.
     m.on(.Put { spot: .Here, key: "announce", value: "messages" })
+    m.now = 4200
     m.readies()
-    assert m.message_call == "A plan" && m.step_call == ""
-    assert stands_there(view(m), { e => e.attr("aria-live") == .Some("polite") && read_all(.El(e.clone())).trim() == "A plan" }) is .Some(_)
-    // At "everything", a due message still cancels the step.
+    assert m.message_call == "" && m.step_call == ""
+    m.hear("p/1/said/1", core.Said { at: 4300, id: "a2", kind: "text", text: "**Second**" })
+    m.hear("p/1/said/1", core.Said { at: 4350, id: "t3", kind: "tool", name: "bash", given: "make" })
+    m.now = 4400
+    m.readies()
+    assert m.message_call == "ada: Second" && m.step_call == ""
+    assert stands_there(view(m), { e => e.attr("aria-live") == .Some("polite") && e.attr("role") is .None && read_all(.El(e.clone())).trim() == "ada: Second" }) is .Some(_)
+    // At everything, the tool step is told the way the thread shows it, once.
     m.on(.Put { spot: .Here, key: "announce", value: "everything" })
+    m.now = 4600
     m.readies()
     assert m.step_call == ""
-    // A step goes out, then the next waits two seconds.
-    m.polled("p/1/now", "2 ${std.json.encode(core.Said { at: 6000, kind: "tool", name: "bash", given: "make" })}\n")
+    m.hear("p/1/said/1", core.Said { at: 4700, id: "t4", kind: "tool", name: "bash", given: "make" })
+    m.polled("p/1/now", "1 ${std.json.encode(core.Said { at: 6800, kind: "tool", name: "bash", given: "make" })}\n")
+    m.now = 6800
+    m.readies()
+    assert m.step_call == "Ran make"
+    assert stands_there(view(m), { e => e.attr("aria-live") == .Some("polite") && read_all(.El(e.clone())).trim() == "Ran make" }) is .Some(_)
+}
+
+test "a step says Thinking for reasoning, nothing for a failed one, and a verb with its file" {
+    let m = started("Say hello")?
+    let epoch = m.wakes(1)
+    m.on(.Go(ASKED))
+    m.on(.Put { spot: .Here, key: "announce", value: "everything" })
+    m.now = 4000
+    m.readies()
     m.now = 6000
+    m.polled("p/1/now", "1 ${std.json.encode(core.Said { at: 6000, kind: "think", text: "Where is it slow?" })}\n")
     m.readies()
-    assert m.step_call == "Step: bash" && m.announce_at == 6000
-    m.polled("p/1/now", "2 ${std.json.encode(core.Said { at: 6500, kind: "tool", name: "grep", given: "x" })}\n")
-    m.now = 6500
+    assert m.step_call == "Thinking"
+    m.now = 9000
+    m.polled("p/1/now", "1 ${std.json.encode(core.Said { at: 9000, kind: "tool", name: "bash", given: "\"make\"", bad: true })}\n")
     m.readies()
     assert m.step_call == ""
-    m.now = 8100
+    m.now = 12000
+    m.polled("p/1/now", "1 ${std.json.encode(core.Said { at: 12000, kind: "tool", name: "edit", given: "{\"what\":[\"app/do.blood\"]}" })}\n")
     m.readies()
-    assert m.step_call == "Step: grep"
-    assert stands_there(view(m), { e => e.attr("aria-live") == .Some("polite") && read_all(.El(e.clone())).trim() == "Step: grep" }) is .Some(_)
+    assert m.step_call == "Edited app/do.blood"
 }
