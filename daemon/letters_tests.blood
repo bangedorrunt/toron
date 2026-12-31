@@ -21,3 +21,14 @@ test "words kept for a machine that is away keep their once and the words they m
         assert kept.label == "bee" && kept.place == "bee/p/1" && kept.path == "/p/1/tell?once=7&words=abc" && kept.body == body
     }
 }
+
+test "the carrier of letters ends when nothing new came, and goes round when it did" {
+    assert carrier_done("[\"a\"]", "[\"a\"]") && !carrier_done("[\"a\"]", "[\"a\",\"b\"]")
+    verify.property(name: "carrier", trials: 200) { mut t =>
+        let places = "[\"a\"]"
+        let changed = t.pick(2) == 0
+        let seen = places
+        let next = if changed { "[\"a\",\"b\"]" } else { places.clone() }
+        carrier_done(seen, next) == !changed
+    }
+}
