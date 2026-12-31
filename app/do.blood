@@ -220,6 +220,8 @@ pub enum Msg {
     RecentShow
     /// Ctrl let go: open the chosen thread, shown or not.
     RecentCommit
+    /// A thread pressed in the recent list, committed the same way as Enter.
+    RecentTake { at: Place }
     /// The window lost the focus or a pointer pressed before the list showed.
     RecentCancel
     Lifted
@@ -273,7 +275,8 @@ pub enum Msg {
     Skill { to: To, name: str, at: u64 = 0 }
     Pick { by: i64 }
     Take
-    TakeThis { place: Place }
+    /// A row of a finder, named by what stands on it, so a press is the same as Enter.
+    TakeRow { name: str, about: str, at: Place }
 }
 
 @derive(Eq, Copy)
@@ -836,6 +839,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Lifted => { m.numbers = [] }
         .RecentShow => m.recent_show()
         .RecentCommit => m.recent_commit()
+        .RecentTake { at } => { m.recent_at = .Some(at); m.recent_commit() }
         .RecentCancel => m.recent_cancel()
         .LookAgain => { m.send("/limits/look", .Some(""), .Limits { look: true }); m.asked_at.retain({ x => x.0 != "/limits" }) }
         .HushLimits(all) => for x in all {
@@ -1038,9 +1042,9 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             if to >= 0 && to < f.hits.len().to_i64() { let next = f.clone(); next.pick = to.to_u64(); m.find = .Some(next) }
         }
         .Take => if m.find is .Some(f) && f.pick < f.hits.len() { let (f, hit) = (f.clone(), f.hits[f.pick].clone()); m.take(f, hit) }
-        .TakeThis(place) => {
+        .TakeRow { name, about, at } => {
             let f = m.find.clone() ?? return
-            for h in f.hits { if h.place == place { m.take(f, h.clone()); return } }
+            for h in f.hits { if h.name == name && h.what == about && h.place == at { m.take(f.clone(), h.clone()); return } }
         }
     }
 }

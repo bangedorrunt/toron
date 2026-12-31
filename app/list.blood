@@ -321,7 +321,7 @@ priv fn switcher(m: Model) -> Node {
         let r = m.room_of(room)
         let t = r.thread(ask) ?? continue
         let on = p == chosen
-        rows.push(el("button", if on { "pick on" } else { "pick" }, [badge(m, r), words("span", "grow cut", m.title(r, t)), status(m, r, t, r.stands(t, r.waits()), "seen")]).with("aria-selected", if on { "true" } else { "false" }).when("click", .Go(p.clone())))
+        rows.push(el("button", if on { "pick on" } else { "pick" }, [badge(m, r), words("span", "grow cut", m.title(r, t)), status(m, r, t, r.stands(t, r.waits()), "seen")]).with("aria-selected", if on { "true" } else { "false" }).when("click", .RecentTake { at: p.clone() }))
     }
     el("div", "switcher g thick", rows).with("role", "listbox").with("aria-label", "Threads you looked at").keyed("switcher")
 }

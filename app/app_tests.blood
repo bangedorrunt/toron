@@ -578,7 +578,7 @@ test "an @ names what is picked and leaves you where you were" {
     assert m.draft(.New) == "Look at src/a.rs " && m.at == .Home { room: "1", seat: 1 } && m.find is .None
     m.on(.Draft { to: .New, text: "After @" })
     m.on(.Mention { to: .New })
-    m.on(.TakeThis(ASKED))
+    m.on(.Take)
     assert m.draft(.New) == "After ask 0 "
     // An agent is named by its own name, not by a thread number.
     m.on(.Draft { to: .New, text: "Tell @" })
