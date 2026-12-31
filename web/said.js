@@ -266,7 +266,7 @@ export function says(root, app) {
       ev.stopPropagation()
       if (ev.key === 'Tab') { const n = [...veil.querySelectorAll('button, video')].filter(b => !b.hidden), i = n.indexOf(document.activeElement); n[(i + (ev.shiftKey ? n.length - 1 : 1)) % n.length].focus(); ev.preventDefault(); return }
       if (paint) {
-        if (ev.key === 'Enter' && !document.activeElement?.closest?.('button')) { paint.done(); ev.preventDefault(); return }
+        if (ev.key === 'Enter' && ev.target?.tagName !== 'BUTTON' && !ev.target?.closest?.('input')) { paint.done(); ev.preventDefault(); return }
         if (paint.key(ev)) ev.preventDefault()
         return
       }

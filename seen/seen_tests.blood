@@ -1279,6 +1279,7 @@ test "drawing on a picture keeps its pixels, follows the hand, and undo restores
         // Draw again, leave the curve, and check its pixels in the saved PNG.
         b.press(draw)?
         b.waits("document.querySelector('.big .paint')")?
+        b.press("document.querySelector('.big .painting [title=\"Red\"]')")?
         let _ = b.acts(steps)?
         let _ = b.js("window.got = null")?
         b.press("document.querySelector('.big .painting [data-paint=add]')")?
@@ -1420,8 +1421,8 @@ test "a link to a thread in an answer shows its name and how it stands, and open
     let b = Browser.filled(DESK.0, DESK.1, false)?
     defer { b.close() }
     b.opens("Limit public search")?
-    let _ = b.js("document.querySelector('.md p').innerHTML += '<a role=link data-thread=\"2/0\">#thread=2/0</a>'")?
-    b.waits("(() => { const a = document.querySelector('.md a[data-thread]'); return a && a.textContent.includes('Move the nightly job') && a.textContent.includes('Needs you') })()")?
-    b.press("document.querySelector('.md a[data-thread]')")?
-    b.waits("document.querySelector('.chat')?.textContent.includes('Move the nightly job off the old queue')")?
+    let _ = b.js("document.querySelector('.md p').innerHTML += '<a role=link data-thread=\"1/0\">#thread=1/0</a>'")?
+    b.waits("document.querySelector('.md a[data-thread=\"1/0\"]')?.textContent.includes('Queue edits made offline and send them when the connection is backNeeds you')")?
+    b.press("document.querySelector('.md a[data-thread=\"1/0\"]')")?
+    b.waits("document.querySelector('.chat')?.textContent.includes('Queue edits made offline and send them when the connection is back')")?
 } }
