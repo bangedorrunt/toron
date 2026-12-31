@@ -230,14 +230,12 @@ test('a second finger, a wrong pointerup, and a cancelled stroke each change the
 test('a stroke keeps its pointer events from the page, and an immediate tap on Undo acts once', () => {
   const w = scene()
   const canvas = w.buttons.find(b => b.tag === 'canvas')
-  const bar = w.buttons.find(b => b.className === 'painting')
   const undo = w.buttons.find(b => b.dataset.paint === 'undo')
   let passed = 0
-  const up = ev => { ev.stopPropagation(); passed++ }
-  bar.listeners.pointerup = up
-  canvas.listeners.pointerdown({ clientX: 10, clientY: 10, pointerId: 1, stopPropagation() { passed++ } })
-  canvas.listeners.pointermove({ clientX: 60, clientY: 60, pointerId: 1, stopPropagation() { passed++ } })
-  canvas.listeners.pointerup({ pointerId: 1, stopPropagation() { passed++ } })
+  const handled = () => { passed++ }
+  canvas.listeners.pointerdown({ clientX: 10, clientY: 10, pointerId: 1, stopPropagation: handled })
+  canvas.listeners.pointermove({ clientX: 60, clientY: 60, pointerId: 1, stopPropagation: handled })
+  canvas.listeners.pointerup({ pointerId: 1, stopPropagation: handled })
   assert.equal(passed, 3)
   assert.equal(w.p.marks().length, 1)
   // At once: a tap on Undo sends pointerup and click; only click acts.
