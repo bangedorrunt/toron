@@ -49,7 +49,11 @@ export function moves(root, app) {
       if (now && now !== chat && app.back?.(now)) { /* where you were in it */ }
       else if (now && now !== chat && root.dataset.land === 'mine') { const say = [...now.querySelectorAll('.say')].pop(); if (say) now.scrollTop = say.offsetTop - 80 }
       // Whoever stands near the end goes along with what comes, and stays where they are while nothing does.
-      else if (now && (now !== chat || low && now.scrollHeight !== high)) now.scrollTo({ top: now.scrollHeight, behavior: performance.now() - came > 1500 && !move.calm() ? 'smooth' : 'auto' })
+      // A hand aiming at a button keeps the page still: a smooth follow must not slide the button away under it.
+      else if (now && (now !== chat || low && now.scrollHeight !== high)) {
+        if (aiming) now.scrollTo({ top: now.scrollTop, behavior: 'instant' })
+        else now.scrollTo({ top: now.scrollHeight, behavior: performance.now() - came > 1500 && !move.calm() ? 'smooth' : 'auto' })
+      }
       const over = $('.veil')
       if (over && !veil) { field = at; if (!move.keys()) at?.blur?.() }
       for (const kid of root.children) kid.inert = !!over && kid !== over
@@ -265,7 +269,14 @@ export function moves(root, app) {
 
   // ---- drag: pages go back to the right, sheets go down, a thread slides aside to show what can be
   // done with it. Each can be caught while it still moves, and speed counts as much as distance.
-  let drag = null, moved = false, stays = 0, held = false
+  let drag = null, moved = false, stays = 0, held = false, aiming = false
+  // A pointer over a button stops the thread from sliding until the press is over.
+  root.addEventListener('pointermove', ev => {
+    aiming = !!ev.target.closest?.('button')
+    if (aiming) $('.chat')?.scrollTo({ top: $('.chat').scrollTop, behavior: 'instant' })
+  }, { passive: true })
+  const unaim = () => { aiming = false }
+  for (const e of ['pointerup', 'pointercancel', 'blur']) addEventListener(e, unaim)
   root.addEventListener('touchmove', ev => { if (held && ev.cancelable) ev.preventDefault() }, { passive: false })
   const shift = el => (getComputedStyle(el).translate || '0').split(' ').map(parseFloat).map(n => n || 0)
   const soft = (over, room) => over / (1 + Math.abs(over) / room)
