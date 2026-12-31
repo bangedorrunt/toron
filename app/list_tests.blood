@@ -348,22 +348,30 @@ test "back and forth go through what you looked at, past what is gone" {
     assert m.at is .Settings { .. }
 }
 
-test "a key held down leads through the last threads, and letting go opens the one" {
+test "a shortcut chooses the last thread, its list steps and takes, and letting go commits" {
     let m = some_threads(["One", "Two", "Three"])?
     for a in [0u64, 1, 2] { m.on(.Go(at(a))) }
+    assert m.key("mod+e") == .Some(.Recent(1)) && m.key("mod+shift+e") == .Some(.Recent(-1))
     m.on(m.key("mod+e") ?? .Stay)
-    m.on(m.key("lift") ?? .Stay)
+    assert m.recent_at is .Some(_) && !m.recent_shown
+    m.on(.RecentCommit)
     assert m.at == at(1)
+    // The list shows after the delay, steps with Tab and Shift+Tab, and Enter takes the choice.
     m.on(.Recent(1))
+    m.on(.RecentShow)
+    assert m.recent_shown && stands_there(view(m), { e => e.attr("class") == .Some("switcher g thick".clone()) }) is .Some(_)
+    assert m.key("mod+e") == .Some(.Recent(1)) && m.key("mod+shift+e") == .Some(.Recent(-1))
+    assert m.key("Tab") == .Some(.Recent(1)) && m.key("shift+Tab") == .Some(.Recent(-1)) && m.key("Enter") == .Some(.RecentCommit)
+    m.on(m.key("Tab") ?? .Stay)
+    let chosen = m.recent_at.clone()
+    m.on(m.key("Enter") ?? .Stay)
+    assert !m.recent_shown && m.recent_at is .None && m.at == (chosen ?? at(0))
+    // Escape cancels without switching.
+    let before = m.at.clone()
     m.on(.Recent(1))
-    m.on(.Lifted)
-    assert m.at == at(0)
-    // Escape stays where you are, and one thread alone has nowhere to go.
-    m.on(.Recent(1))
-    assert m.key("Escape") == .Some(.Unchoose)
-    m.on(.Unchoose)
-    m.on(m.key("lift") ?? .Stay)
-    assert m.at == at(0)
+    assert m.key("Escape") == .Some(.RecentCancel)
+    m.on(m.key("Escape") ?? .Stay)
+    assert m.at == before && m.recent_at is .None
 }
 
 test "the finder has everything that the menus and the settings do" {
@@ -475,6 +483,10 @@ test "messages are found by all of the words in them, whole ones first, and in q
         ("Read JSONSchema v2", "schema", WHOLE), ("Café’s door", "cafe", WHOLE), ("at 7cafe52b", "cafe", 0u64)
         // A phrase starts only where no letter stands right before it, even when its first word is punctuation.
         (" ’s- ofde’s```\n- de```\n.JSON.schemain", "- ofde’s```", WHOLE)
+        // Signs and CJK punctuation are word gaps; signs below U+2600 are not, and full-width letters fold.
+        ("。test", "test", WHOLE), ("「test」", "test", WHOLE), ("©test", "tes", BEGINS_WORD)
+        ("⌘test", "tes", BEGINS_WORD), ("Ａ Tes", "Tes a", WHOLE), ("# ⌘te👍#", "👍 ⌘te #", WHOLE)
+        ("7cafe2Ａ", "caf", BEGINS_WORD)
     ] {
         let got = 0u64
         if f.sought(what) is .Some(x) && f.fits(text, x) is .Some(y) { got = y.quality }
@@ -637,4 +649,46 @@ test "following a thread outside the chosen scope widens it, and the chip clears
     assert m.only() == "room 1" && stands_there(view(m), { e => e.attr("aria-label") == .Some("Show all projects".clone()) }) is .Some(_)
     m.on(.Put { spot: .Here, key: "only", value: "" })
     assert m.only() == "" && stands_there(view(m), { e => e.attr("aria-label") == .Some("Show all projects".clone()) }) is .None
+}
+
+test "the recent list fills with the newest threads, and a visited thread that went away stays out" {
+    let words: Vec<str> = ["One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve"]
+    let m = some_threads(words)?
+    m.on(.Go(at(11)))
+    assert m.recent.len() >= 1
+    let latest = m.latest()
+    assert latest.len() == 10 && latest[0] == at(11) && latest[2] == at(10)
+    // The visited thread goes away: fill keeps ten, newest first, without it.
+    let w = core.World.new()
+    let _ = w.step(.Lead { seat: .None, post: core.Post { name: "ada", model: "claude:opus", crew: [] } })
+    for i in 0..11 {
+        let _ = w.step(.Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: words[i].clone(), after: [] })
+        let _ = w.step(.Answer { by: core.YOU, epoch: 0, ask: i, ok: true, text: "ok" })
+    }
+    assert m.feed("1 ${std.json.encode(core.Snapshot { by: "toron", at: 200_000, world: w })}")
+    let after = m.latest()
+    assert after.len() == 10 && !after.contains(at(11))
+    // Threads put away never fill it, and a visited one put away since stays out.
+    m.hubs[0].holds(core.State { name: "here", projects: [], machines: [] })
+    m.on(.Away { room: "1", ask: 9, on: true })
+    m.remember("", "1/0", "away 999999")
+    let kept = m.latest()
+    assert kept.len() == 9 && !kept.contains(at(9)) && !kept.contains(at(0)) && !kept.contains(at(11))
+}
+
+test "pressing a row of the recent list is the same as Enter on it" {
+    let m = some_threads(["One", "Two", "Three"])?
+    for a in [0u64, 1, 2] { m.on(.Go(at(a))) }
+    m.on(.Recent(1))
+    m.on(.RecentShow)
+    let rows = view(m).all_of("pick")
+    if rows.is_empty() { assert false }
+    let .Some(row) = stands_there(view(m), { e => e.attr("aria-selected") == .Some("true".clone()) }) else { assert false }
+    if row.on.is_empty() { assert false }
+    let click = row.on[0].clone()
+    let enter = m.clone()
+    enter.on(.RecentCommit)
+    let press = m.clone()
+    press.on(click.1.clone())
+    assert std.json.encode(enter.at) == std.json.encode(press.at) && press.recent_at is .None && !press.recent_shown
 }

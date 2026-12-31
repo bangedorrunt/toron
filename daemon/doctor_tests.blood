@@ -18,3 +18,20 @@ test "what Rex may bring back is a line of yours that names toron" {
     assert trusted(TRUST) && trusted("rex.set(\"font.size\", 13)\n  $TRUST -- for my agents\n")
     assert !trusted("") && !trusted("-- $TRUST") && !trusted("rex.set(\"resume.trust.claude\", { command = { \"claude\", \"--resume\" } })")
 }
+
+test "looking for a harness asks its version and status without starting a session" { provide { std.sys.Host } {
+    let td = std.r#test.TempDir.with_prefix("toron-probe")?
+    defer std.r#test.TempDir.close_quiet(move td)
+    let dir = std.r#test.TempDir.path(td)
+    let fake = std.r#test.TempDir.join(td, "claude")?
+    let script = "#!/bin/sh\nprintf '%s\\n' \"$$*\" >> \"$dir/argv\"\ncase \"$$1\" in --version) echo '2.1.356 (Claude Code)' ;; auth) echo '{\"loggedIn\":true}' ;; *) echo SESSION > \"$dir/session\"; exit 1 ;; esac\n"
+    std.sys.Fs.write(fake, std.bytes.of_str(script))?
+    let _ = std.sys.Process.run(std.sys.argv_command(["chmod", "755", fake.clone()])) catch { _ => std.sys.Output { status: std.sys.Exit.Code { code: 1 }, stdout: "", stderr: "" } }
+    let ask: Vec<str> = ["env".clone(), fake.clone()]
+    let version_ask = ask.clone()
+    version_ask.push("--version")
+    assert version_of(says(version_ask, 10) ?? "") == "2.1.356"
+    assert !is_outside(ask.clone())
+    let said = std.sys.Fs.read_text("$dir/argv") ?? ""
+    assert said.split("\n").len() == 3 && said.contains("--version") && said.contains("auth status --json") && !std.sys.Fs.exists("$dir/session")?
+} }

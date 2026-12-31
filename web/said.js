@@ -82,6 +82,10 @@ export function says(root, app) {
     copy(b) { puts({ text: b.closest('.code').querySelector('pre').textContent }).then(() => done(b), () => {}) },
     wrap(b) { b.setAttribute('aria-pressed', b.closest('.code').classList.toggle('other-way')) },
     source(b) { b.setAttribute('aria-pressed', b.closest('.code').classList.toggle('raw-too')) },
+    preview(b) {
+      const on = b.closest('.code').classList.toggle('previewing'), label = on ? 'Show markdown source' : 'Show rendered markdown'
+      b.setAttribute('aria-pressed', String(on)); b.setAttribute('aria-label', label); b.title = label
+    },
     run(b) { app.event('run', null, b.closest('.code').querySelector('pre').textContent.trim()) },
     table(b) { forms(b) },
     large(b) { large(b) },

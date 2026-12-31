@@ -20,7 +20,7 @@ priv fn Sent.belongs(s: Sent, r: Room, t: Vec<u64>) -> bool {
 }
 /// Under what is said in a thread.
 fn unsent_rows(m: Model, r: Room, t: Vec<u64>) -> Vec<Node> {
-    [el("div", "msg unheard", [el("div", "say", [html("div", "md bubble waits", html_of(s.text))]), el("div", "when", [icon("clock"), text(s.stands(m)), s.acts(m)])]).with("role", "status").keyed("out ${s.once}") for s in m.to_go() if s.belongs(r, t)]
+    [el("div", "msg unheard", [el("div", "say", [html("div", "md bubble waits", html_of(s.text, "", [], "", 3))]), el("div", "when", [icon("clock"), text(s.stands(m)), s.acts(m)])]).with("role", "status").keyed("out ${s.once}") for s in m.to_go() if s.belongs(r, t)]
 }
 /// On top of the list, wherever it was said.
 fn unsent_cards(m: Model) -> Vec<Node> {

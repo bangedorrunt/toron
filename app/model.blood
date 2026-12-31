@@ -286,6 +286,8 @@ pub struct Model {
     edits: Option<(str, u64)> = .None
     /// What did not work, in words.
     pub word: str = ""
+    /// A `:name` typed before the skills were known, to apply once the files come.
+    pub pending_skill: Option<(To, str, u64)> = .None
     /// What you just did to a thread, while it can be taken back.
     undo: Option<Undone> = .None
     /// The threads you chose, the one a range starts from, and what the last range added. While you are
@@ -300,7 +302,9 @@ pub struct Model {
     deep: u64 = 0
     /// The threads you looked at, the last one first, and which of them is about to be opened.
     recent: Vec<Place> = []
-    switcher: Option<u64> = .None
+    /// The thread itself that the recent shortcut chose, so a thread that went away is not opened.
+    recent_at: Option<Place> = .None
+    recent_shown: bool = false
     /// The threads that a number opens, while its key is held.
     numbers: Vec<Place> = []
     /// The row under the mouse, and the row that the menu was opened from.
@@ -547,11 +551,11 @@ priv fn Room.takes(mut r: Room, w: core.World, move times: core.Times, at: i64) 
 /// What was asked with `a`, and what was answered, as HTML. The answer of work is its program, and not in here.
 fn Room.text_of(r: Room, a: u64) -> str {
     let text = r.world.asks[a].text
-    if a < r.laid.len() && r.laid[a].of == told_by(text) { r.laid[a].text.clone() } else { html_of(text, r.base(), r.files) }
+    if a < r.laid.len() && r.laid[a].of == told_by(text) { r.laid[a].text.clone() } else { html_of(text, r.base(), r.files, "", 3) }
 }
 fn Room.end_of(r: Room, a: u64) -> str {
     match r.world.asks[a].end {
-        .Paid { said } if !(r.world.asks[a].kind is .Work { .. }) => if a < r.laid.len() && r.laid[a].ends == told_by(said) { r.laid[a].end.clone() } else { html_of(said, r.base(), r.files, "${r.base()}/shown/$a") }
+        .Paid { said } if !(r.world.asks[a].kind is .Work { .. }) => if a < r.laid.len() && r.laid[a].ends == told_by(said) { r.laid[a].end.clone() } else { html_of(said, r.base(), r.files, "${r.base()}/shown/$a", 3) }
         _ => ""
     }
 }
@@ -908,6 +912,10 @@ pub fn Model.reply(mut m: Model, id: u64, ok: bool, text: str, status: u64 = 0) 
             // Answers name files, and what they name can be pressed once it is there.
             if m.rooms[i].files != was { m.rooms[i].laid = []; for k in 0..m.streams.len() { if m.streams[k].room == room { for a in 0..m.streams[k].acts.len() { m.streams[k].acts[a].lay(m.rooms[i].base(), m.rooms[i].files) } } } }
             if m.find is .Some(f) { let was = f.text.clone(); m.seek(was) }
+            if m.pending_skill.clone() is .Some((to, name, at)) {
+                m.pending_skill = .None
+                m.on(.Skill { to: to.clone(), name: name.clone(), at })
+            }
         }
         .Coming(when) => if m.plot.clone() is .Some(p) && p.when() == when {
             m.word = ""

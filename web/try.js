@@ -44,6 +44,25 @@ export async function played(wasm) {
   const goes = (more, signal) => new Response(new ReadableStream({
     start(to) { const id = setInterval(() => { const said = more(); if (said) to.enqueue(enc.encode(said)) }, 200); signal?.addEventListener('abort', () => { clearInterval(id); try { to.close() } catch {} }) },
   }))
+  // A test may hold an answer back and let the person keep typing.
+  const fetch_now = async (path, { body, signal } = {}) => {
+      if (path === '/limits/look') { given = made_up_limits(true); return new Response(JSON.stringify(given), { status: 200, headers: { 'content-type': 'application/json' } }) }
+      if (path === '/limits') return new Response(JSON.stringify(given), { status: 200, headers: { 'content-type': 'application/json' } })
+      if (path.startsWith('feed')) return new Response(new ReadableStream({ start(to) { feed = said => { if (said) to.enqueue(enc.encode(said)) }; feed(rest); rest = '' } }))
+      const said = /^(.*\/said\/[1-9]\d*)\?from=(\d+)$/.exec(path)
+      if (said) { let at = +said[2]; return goes(() => { const all = enc.encode(read(lend([said[1]], (...a) => e.play_said(play, ...a)))), more = dec.decode(all.subarray(at)); at = all.length; return more }, signal) }
+      const [ok, text] = ask(path.replace(/\?once=.*$/, ''), body ?? '')
+      return new Response(text, { status: ok ? 200 : 409 })
+    }
+  const fetch = async (path, opts = {}) => {
+    const at = globalThis.hold?.findIndex(h => path.includes(h)) ?? -1
+    if (at >= 0) {
+      globalThis.hold.splice(at, 1)
+      return new Promise(go => (globalThis.held ??= []).push(() => go(fetch_now(path, opts))))
+    }
+    return fetch_now(path, opts)
+  }
+
   return {
     ask, tick,
     framed: path => ask(path)[1],
@@ -53,19 +72,12 @@ export async function played(wasm) {
       open() {}
       abort() { clearTimeout(this.over); this.onabort() }
       send(file) {
+        globalThis.got = file
         if (globalThis.keeps) { this.status = 200; this.responseText = `[${file.name}](</example/files/1-${file.name}>)`; this.upload.onprogress({ lengthComputable: true, loaded: 1, total: 2 }) }
         this.over = setTimeout(() => this.onload(), globalThis.keeps ?? 0)
       }
     },
-    async fetch(path, { body, signal } = {}) {
-      if (path === '/limits/look') { given = made_up_limits(true); return new Response(JSON.stringify(given), { status: 200, headers: { 'content-type': 'application/json' } }) }
-      if (path === '/limits') return new Response(JSON.stringify(given), { status: 200, headers: { 'content-type': 'application/json' } })
-      if (path.startsWith('feed')) return new Response(new ReadableStream({ start(to) { feed = said => { if (said) to.enqueue(enc.encode(said)) }; feed(rest); rest = '' } }))
-      const said = /^(.*\/said\/[1-9]\d*)\?from=(\d+)$/.exec(path)
-      if (said) { let at = +said[2]; return goes(() => { const all = enc.encode(read(lend([said[1]], (...a) => e.play_said(play, ...a)))), more = dec.decode(all.subarray(at)); at = all.length; return more }, signal) }
-      const [ok, text] = ask(path.replace(/\?once=.*$/, ''), body ?? '')
-      return new Response(text, { status: ok ? 200 : 409 })
-    },
+    fetch,
     // Three projects with something going on, as after a morning's work.
     fill() {
       ask('mark', JSON.stringify({ key: 'set/used_limits', value: '=yes' }))

@@ -139,7 +139,7 @@ test "Enter sends, or makes a new line where you want Cmd and Enter for that" {
 
 test "how it looks is as you set it: light or dark, colors, glass, contrast, motion, width, sizes, changes" {
     let m = started("Make it fast")?
-    for (key, value) in [("look", "dark"), ("theme", "paper"), ("accent", "green"), ("glass", "solid"), ("contrast", "yes"), ("motion", "less"), ("width", "wide"), ("rows", "small"), ("font", "serif"), ("diff_colors", "blue"), ("diff_wrap", "yes")] {
+    for (key, value) in [("look", "dark"), ("theme", "paper"), ("accent", "green"), ("glass", "solid"), ("contrast", "yes"), ("motion", "less"), ("width", "wide"), ("rows", "small"), ("font", "serif"), ("diff_colors", "blue"), ("diff_wrap", "yes"), ("resize_pictures", "no")] {
         let was = m.root("data-${key.replace("_", "-")}")
         m.on(.Put { spot: .Here, key: key.clone(), value: value.clone() })
         assert was != value && m.root("data-${key.replace("_", "-")}") == value
@@ -278,3 +278,51 @@ test "a page that opened with what it had asks anew for what nobody answered it"
     again.on(.New)
     assert again.out.any({ o => (o.body ?? "").contains("Models") })
 }
+
+test "the recent shortcut chooses at once, shows after a delay, and cancels on blur" {
+    let m = started("First")?
+    m.types(.New, "Second")
+    m.sent(3000)?
+    let was = m.at.clone()
+    assert m.recent.len() >= 2 && was is .Thread { .. }
+    // A quick tap chooses and commits without the list ever being shown.
+    m.call = ""
+    assert m.key("mod+e") == .Some(.Recent(1))
+    m.on(m.key("mod+e") ?? .Stay)
+    assert !m.recent_shown && m.recent_at is .Some(_) && m.call != ""
+    m.on(.RecentCommit)
+    assert m.at is .Thread { .. } && m.at != was && m.recent_at is .None
+    // A held shortcut shows the list, steps with Tab, and takes with Enter.
+    let before = m.at.clone()
+    m.on(.Recent(1))
+    m.on(.RecentShow)
+    assert m.recent_shown && stands_there(view(m), { e => e.attr("class") == .Some("switcher g thick".clone()) }) is .Some(_)
+    assert m.key("Tab") is .Some(.Recent(1)) && m.key("shift+Tab") is .Some(.Recent(-1)) && m.key("Enter") is .Some(.RecentCommit)
+    m.on(m.key("Tab") ?? .Stay)
+    let chosen = m.recent_at.clone()
+    m.on(m.key("Enter") ?? .Stay)
+    assert !m.recent_shown && m.at == (chosen ?? before)
+    // Blur cancels without switching.
+    let before = m.at.clone()
+    m.on(.Recent(1))
+    m.on(.RecentCancel)
+    assert !m.recent_shown && m.recent_at is .None && m.at == before
+}
+
+test "a thread that went away while the list was open is not opened" {
+    let m = started("First")?
+    m.types(.New, "Second")
+    m.sent(3000)?
+    m.on(.Go(.Thread { room: "1", ask: 1 }))
+    m.on(.Recent(1))
+    let .Some(at) = m.recent_at.clone() else { assert false }
+    // The thread is gone from the world before the modifier comes up.
+    let w = core.World.new()
+    let _ = w.step(.Lead { seat: .None, post: core.Post { name: "ada", model: "claude:opus", crew: [] } })
+    assert m.feed("1 ${std.json.encode(core.Snapshot { by: "toron", at: 1000, world: w })}")
+    assert !m.stands_yet(at)
+    let before = m.at.clone()
+    m.on(.RecentCommit)
+    assert m.at == before
+}
+

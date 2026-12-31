@@ -47,11 +47,44 @@ export function writes(root, app, tell) {
   const under = new Map()
   let nth = 0
   // A file goes to the machine at once and shows how far it is; what was sent meanwhile waits for it.
-  function attach(field, files) {
+  // PNG and JPEG over 2000 px on their longest edge are made smaller on this device before they go up.
+  // Anthropic refuses pictures over 2000 px once many are in one request.
+  const scalable = file => ['image/png', 'image/jpeg', 'image/jpg'].includes((file.type || '').toLowerCase())
+  const heic = file => ['image/heic', 'image/heif', 'image/heic-sequence', 'image/heif-sequence'].includes((file.type || '').toLowerCase()) || /\.(heic|heif)$/i.test(file.name || '')
+  // Returns `.None` when an HEIC photo cannot be read here: agents cannot read that kind either.
+  async function shrink(file) {
+    const is_heic = heic(file)
+    if (!is_heic && (!scalable(file) || root.dataset.resizePictures === 'no')) return { file }
+    let pic
+    try { pic = await createImageBitmap(file) } catch { return {} }
+    const limit = is_heic || root.dataset.resizePictures !== 'no' ? 2000 : Math.max(pic.width, pic.height)
+    const scale = Math.min(1, limit / Math.max(pic.width, pic.height))
+    if (scale === 1 && !is_heic) { pic.close?.(); return { file } }
+    const width = Math.max(1, Math.round(pic.width * scale))
+    const height = Math.max(1, Math.round(pic.height * scale))
+    const canvas = Object.assign(document.createElement('canvas'), { width, height })
+    canvas.getContext('2d').drawImage(pic, 0, 0, width, height)
+    pic.close?.()
+    const type = is_heic || file.type.toLowerCase() === 'image/jpg' ? 'image/jpeg' : file.type.toLowerCase()
+    const name = is_heic ? (file.name || 'photo').replace(/\.(heic|heif)$/i, '.jpg') : file.name
+    const blob = await new Promise(r => canvas.toBlob(r, type, type === 'image/jpeg' ? 0.92 : undefined))
+    return blob ? { file: new File([blob], name, { type, lastModified: file.lastModified }) } : {}
+  }
+  async function attach(field, files) {
     const to = field.closest('.comp').querySelector('[data-attach]').dataset.attach
-    for (const file of files) {
-      const id = Date.now().toString(36) + nth++, called = (file.name || 'file').replace(/\s+/g, ' ')
+    for (const given of files) {
+      const id = Date.now().toString(36) + nth++, called = (given.name || 'file').replace(/\s+/g, ' ')
+      // The chip stands at once and what you send waits while the picture is made smaller.
       if (!app.event('file', field, `${id} 0 ${called}`)) continue
+      under.set(id, { abort() {} })
+      const got = await shrink(given)
+      if (!got.file) {
+        under.delete(id)
+        app.event('file', null, `${id} gone`)
+        tell(`${called} could not be read as an image. Save the photo as JPEG first.`)
+        continue
+      }
+      const file = got.file
       const go = new XMLHttpRequest(), over = (how, why) => { under.delete(id); app.event('file', null, `${id} ${how}`); if (why) tell(why) }
       let part = 0
       under.set(id, go)
