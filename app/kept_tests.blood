@@ -221,6 +221,12 @@ test "a page opens with what it had, asks nothing on the word of that, and goes 
     let text = m.saved()
     let again = Model { now: 9000 }
     assert again.recall(text) && again.out.is_empty() && again.now == 9000 && again.ahead == 0
+    // One list carries the local projects and a reached machine's too.
+    let _ = m.feed("studio/0 ${std.json.encode(state(["quay"]))}")
+    let both = m.saved()
+    let elsewhere = Model { now: 9000 }
+    assert elsewhere.recall(both) && elsewhere.hubs.len() == 2 && elsewhere.rooms.len() == 2
+    assert elsewhere.rooms.any({ r => r.name == "quay" }) && elsewhere.spot() == m.spot()
     assert again.spot() == m.spot() && std.json.encode(again.rooms[0].world) == std.json.encode(m.rooms[0].world)
     again.on(.Go(.Thread { room: "1", ask: 0 }))
     assert again.says("It is a log.") && again.says("lantern")
