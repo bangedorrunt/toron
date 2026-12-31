@@ -438,6 +438,7 @@ pub fn Msg.saying(move msg: Msg, value: str) -> Msg {
         .Type { .. } => .Type { text: value.clone() }
         .Pause { field, .. } => .Pause { field, value: value.clone() }
         .Drag { place, .. } => .Drag { place, by: std.text.parse_i64(value) ?? 0 }
+        .RowDrop { key, .. } => .RowDrop { key, drop: value.clone() }
         .Open { .. } => .Open { text: value.clone() }
         .Offer { i, field, .. } => .Offer { i, field, value: value.clone() }
         .Plot { field, .. } => .Plot { field, value: value.clone() }
