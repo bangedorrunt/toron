@@ -89,6 +89,18 @@ priv fn texts_in(svg: str) -> Vec<(i64, i64, str)> {
     }
     out
 }
+/// The box a line of text takes, from its anchor and its letters.
+priv fn text_box(svg: str, x: i64, y: i64, body: str) -> (i64, i64, i64, i64) {
+    let wide = body.len().to_i64() * 6
+    let at = std.text.find(svg, ">$body</text>") ?? 0
+    let head_start = std.text.rfind(svg[..at], "<text") ?? at
+    let head_end = std.text.find_from(svg, ">", head_start) ?? at
+    let head = svg[head_start..head_end].clone()
+    let anchor = if head.contains("text-anchor=\"middle\"") { 0u64 } else if head.contains("text-anchor=\"end\"") { 1 } else { 2 }
+    let left = if anchor == 0 { x - wide / 2 } else if anchor == 1 { x - wide } else { x }
+    (left, y - 12, left + wide, y + 2)
+}
+
 priv fn box_of(svg: str) -> (i64, i64, i64, i64) {
     let vb = std.text.find(svg, "viewBox=\"") ?? return (-1000, -1000, 3000, 3000)
     let from = vb + 9
@@ -111,13 +123,14 @@ test "the letters of every chart stay in the picture and do not lie on each othe
             assert "$name $body x=$x -> ${x >= vx && x <= vx + vw}" == "$name $body x=$x -> true"
             assert "$name $body y=$y -> ${y >= vy && y <= vy + vh}" == "$name $body y=$y -> true"
         }
-        for i in 0..all.len() {
-            for j in i + 1..all.len() {
-                let a = all[i].clone()
-                let b = all[j].clone()
-                let same_row = (a.1 - b.1).abs() <= 8
-                let overlap = same_row && (a.0 - b.0).abs() < (a.2.len() + b.2.len()).to_i64() * 3
-                assert "$name ${a.2} ${b.2} ${a.0}/${a.1} ${b.0}/${b.1} -> $overlap" == "$name ${a.2} ${b.2} ${a.0}/${a.1} ${b.0}/${b.1} -> false"
+        let parts = [text_box(svg, t.0, t.1, t.2) for t in all]
+        for i in 0..parts.len() {
+            for j in i + 1..parts.len() {
+                let a = parts[i].clone()
+                let b = parts[j].clone()
+                let same_row = a.1 < b.3 && b.1 < a.3
+                let overlap = same_row && a.0 < b.2 && b.0 < a.2
+                assert "$name ${all[i].2} ${all[j].2} ${a.0}..${a.2} / ${b.0}..${b.2} -> $overlap" == "$name ${all[i].2} ${all[j].2} ${a.0}..${a.2} / ${b.0}..${b.2} -> false"
             }
         }
     }
