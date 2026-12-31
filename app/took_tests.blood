@@ -51,7 +51,8 @@ test "a column that you press is all that counts, a harness can be left out, and
     // From there one goes on a day at a time, and not past today.
     let steps = [(e.attr("aria-label") ?? "").clone() for e in view(m).all_of("tool") if (e.attr("aria-label") ?? "").starts_with("The day")]
     assert steps == ["The day before", "The day after"]
-    m.on(.Column(.Some((m.column ?? 0) + 1)))
+    let next_day = [e.on[0].1.clone() for e in view(m).all_of("tool") if (e.attr("aria-label") ?? "") == "The day after"][0].clone()
+    m.on(next_day)
     assert m.says("$$1.50") && [(e.attr("aria-label") ?? "").clone() for e in view(m).all_of("tool") if (e.attr("aria-label") ?? "").starts_with("The day")] == ["The day before"]
     m.on(.Column(.None))
     m.sets("took/off", "opencode")
@@ -246,4 +247,22 @@ test "the machines page keeps pinned ones on top and offers No longer on top" {
     let den = (try std.text.find(page, "den")).ok() ?? 999999
     let attic = (try std.text.find(page, "attic")).ok() ?? 999999
     assert page.contains("attic") && page.contains("den") && den < attic
+}
+
+test "cache savings over two machines are exact where each is known and partial when one is not" {
+    let m = eaten()?
+    assert m.feed("attic/0 ${std.json.encode(state(["attic"]))}")
+    let s = m.hubs[0].state.clone() ?? return
+    s.machines = [core.Reached { label: "attic", stand: .Up }]
+    assert m.feed("0 ${std.json.encode(s)}")
+    let exact = eats(m, 0, "claude", "opus", 1.0, 1000, 1000)
+    exact.saved_known = exact.kept
+    let unknown = eats(m, 0, "claude", "opus", 1.0, 1000, 1000)
+    let attic = m.room("attic/1") ?? return
+    m.rooms[0].took = [exact.clone()]
+    m.rooms[attic].took = [unknown.clone()]
+    assert m.says("(partial)") && !m.says("Unavailable")
+    // Unchecking the machine with the unpublished rate leaves the exact savings.
+    m.on(.TookHub { label: "attic", on: false })
+    assert !m.says("(partial)") && m.says("$$0.50")
 }

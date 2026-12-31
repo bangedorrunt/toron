@@ -33,10 +33,10 @@ test "pace and starts anew follow the window, and a past or very old one does no
     assert window_pace(w, 500_000) == "ahead"
     assert window_pace(w, 1_000_000) == "on"
     assert window_pace(w, 1_500_000) == "under"
-    // t3code usageLimits.test.ts: three fifths through a five-hour window, two hours left.
-    let five = SubWindow { name: "Weekly", used: 40, resets_at: 5 * 3_600_000, lasts: 5 * 3_600_000 }
-    let on = SubWindow { name: "Weekly", used: 62, resets_at: 5 * 3_600_000, lasts: 5 * 3_600_000 }
-    let ahead = SubWindow { name: "Weekly", used: 80, resets_at: 5 * 3_600_000, lasts: 5 * 3_600_000 }
+    // t3code usageLimits.test.ts: "Session", five hours with two hours left, three fifths through.
+    let five = SubWindow { name: "Session", used: 40, resets_at: 5 * 3_600_000, lasts: 5 * 3_600_000 }
+    let on = SubWindow { name: "Session", used: 62, resets_at: 5 * 3_600_000, lasts: 5 * 3_600_000 }
+    let ahead = SubWindow { name: "Session", used: 80, resets_at: 5 * 3_600_000, lasts: 5 * 3_600_000 }
     assert window_pace(five, 3 * 3_600_000) == "under"
     assert window_pace(on, 3 * 3_600_000) == "on"
     assert window_pace(ahead, 3 * 3_600_000) == "ahead"
