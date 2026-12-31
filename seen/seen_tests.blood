@@ -1391,15 +1391,15 @@ test "a drawn picture waiting in the box takes its own place on Enter, keeping t
         defer { b.close() }
         b.opens("Limit public search")?
         let _ = b.js("window.keeps = 1")?
-        let paste = "const make = color => new Promise(resolve => { const c = Object.assign(document.createElement('canvas'), { width: 200, height: 100 }), x = c.getContext('2d'); x.fillStyle = color; x.fillRect(0, 0, 200, 100); c.toBlob(p => resolve(new File([p], color === '#008080' ? 'first.png' : 'second.png', { type: 'image/png' })), 'image/png') }); Promise.all([make('#008080'), make('#0000ff')]).then(files => { const d = new DataTransfer(); for (const f of files) d.items.add(f); const t = document.querySelector('.comp textarea'); t.focus(); t.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: d })) })"
+        let paste = "const make = color => { const c = Object.assign(document.createElement('canvas'), { width: 200, height: 100 }), x = c.getContext('2d'); x.fillStyle = color; x.fillRect(0, 0, 200, 100); const bin = atob(c.toDataURL('image/png').split(',')[1]), a = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i); return new File([a], color === '#008080' ? 'first.png' : 'second.png', { type: 'image/png' }) }; const d = new DataTransfer(); for (const f of [make('#008080'), make('#0000ff')]) d.items.add(f); const t = document.querySelector('.comp textarea'); t.focus(); t.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: d }))"
         let _ = b.js(paste)?
         b.waits("document.querySelectorAll('.comp .clip-pic').length === 2")?
-        b.press("[...document.querySelectorAll('.comp .clip-pic')][1]")?
+        let _ = b.js("[...document.querySelectorAll('.comp .clip-pic')][1].click()")?
         let draw = "document.querySelector('.big [title=\"Draw\"]')"
         b.waits("$draw && !$draw.hidden")?
-        b.press(draw)?
+        let _ = b.js("$draw.click()")?
         b.waits("document.querySelector('.big .paint')")?
-        b.press("document.querySelector('.big .painting [title=\"Red\"]')")?
+        let _ = b.js("document.querySelector('.big .painting [title=\"Red\"]').click()")?
         let rect = b.js("const r = document.querySelector('.big .paint').getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)].join()")?.split(",")
         let got = rounds(std.text.join(rect, ","), 4)?
         let (left, top, wide, high) = (got[0], got[1], got[2], got[3])
