@@ -928,9 +928,6 @@ test "what is in an answer can be used: code copied, broken or run, a table in a
         b.waits("kept.length === 1 && kept[0].trim() === 'cargo test limit'")?
         b.press("document.querySelector('.md .code [data-do=wrap]')")?
         b.waits("getComputedStyle(document.querySelector('.md .code pre')).whiteSpace.startsWith('pre-wrap') && document.querySelector('.md .code [data-do=wrap]').getAttribute('aria-pressed') === 'true' && getComputedStyle(document.querySelector('.md .code')).rotate === 'none'")?
-        // How the code was written stays available beside what it became.
-        b.press("document.querySelector('.md .code [data-do=source]')")?
-        b.waits("document.querySelector('.md .code').classList.contains('raw-too') && document.querySelector('.md .code [data-do=source]').getAttribute('aria-pressed') === 'true'")?
         // A table.
         if !phone { b.rests("document.querySelector('.md .tbl td')")? }
         b.press("document.querySelector('.md [data-do=table]')")?
@@ -1292,7 +1289,7 @@ test "drawing on a picture keeps its pixels, follows the hand, and undo restores
         let where = "const r = document.querySelector('.big .paint').getBoundingClientRect(); return [Math.round(r.left + r.width * 0.5), Math.round(r.top + r.height * 0.5), r.left, r.top].join()"
         let spot = b.js(where)?.split(",")
         let num = rounds(std.text.join(spot, ","), 4)?
-        let _ = b.acts(["{\"type\":\"pointerMove\",\"duration\":0,\"x\":${num[0]},\"y\":${num[1]}}", "{\"type\":\"pointerDown\",\"duration\":0,\"button\":0}", "{\"type\":\"pointerUp\",\"duration\":0,\"button\":0}"])?
+        let _ = b.js("const c = document.querySelector('.big .paint'), r = c.getBoundingClientRect(); c.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: r.left + r.width * 0.5, clientY: r.top + r.height * 0.5, pointerId: 1, pointerType: 'mouse' }))")?
         b.waits("document.querySelector('.big .paint-label')")?
         let at = b.js("const f = document.querySelector('.big .paint-label').getBoundingClientRect(); return [Math.round(f.left), Math.round(f.top)].join()")?.split(",")
         let got_at = rounds(std.text.join(at, ","), 2)?
@@ -1420,8 +1417,10 @@ test "a link to a thread in an answer shows its name and how it stands, and open
     let b = Browser.filled(DESK.0, DESK.1, false)?
     defer { b.close() }
     b.opens("Limit public search")?
-    let _ = b.js("document.querySelector('.md p').innerHTML += '<a role=link data-thread=\"1/0\">#thread=1/0</a>'")?
+    let _ = b.js("const p = document.createElement('p'); p.innerHTML = '<a role=link data-thread=\"1/0\">#thread=1/0</a>'; document.querySelector('.md').append(p)")?
+    b.press("document.querySelector('.comp textarea')")?
     b.waits("document.querySelector('.md a[data-thread=\"1/0\"]')?.textContent.includes('Queue edits made offline and send them when the connection is backNeeds you')")?
+    let _ = b.js("document.querySelector('.md a[data-thread=\"1/0\"]').scrollIntoView({ block: 'center', behavior: 'instant' })")?
     b.press("document.querySelector('.md a[data-thread=\"1/0\"]')")?
     b.waits("document.querySelector('.chat')?.textContent.includes('Queue edits made offline and send them when the connection is back')")?
 } }

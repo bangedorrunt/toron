@@ -249,6 +249,8 @@ test "a formula is spoken in the words t3code holds for twenty of its formulas" 
     for (tex, want) in cases {
         assert "$tex -> ${formula_words(tex)}" == "$tex -> $want"
     }
+    assert formula_words("\\frac{2}{2}") == "two halves"
+    assert formula_words("\\frac{2}{3}") == "two thirds"
 }
 test "eight phrases are better on purpose than t3code's words" {
     let cases = [
