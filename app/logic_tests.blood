@@ -1,0 +1,54 @@
+/// What a person sees or loses when a condition in the page's logic turns round.
+/// One test per function, over first, last, empty and one-beyond edges.
+namespace app
+
+test "turning off being called silences the page's call export" {
+    let m = started("Say hello")?
+    m.on(.Put { spot: .Here, key: "tell", value: "all" })
+    let h = std.hot.box_new<Page>(Page { model: m.clone() })
+    let on = call(h)
+    let .Some(p) = std.hot.try_box_take<Page>(h) else { assert false; return }
+    assert on > 0 && p.reply != ""
+    p.model.on(.Put { spot: .Here, key: "tell", value: "off" })
+    let p = std.hot.box_put<Page>(h, move p)
+    let off = call(h)
+    let .Some(p) = std.hot.try_box_take<Page>(h) else { assert false; return }
+    assert off == 0 && p.reply == ""
+    let p = std.hot.box_put<Page>(h, move p)
+    let _ = std.hot.try_box_drop<Page>(h)
+}
+
+test "putting aside one limit notice keeps the others, and the same one again is one" {
+    let m = started("Say hello")?
+    let a = LimitsShut { harness: "claude", account: "work", name: "Session", step: 0, until: 0 }
+    let b = LimitsShut { harness: "claude", account: "home", name: "Session", step: 0, until: 0 }
+    m.on(.HushLimits([a.clone(), b.clone()]))
+    assert m.limits_shut.len() == 2
+    m.on(.HushLimits([a.clone()]))
+    assert m.limits_shut.len() == 2 && m.limits_shut[1] == a
+}
+
+test "opening the editor asks toron to hand off its address, and asks nothing when there is none" {
+    let m = started("Say hello")?
+    m.on(.Put { spot: .Here, key: "editor", value: "vscode" })
+    m.on(.Go(.Thread { room: "1", ask: 0 }))
+    m.on(.Edits)
+    assert m.hand == "go vscode://file/src/lantern/a.rs" || m.hand.starts_with("go ")
+    m.on(.Put { spot: .Here, key: "editor", value: "none" })
+    let at = m.hand_at
+    m.on(.Edits)
+    assert m.hand_at == at
+}
+
+test "stepping back from what came back last lands on the line before it, never past the end" {
+    let all: Vec<str> = ["one", "two", "three"]
+    let was: Option<(u64, str)> = .Some((2, "three"))
+    assert stepped(all.clone(), was.clone(), "three", -1i64) == .Some(1)
+    assert stepped(all.clone(), was.clone(), "three", 1i64) == .Some(3)
+    assert stepped(all.clone(), was.clone(), "changed", 1) is .None
+    // When the line that came back moved elsewhere in the story, find it by its words.
+    let moved: Option<(u64, str)> = .Some((1, "three"))
+    assert stepped(all.clone(), moved, "three", -1i64) == .Some(1)
+    assert stepped(all.clone(), .None, "", -1i64) == .Some(2)
+    assert stepped([], .None, "", -1i64) is .None
+}
