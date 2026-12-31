@@ -1336,9 +1336,9 @@ test "Escape in a drag of a part of a thread row takes it back" { provide { std.
     b.waits("document.querySelector('.row-edit')")?
     let lanes = "return [...document.querySelectorAll('[data-row-lane]')].map(e => e.dataset.rowLane + ':' + [...e.querySelectorAll('[data-row-chip]')].map(c => c.innerText.trim()).join(',')).join('|')"
     let before = b.measured(lanes)?
-    let project = "[data-row-lane=top] [data-row-chip]"
+    let project = "document.querySelector('[data-row-lane=top] [data-row-chip]')"
     let (x, y) = b.reach(project)?
-    let (mx, my) = b.spot("[data-row-lane=middle]")?
+    let (mx, my) = b.spot("document.querySelector('[data-row-lane=middle]')")?
     b.acts(["{\"type\":\"pointerMove\",\"duration\":0,\"x\":$x,\"y\":$y}", "{\"type\":\"pointerDown\",\"button\":0}", "{\"type\":\"pointerMove\",\"duration\":80,\"x\":$mx,\"y\":$my}"])?
     b.types("\u{E00C}")?
     b.acts(["{\"type\":\"pointerUp\",\"button\":0}"])?
