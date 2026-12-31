@@ -48,6 +48,16 @@ test "pace and starts anew follow the window, and a past or very old one does no
     assert limit_duration(0) == "1m" && limit_duration(7_200_000) == "2h 0m" && limit_duration(90_000_000) == "1d 1h"
 }
 
+test "an unknown reset has no pace, and a capped full window still has its words" {
+    let unknown = SubWindow { name: "Session", used: 100 }
+    assert window_pace(unknown, 1_000_000) == ""
+    assert window_resets_in(unknown, 1_000_000) == 0
+    assert window_words(unknown, 1_000_000, 1_000_000, false) == "Session: 0% left"
+    let over = SubWindow { name: "Session", used: 100, resets_at: 2_000_000, lasts: 3_600_000, capped: true }
+    assert window_pace(over, 1_000_000) == "ahead"
+    assert window_words(over, 1_000_000, 1_000_000, true).contains("100% used")
+}
+
 test "a harness is asked at most once at a time, no faster than every five minutes" {
     let b = LimitBook {}
     assert book_due(b, "claude", LIMITS_EVERY_MS)

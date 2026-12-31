@@ -266,3 +266,28 @@ test "cache savings over two machines are exact where each is known and partial 
     m.on(.TookHub { label: "attic", on: false })
     assert !m.says("(partial)") && m.says("$$0.50")
 }
+
+fn short_scaled(text: str) -> u64 {
+    if text.ends_with("M") {
+        let body = (text[..text.len() - 1]).clone()
+        let p = body.split(".")
+        let whole = std.text.parse_u64(p[0]) ?? 0
+        let frac = if p.len() > 1 { std.text.parse_u64(p[1]) ?? 0 } else { 0 }
+        return whole * 1_000_000 + frac * 100_000
+    }
+    if text.ends_with("k") { return (std.text.parse_u64(text[..text.len() - 1]) ?? 0) * 1000 }
+    std.text.parse_u64(text) ?? 0
+}
+
+test "short numbers never show four digits before their unit and stay in order" {
+    verify.property(name: "short numbers", trials: 2000) { mut t =>
+        let n = if t.pick(2) == 0 { t.pick(1_000_000) } else { t.pick(1_000_000_000) }
+        let text = short(n)
+        let digits = if text.ends_with("M") || text.ends_with("k") { (text[..text.len() - 1]).clone() } else { text.clone() }
+        let first = if digits.contains(".") { (digits.split("."))[0].clone() } else { digits.clone() }
+        if first.len() > 3 { return false }
+        let later = n + t.pick(1000)
+        let step = if n < 1000 { 1u64 } else if n < 1_000_000 { 1000 } else { 100_000 }
+        short_scaled(text) <= n && n - short_scaled(text) < step && short_scaled(short(later)) >= short_scaled(text)
+    }
+}
