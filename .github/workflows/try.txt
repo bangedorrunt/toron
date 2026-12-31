@@ -4,7 +4,4 @@ seen.drawing on a picture keeps its pixels, follows the hand, and undo restores 
 seen.four waiting words move with their picture, fold and unfold, and take back the right one
 seen.the parts of a thread row move by drag and by keys, and by menu on a phone
 seen.what is in an answer can be used: code copied, broken or run, a table in another form, a file at its line, a picture large
-seen.what is left of your subscriptions stands plainly on a desk and a phone
 seen.with a mouse the list gets wider at its edge, rows go where they are dragged, and one under the mouse says more
-afar.a page opened while toron is gone shows what it had, takes your words, and goes on when it is back
-afar.a page that breaks says so and opens again, and what broke is written down where toron is
