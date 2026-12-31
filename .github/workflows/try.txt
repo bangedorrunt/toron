@@ -1,1 +1,2 @@
 afar.a row layout is still there after a reload
+seen.four waiting words move with their picture, fold and unfold, and take back the right one
