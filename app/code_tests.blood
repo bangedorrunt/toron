@@ -267,7 +267,7 @@ test "a file shows as it looks when it is more than text, and as it is written w
         assert m.says(has) && m.out.is_empty() == !has_text(path)
     }
     for (path, body, looks, plain) in [
-        ("a.md", "# Title\n\nSee `a.md`", "<h1 aria-level=\"4\">Title</h1>", "# Title")
+        ("a.md", "# Title\n\nSee `a.md`", "<h1>Title</h1>", "# Title")
         ("a.csv", "Name,Much\n\"Lamp, small\",\"1,200\"\n\"say \"\"hi\"\"\",x\n", "<td>Lamp, small</td><td align=\"right\">1,200</td>", "&quot;Lamp, small&quot;")
         ("a.mmd", "graph TD\n  a-->b", "<svg class=\"dia\"", "graph")
     ] {

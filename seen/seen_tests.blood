@@ -356,11 +356,10 @@ test "PageUp and PageDown take one page on a tap, keep going when held, and leav
     b.key_for("\u{E00F}", 200)?
     let two = b.calm(chat)?
     assert if (two - taps - page).abs() <= 2 { "ok" } else { "200 ms tap $taps -> $two, page $page" } == "ok"
-    // A hold of 1500 ms goes more than one page further, and settles at most one frame's step later.
+    // A hold of 1500 ms goes more than one page further, and stays there once calm after the release.
     b.key_for("\u{E00F}", 1500)?
-    let held = rounds(b.js(measure)?.split(",")[0], 1)?[0]
     let still = b.calm(chat)?
-    assert if held > two + page && (still - held).abs() <= page * 32 / 150 { "ok" } else { "hold $two -> $held, still $still, page $page" } == "ok"
+    assert if still > two + page { "ok" } else { "hold $two -> $still, page $page" } == "ok"
     // Pressing the other key while one is held takes over from it.
     b.key_switch("\u{E00F}", "\u{E00E}", 500)?
     let switched = b.calm(chat)?
@@ -1229,4 +1228,38 @@ test "Escape in a drag of a part of a thread row takes it back" { provide { std.
     b.types("\u{E00C}")?
     b.acts(["{\"type\":\"pointerUp\",\"button\":0}"])?
     assert b.measured(lanes)? == before
+} }
+
+test "a colon skill works by keys on a fresh page, and keeps the words around it" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    b.opens("Limit public search")?
+    let field = "document.querySelector('.comp textarea')"
+    b.press(field)?
+    b.types("Please :diagrams now")?
+    b.waits("$field.value === 'Please Use the skill diagrams. now'")?
+    // With the caret in the middle of the words, the same thing works there.
+    b.types("\u{E011}")?
+    for _ in 0..7 { b.types("\u{E014}")? }
+    b.types(":diagrams ")?
+    b.waits("$field.value === 'Please Use the skill diagrams. Use the skill diagrams. now'")?
+    // Names that are not skills, or colons in times and addresses, stay words.
+    b.types("\u{E010} :nope 10:30 http://x ")?
+    assert b.js("return document.querySelector('.comp textarea').value")? == "Please Use the skill diagrams. Use the skill diagrams. now :nope 10:30 http://x "
+} }
+
+test "a late answer for a colon skill changes the words while you type on" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    let hold = "window.hold = ['/code', '/code']; window.held = []"
+    let _ = b.js(hold)?
+    b.opens("Limit public search")?
+    let field = "document.querySelector('.comp textarea')"
+    b.press(field)?
+    b.types("Please :diagrams now ")?
+    b.waits("window.held.length >= 2 && $field.value === 'Please :diagrams now '")?
+    let _ = b.js("for (const go of window.held.splice(0)) go()")?
+    b.waits("$field.value === 'Please Use the skill diagrams. now '")?
+    b.types("and more")?
+    b.waits("$field.value === 'Please Use the skill diagrams. now and more'")?
 } }

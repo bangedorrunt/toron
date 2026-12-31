@@ -247,6 +247,8 @@ pub enum Msg {
     RecentShow
     /// Ctrl let go: open the chosen thread, shown or not.
     RecentCommit
+    /// A thread pressed in the recent list, committed the same way as Enter.
+    RecentTake { at: Place }
     /// The window lost the focus or a pointer pressed before the list showed.
     RecentCancel
     Lifted
@@ -271,6 +273,8 @@ pub enum Msg {
     /// One line that an answer gave, run the same way; and a file that one named.
     RunLine { line: str }
     Ref { said: str }
+    /// Ask for the names of the files of the project without opening a finder.
+    FilesOf
     Remove { room: str }
     Forget { hub: str }
     /// About another machine, and by which addresses it is reached.
@@ -300,7 +304,8 @@ pub enum Msg {
     Skill { to: To, name: str, at: u64 = 0 }
     Pick { by: i64 }
     Take
-    TakeThis { place: Place }
+    /// A row of a finder, named by what stands on it, so a press is the same as Enter.
+    TakeRow { name: str, about: str, at: Place }
 }
 
 @derive(Eq, Copy)
@@ -423,6 +428,8 @@ pub fn Msg.saying(move msg: Msg, value: str) -> Msg {
         .Offer { i, field, .. } => .Offer { i, field, value: value.clone() }
         .Plot { field, .. } => .Plot { field, value: value.clone() }
         .Dish { field, .. } => .Dish { field, value: value.clone() }
+        .Dollar { to, at, .. } => .Dollar { to, q: value.clone(), at }
+        .Skill { to, at, .. } => .Skill { to, name: value.clone(), at }
         .Set { field, .. } => .Set { field, value: value.clone() }
         .Put { spot, key, .. } => .Put { spot, key, value: value.clone() }
         .Toggle { hub, key, .. } => .Toggle { hub, key, one: value.clone() }
@@ -901,6 +908,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Lifted => { m.numbers = [] }
         .RecentShow => m.recent_show()
         .RecentCommit => m.recent_commit()
+        .RecentTake { at } => { m.recent_at = .Some(at); m.recent_commit() }
         .RecentCancel => m.recent_cancel()
         .LookAgain => { m.send("/limits/look", .Some(""), .Limits { look: true }); m.asked_at.retain({ x => x.0 != "/limits" }) }
         .HushLimits(all) => for x in all {
@@ -1180,9 +1188,10 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Way(open) => m.wish("", .Way(.Some(open)))
         .Find => if m.find is .None { m.uncover(.Find(Find.over(m, ""))); m.files_of() } else { m.uncover(.None) }
         .Seek(text) => m.seek(text)
-        .Mention { to, at } => { m.files_of(); let next = Find.over(m, ""); next.into = .Some(to); next.at = at; m.uncover(.Find(next)) }
+        .Mention { to, at } => { m.files_of(); let next = Find.over(m, ""); next.aim = .Naming(to.clone()); next.at = at; m.uncover(.Find(next)) }
         .Slash(to) => { m.files_of(); m.uncover(.Find(Find.doing(m, to, ""))) }
         .Dollar { to, at, q } => { m.files_of(); m.uncover(.Find(Find.skills(m, to, q, at))) }
+        .FilesOf => m.files_of()
         .Skill { to, name, at } => {
             let r = m.room_of(m.goes(to.clone()))
             let all = r.files.clone()
@@ -1192,18 +1201,23 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
                 if to_at < name.len() + 1 || !draft[..to_at].ends_with(":$name") { return }
                 let token = to_at - name.len() - 1
                 if token > 0 && draft.byte(token - 1) != ' ' && draft.byte(token - 1) != '\n' { return }
-                m.set_draft(to.clone(), "${draft[..token]}Use the skill $name. ${draft[to_at..]}")
+                let after = draft[to_at..].clone()
+                let words = if after.starts_with(" ") || after.starts_with("\n") { "Use the skill $name." } else { "Use the skill $name. " }
+                m.pending_skill = .None
+                m.set_draft(to.clone(), "${draft[..token]}${words}${after}")
                 return
             } }
+            // The skills may still be on their way: remember this `:name` until the files come.
+            m.pending_skill = .Some((to.clone(), name.clone(), at))
         }
         .Pick(by) => if m.find is .Some(f) {
             let to = f.pick.to_i64() + by
             if to >= 0 && to < f.hits.len().to_i64() { let next = f.clone(); next.pick = to.to_u64(); m.find = .Some(next) }
         }
         .Take => if m.find is .Some(f) && f.pick < f.hits.len() { let (f, hit) = (f.clone(), f.hits[f.pick].clone()); m.take(f, hit) }
-        .TakeThis(place) => {
+        .TakeRow { name, about, at } => {
             let f = m.find.clone() ?? return
-            for h in f.hits { if h.place == place { m.take(f, h.clone()); return } }
+            for h in f.hits { if h.name == name && h.what == about && h.place == at { m.take(f.clone(), h.clone()); return } }
         }
     }
 }
@@ -1394,17 +1408,24 @@ fn Model.files_of(mut m: Model) {
 }
 
 fn Model.seek(mut m: Model, text: str) {
-    if m.find is .Some(f) && f.from.clone() is .Some(to) { m.find = .Some(Find.doing(m, to, text)); return }
-    let next = Find.over(m, text, m.find is .Some(f) && f.into is .Some(_))
-    if m.find is .Some(f) { next.into = f.into.clone() }
+    let .Some(f) = m.find.clone() else { m.find = .Some(Find.over(m, text)); return }
+    let at = f.at
+    let next = match f.aim.clone() {
+        .Over => Find.over(m, text)
+        .Doing(to) => Find.doing(m, to, text)
+        .Naming(to) => { let n = Find.over(m, text, true); n.aim = .Naming(to); n }
+        .Skills(to) => Find.skills(m, to, text, at)
+    }
+    next.at = at
+    next.pick = 0
     m.find = .Some(next)
 }
 
 /// Goes to what was found, or names it where the `@` stands.
 priv fn Model.take(mut m: Model, f: Find, h: Hit) {
     m.find = .None
-    if f.from.clone() is .Some(to) { m.set_draft(to, "") }
-    let .Some(to) = f.into.clone() else {
+    if f.aim is .Doing(to) { m.set_draft(to.clone(), "") }
+    let .Some(to) = match f.aim.clone() { .Naming(to) | .Skills(to) => .Some(to), _ => .None } else {
         if h.act is .Some(.Draft { to: into, text, at: put_at }) && put_at > 0 {
             let draft = m.draft(into.clone())
             let to_at = std.text.floor_char_boundary(draft, std.num.min(f.at, draft.len()))
@@ -1419,8 +1440,10 @@ priv fn Model.take(mut m: Model, f: Find, h: Hit) {
     }
     let text = m.draft(to)
     let to_at = std.text.floor_char_boundary(text, std.num.min(f.at, text.len()))
-    let from = if f.at > 0 { std.text.rfind(text[..to_at], "@") ?? to_at } else { std.text.rfind(text, "@") ?? text.len() }
-    m.set_draft(to, "${text[..from]}${h.called()} ${if f.at > 0 { text[to_at..].clone() } else if from < text.len() { text[from + 1..].clone() } else { "" }}")
+    let token = if f.aim is .Skills(_) { "$" } else { "@" }
+    let from = if f.at > 0 { std.text.rfind(text[..to_at], token) ?? to_at } else { std.text.rfind(text, token) ?? text.len() }
+    let gap = if f.aim is .Skills(_) && (text[to_at..].starts_with(" ") || text[to_at..].starts_with("\n")) { "" } else { " " }
+    m.set_draft(to, "${text[..from]}${h.called()}${gap}${if f.at > 0 { text[to_at..].clone() } else if from < text.len() { text[from + 1..].clone() } else { "" }}")
 }
 
 // Keys

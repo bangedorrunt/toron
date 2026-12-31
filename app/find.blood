@@ -1,16 +1,16 @@
 /// The finder: type a few letters of anything, and go there, or have it done.
 namespace app
 
+/// What the finder is for, so typing more letters or having files come never changes its job.
+pub enum Aim { Over, Doing(To), Naming(To), Skills(To) }
+
 pub struct Find {
     pub text: str
     /// Where the token began, in bytes, when the finder came up from `$` or `@`.
     pub at: u64 = 0
     pub hits: Vec<Hit>
     pub pick: u64 = 0
-    /// Where the name goes that is picked, in place of the `@` typed there, instead of going there.
-    pub into: Option<To> = .None
-    /// It came up at a `/`: what can be done from the field it was typed into.
-    pub from: Option<To> = .None
+    pub aim: Aim = .Over
 }
 
 pub struct Hit {
@@ -26,7 +26,10 @@ pub struct Hit {
 }
 
 /// How to speak of the picked thing in what you write.
-fn Hit.called(h: Hit) -> str { match h.place { .Thread { ask, .. } => "ask $ask", _ => h.name.clone() } }
+fn Hit.called(h: Hit) -> str {
+    if h.act is .Some(.Draft { text, .. }) { return text.trim_end().clone() }
+    match h.place { .Thread { ask, .. } => "ask $ask", _ => h.name.clone() }
+}
 
 /// Everything there is that `text` fits, best first; the newest first when it is empty. Only a name
 /// is wanted when `naming`, and only of the project that is spoken of.
@@ -146,7 +149,7 @@ pub fn Find.skills(m: Model, to: To, query: str, at: u64 = 0) -> Find {
             hits.push(m.deed("Use $name", if whose == "yours" { "${if what == "skill" { "Skill" } else { "Command" }} of yours" } else { "${if what == "skill" { "Skill" } else { "Command" }} of $whose" }, if what == "skill" { "sparkles" } else { "terminal" }, .Draft { to: to.clone(), text: if what == "skill" { "Use the skill $name. " } else { "Do what $f says. " }, at }))
         }
     }
-    Find { text: query.clone(), hits, at }
+    Find { text: query.clone(), hits, at, aim: .Skills(to.clone()) }
 }
 
 /// What a `/` offers in the field for `to`, as far as `text` fits.
@@ -188,7 +191,7 @@ pub fn Find.doing(m: Model, to: To, text: str) -> Find {
         let matcher = fuzzy.Matcher.new(.Smart)
         for r in matcher.rank_lines(text, names.view_of(), 12, .Fuzzy) { hits.push(all[r.index].clone()) }
     }
-    Find { text: text.clone(), hits, from: .Some(to.clone()) }
+    Find { text: text.clone(), hits, aim: .Doing(to.clone()) }
 }
 
 priv fn Model.deed(m: Model, name: str, what: str, picture: str, move act: Msg) -> Hit { Hit { place: m.at.clone(), what: what.clone(), name: name.clone(), act: .Some(act), picture: picture.clone() } }
@@ -197,10 +200,21 @@ fn finder(f: Find) -> Node {
     let rows: Vec<Node> = []
     for i in 0..f.hits.len() {
         let h = f.hits[i]
-        rows.push(el("button", if i == f.pick { "pick on" } else { "pick" }, [icon(h.picture), el("span", "grow cut", [text(h.name), words("small", "cut", h.what)])]).when("click", if h.act is .Some(act) { act.clone() } else { .TakeThis(h.place.clone()) }))
+        rows.push(el("button", if i == f.pick { "pick on" } else { "pick" }, [icon(h.picture), el("span", "grow cut", [text(h.name), words("small", "cut", h.what)])]).when("click", .TakeRow { name: h.name.clone(), about: h.what.clone(), at: h.place.clone() }))
     }
-    if rows.is_empty() { rows.push(words("div", "lab", "Nothing by that name")) }
-    let hint = if f.from is .Some(_) { "What do you want to do?" } else if f.into is .Some(_) { "Name a thread, an agent or a file" } else { "Search threads, captains, files, or say what to do" }
+    if rows.is_empty() {
+        let empty = match f.aim {
+            .Skills(_) => "No skill of that name"
+            _ => "Nothing by that name"
+        }
+        rows.push(words("div", "lab", empty))
+    }
+    let hint = match f.aim {
+        .Doing(_) => "What do you want to do?"
+        .Naming(_) => "Name a thread, an agent or a file"
+        .Skills(_) => "Name a skill or a command"
+        .Over => "Search threads, captains, files, or say what to do"
+    }
     let field = El {
         tag: "input"
         attrs: [("autofocus", ""), ("autocomplete", "off"), ("autocapitalize", "off"), ("placeholder", hint.clone()), ("aria-label", hint), ("value", f.text.clone())]

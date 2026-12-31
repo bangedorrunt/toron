@@ -37,7 +37,7 @@ fn Bare.of(html: str) -> Bare {
             if !["a", "b", "i", "em", "strong", "del", "code", "span", "sup", "sub", "mark", "time"].any({ x => x == name }) && !l.text.ends_with("\n") { l.text.push("\n"); l.from.push(NOWHERE); l.to.push(NOWHERE) }
             i += end + 1
             // The bar over a piece of code, a formula as it is drawn, and a diagram are no words of an answer.
-            if ["div class=\"cap\"", "math", "math ", "pre hidden", "svg "].any({ x => tag == x.trim() || x.ends_with(" ") && tag.starts_with(x) }) { i = closes(html, name, i) }
+            if ["div class=\"cap\"", "div class=\"rolls rendered\"", "math", "math ", "pre hidden", "svg "].any({ x => tag == x.trim() || x.ends_with(" ") && tag.starts_with(x) }) { i = closes(html, name, i) }
             continue
         }
         if b == '&' && (try std.text.find(html[i..], ";")) is .Ok(end) && end < 8 {

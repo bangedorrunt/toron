@@ -68,7 +68,8 @@ What you say to a project on another machine waits here while that one sleeps, a
 would not have by then comes back to you with your words.
 
 A captain can be led from elsewhere, by a bot: `toron captain duet outside`, then `toron door duet 9000`. Its key opens
-talk and nothing else. A check is a command, so the first time it gives one you are asked whether that very line may run.
+talk and nothing else. When the seat starts anew the door may not answer for a moment: call `turn` again after a second
+or two. A check is a command, so the first time it gives one you are asked whether that very line may run.
 
 A file `.toron-check` at the root of the repository is what everything has to pass to land. Every change an agent makes
 runs it, so keep it quick, a minute at most; what takes longer belongs into the check of the work that needs it. It
