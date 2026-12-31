@@ -157,6 +157,7 @@ export function painter(veil, pic, app, onDone = () => {}, opts = {}) {
   })
   const finish = ev => {
     ev.stopPropagation()
+    if (ev.pointerId !== undefined && canvas.hasPointerCapture?.(ev.pointerId)) canvas.releasePointerCapture?.(ev.pointerId)
     if (!live || (ev.pointerId !== undefined && live_id !== null && ev.pointerId !== live_id)) return
     const last = marks[marks.length - 1]
     if (!(live.kind === 'draw' && last?.kind === 'draw' && last.color === live.color && JSON.stringify(last.points) === JSON.stringify(live.points))) {

@@ -354,6 +354,7 @@ test "a drawn picture waiting in the box takes its own place on Enter, keeping t
     let paste = "const make = color => new Promise(resolve => { const c = Object.assign(document.createElement('canvas'), { width: 200, height: 100 }), x = c.getContext('2d'); x.fillStyle = color; x.fillRect(0, 0, 200, 100); c.toBlob(p => resolve(new File([p], color === '#008080' ? 'first.png' : 'second.png', { type: 'image/png' })), 'image/png') }); Promise.all([make('#008080'), make('#0000ff')]).then(files => { const d = new DataTransfer(); for (const f of files) d.items.add(f); const t = document.querySelector('.comp textarea'); t.focus(); t.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: d })) })"
     let _ = b.js(paste)?
     b.waits("document.querySelectorAll('.comp .clip-pic').length === 2")?
+    let before = b.js("return document.querySelectorAll('.comp .clip-pic img')[1].getAttribute('src')")?
     b.press("[...document.querySelectorAll('.comp .clip-pic')][1]")?
     b.press("document.querySelector('.big [title=\"Draw\"]')")?
     b.waits("document.querySelector('.big .paint')")?
@@ -367,6 +368,7 @@ test "a drawn picture waiting in the box takes its own place on Enter, keeping t
     let _ = b.acts(["{\"type\":\"pointerMove\",\"duration\":0,\"x\":$x0,\"y\":$y0}", "{\"type\":\"pointerDown\",\"duration\":0,\"button\":0}", "{\"type\":\"pointerMove\",\"duration\":25,\"x\":$x1,\"y\":$y1}", "{\"type\":\"pause\",\"duration\":50}", "{\"type\":\"pointerUp\",\"duration\":0,\"button\":0}"])?
     b.types("\u{E007}")?
     b.waits("!document.querySelector('.big') && document.querySelectorAll('.comp .clip-pic').length === 2")?
+    b.waits("document.querySelectorAll('.comp .clip-pic img')[1].getAttribute('src') !== ${std.json.encode(before)}")?
     let check = "return await Promise.all([...document.querySelectorAll('.comp .clip-pic img')].map(async img => { await new Promise(g => { if (img.complete && img.naturalWidth) g(); else { img.onload = g; img.onerror = g } }); const c = Object.assign(document.createElement('canvas'), { width: img.naturalWidth, height: img.naturalHeight }), x = c.getContext('2d'); x.drawImage(img, 0, 0); const at = (fx, fy) => [...x.getImageData(Math.round(img.naturalWidth * fx), Math.round(img.naturalHeight * fy), 1, 1).data].slice(0, 3).join(); return [at(0.1, 0.1), at(0.5, 0.5)].join('|') })).then(all => all.join(','))"
     let pixels = b.js(check)?
     assert if pixels == "0,128,128|0,128,128,0,0,255|239,68,68" { "ok" } else { "waiting $pixels" } == "ok"
