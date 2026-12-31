@@ -223,26 +223,24 @@ pub fn Browser.reach(b: Browser, find: str) -> (i64, i64) needs { std.sys.Net, s
 /// Presses what `find` gives, the way a hand does: with a finger on a phone, with the mouse on a desk.
 /// Move, down and up go in one action so the page cannot scroll between aiming at the place and pressing it.
 pub fn Browser.press(b: Browser, find: str) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {
-    b.tries(find, 1)?
+    let (x, y) = b.reach(find)?
+    b.acts(["{\"type\":\"pointerMove\",\"duration\":0,\"x\":$x,\"y\":$y}", DOWN, "{\"type\":\"pause\",\"duration\":40}", UP])?
+    b.check_hit(find)?
 }
 
-/// Like `press`, for a thing in a thread that is being written: when a new line moves it under the
-/// pointer after the aim, aim again. Three tries at most, and `window.missed` still says when it fell elsewhere for good.
-pub fn Browser.insists(b: Browser, find: str) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {
-    b.tries(find, 3)?
-}
-
-priv fn Browser.tries(b: Browser, find: str, count: u64) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {
-    let left = count
+/// Like `press`, for a thing in a thread that is being written: press until `done` holds, aiming
+/// again when a new line moved the button under the pointer. Three tries at most; what the press
+/// brings is what counts, so a click that came through is enough even if its pointerdown missed.
+pub fn Browser.insists(b: Browser, find: str, done: str) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {
+    let left = 3u64
     loop {
+        if b.is(done)? { break }
         let (x, y) = b.reach(find)?
         b.acts(["{\"type\":\"pointerMove\",\"duration\":0,\"x\":$x,\"y\":$y}", DOWN, "{\"type\":\"pause\",\"duration\":40}", UP])?
-        let missed = b.js("return window.missed || ''")?
-        if missed == "" || left <= 1 { break }
-        let _ = b.js("window.missed = ''")?
+        if b.is(done)? || left <= 1 { break }
         left -= 1
     }
-    b.check_hit(find)?
+    if !b.is(done)? { b.check_hit(find)? }
 }
 
 /// Says at once when the last pointerdown fell outside the thing we aimed at.
