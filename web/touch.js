@@ -281,10 +281,6 @@ export function moves(root, app) {
   // ---- drag: pages go back to the right, sheets go down, a thread slides aside to show what can be
   // done with it. Each can be caught while it still moves, and speed counts as much as distance.
   let drag = null, moved = false, stays = 0, held = false, aiming = false
-  // A hand scrolling on its own lets go of the end; reaching the end again follows it.
-  const hand_scroll = () => { const chat = $('.chat'); following = !!chat && at_end(chat) }
-  for (const e of ['wheel', 'touchmove']) root.addEventListener(e, hand_scroll, { passive: true, capture: true })
-  addEventListener('keydown', hand_scroll, { passive: true })
   // When a hand comes onto a button while following, a slide under way ends at its goal at once.
   root.addEventListener('pointermove', ev => {
     const over = !!ev.target.closest?.('button'), chat = $('.chat')
