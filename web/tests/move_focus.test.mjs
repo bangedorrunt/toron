@@ -1,7 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { ask, tell_url } from '../app.js'
-import { should_forget, still_pending } from '../like.js'
+import fs from 'node:fs'
+
+// Load the functions from their source, as the browser and the other web tests read them.
+const load = async (file, names) => {
+  const source = fs.readFileSync(new URL('../' + file, import.meta.url), 'utf8')
+  return new Function(`return (async () => {\n${source.replace(/^import .*$/gm, '').replace(/^export /gm, '')}\nreturn { ${names.join(', ')} }\n})()`)()
+}
+const { ask, tell_url } = await load('app.js', ['ask', 'tell_url'])
+const { should_forget, still_pending } = await load('like.js', ['should_forget', 'still_pending'])
 
 test('a press with words keeps its once, and a file named tell-me is not a press', () => {
   assert.equal(tell_url('p/1/tell?words=abc', '7'), 'p/1/tell?once=7&words=abc')
