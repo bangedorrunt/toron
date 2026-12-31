@@ -127,6 +127,7 @@ export async function open(wasm, root, out, broke) {
     const mine = read(e.page_keep(app))
     if (mine) page.keep?.(JSON.parse(mine))
   }
+  let set_menu = false
   const draw = () => {
     due = false
     e.page_clock(app, Date.now())
@@ -146,6 +147,10 @@ export async function open(wasm, root, out, broke) {
       }
     }
     if (changes.length) { const after = page.before?.(); apply(root, changes); after?.() }
+    // On a phone the settings menu is an overlay over the page; choosing a tab must bring its words back to the top.
+    const menu = !!root.querySelector('.sets.menu-of')
+    if (set_menu && !menu) root.querySelector('.sets .scroll')?.scrollTo?.(0, 0)
+    set_menu = menu
     if (held) {
       const now = held.at.isConnected ? held.at : [...root.querySelectorAll('textarea, input')].find(n => n.getAttribute('aria-label') === held.label)
       const replaced = now !== held.at
