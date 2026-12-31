@@ -1198,7 +1198,7 @@ priv fn place(left: i64, top: i64, wide: i64, high: i64, fx: f64, fy: f64) -> st
     "${left + (wide.to_f64() * fx).round().to_i64()} ${top + (high.to_f64() * fy).round().to_i64()}"
 }
 /// Reads three pixels of the last uploaded PNG: background, curve, and the straight line between its ends.
-priv const PIXELS: str = "return await (async () => { const b = window.blobs.at(-1), img = new Image(), url = URL.createObjectURL(b); await new Promise(g => { img.onload = g; img.src = url }); const c = Object.assign(document.createElement('canvas'), { width: img.width, height: img.height }), x = c.getContext('2d'); x.drawImage(img, 0, 0); const at = (fx, fy) => [...x.getImageData(Math.round(img.width * fx), Math.round(img.height * fy), 1, 1).data].slice(0, 3).join(); return [at(0.1, 0.8), at(0.5, 0.8), at(0.5, 0.3)].join('|') })()"
+priv const PIXELS: str = "return await (async () => { const b = window.got, img = new Image(), url = URL.createObjectURL(b); await new Promise(g => { img.onload = g; img.src = url }); const c = Object.assign(document.createElement('canvas'), { width: img.width, height: img.height }), x = c.getContext('2d'); x.drawImage(img, 0, 0); const at = (fx, fy) => [...x.getImageData(Math.round(img.width * fx), Math.round(img.height * fy), 1, 1).data].slice(0, 3).join(); return [at(0.1, 0.8), at(0.5, 0.8), at(0.5, 0.3)].join('|') })()"
 
 test "drawing on a picture keeps its pixels, follows the hand, and undo restores them" { provide { std.sys.Host } {
     for (size, phone) in [(DESK, false), (PHONE, true)] {
@@ -1225,19 +1225,20 @@ test "drawing on a picture keeps its pixels, follows the hand, and undo restores
         }
         steps.push("{\"type\":\"pointerUp\",\"duration\":0}")
         let _ = b.acts(steps)?
-        let _ = b.js("window.blobs = []; const send = XMLHttpRequest.prototype.send; XMLHttpRequest.prototype.send = function(body) { if (body instanceof Blob) window.blobs.push(body); return send.apply(this, arguments) }")?
+        let _ = b.js("window.keeps = 1; window.got = null")?
         // Undo first, then Add to chat: the pixel on the curve is the picture's own again.
         b.press("document.querySelector('.big .painting [data-paint=undo]')")?
         b.press("document.querySelector('.big .painting [data-paint=add]')")?
-        b.waits("window.blobs.length === 1")?
-        let after = b.js("return await (async () => { const b = window.blobs.at(-1), img = new Image(), url = URL.createObjectURL(b); await new Promise(g => { img.onload = g; img.src = url }); const c = Object.assign(document.createElement('canvas'), { width: img.width, height: img.height }), x = c.getContext('2d'); x.drawImage(img, 0, 0); return [...x.getImageData(Math.round(img.width * 0.5), Math.round(img.height * 0.8), 1, 1).data].slice(0, 3).join() })()")?
+        b.waits("window.got?.type === 'image/png'")?
+        let after = b.js("return await (async () => { const b = window.got, img = new Image(), url = URL.createObjectURL(b); await new Promise(g => { img.onload = g; img.src = url }); const c = Object.assign(document.createElement('canvas'), { width: img.width, height: img.height }), x = c.getContext('2d'); x.drawImage(img, 0, 0); return [...x.getImageData(Math.round(img.width * 0.5), Math.round(img.height * 0.8), 1, 1).data].slice(0, 3).join() })()")?
         assert if after == "0,128,128" { "ok" } else { "after undo $after" } == "ok"
         // Draw again, leave the curve, and check its pixels in the saved PNG.
         b.press(draw)?
         b.waits("document.querySelector('.big .paint')")?
         let _ = b.acts(steps)?
+        let _ = b.js("window.got = null")?
         b.press("document.querySelector('.big .painting [data-paint=add]')")?
-        b.waits("window.blobs.length === 2")?
+        b.waits("window.got?.type === 'image/png'")?
         let pixels = b.js(PIXELS)?
         assert if pixels == "0,128,128|239,68,68|0,128,128" { "ok" } else { "pixels $pixels" } == "ok"
         // The field for words stands where it was pressed.
@@ -1251,7 +1252,7 @@ test "drawing on a picture keeps its pixels, follows the hand, and undo restores
         b.waits("document.querySelector('.big .paint-label')")?
         let at = b.js("const f = document.querySelector('.big .paint-label').getBoundingClientRect(); return [Math.round(f.left), Math.round(f.top)].join()")?.split(",")
         let got_at = rounds(std.text.join(at, ","), 2)?
-        assert if (got_at[0] - num[2] - num[0]).abs() <= 20 && (got_at[1] - num[3] - num[1]).abs() <= 20 { "ok" } else { "label at ${got_at[0]},${got_at[1]}, wanted ${num[0]},${num[1]}" } == "ok"
+        assert if (got_at[0] - num[0]).abs() <= 20 && (got_at[1] - num[1]).abs() <= 20 { "ok" } else { "label at ${got_at[0]},${got_at[1]}, wanted ${num[0]},${num[1]}" } == "ok"
         b.types("\u{E00C}")?
     }
 } }
@@ -1278,7 +1279,7 @@ test "a late answer for a colon skill changes the words while you type on" { pro
     let b = Browser.filled(DESK.0, DESK.1, false)?
     defer { b.close() }
     b.opens("Limit public search")?
-    let hold = "window.held = []; const real = window.fetch; window.fetch = (...a) => String(a[0]).includes('/code') ? new Promise(g => window.held.push(() => g(new Response('.claude/skills/diagrams/SKILL.md\\n')))) : real(...a)"
+    let hold = "window.hold = ['/code']; window.held = []"
     let _ = b.js(hold)?
     let field = "document.querySelector('.comp textarea')"
     b.press(field)?
@@ -1288,4 +1289,32 @@ test "a late answer for a colon skill changes the words while you type on" { pro
     b.waits("$field.value === 'Please Use the skill diagrams. now '")?
     b.types("and more")?
     b.waits("$field.value === 'Please Use the skill diagrams. now and more'")?
+} }
+
+test "a drawn picture waiting in the box takes its own place on Enter, keeping the other" { provide { std.sys.Host } {
+    for (size, phone) in [(DESK, false), (PHONE, true)] {
+        let b = Browser.filled(size.0, size.1, phone)?
+        defer { b.close() }
+        b.opens("Limit public search")?
+        let _ = b.js("window.keeps = 1")?
+        let paste = "const make = color => new Promise(resolve => { const c = Object.assign(document.createElement('canvas'), { width: 200, height: 100 }), x = c.getContext('2d'); x.fillStyle = color; x.fillRect(0, 0, 200, 100); c.toBlob(p => resolve(new File([p], color === '#008080' ? 'first.png' : 'second.png', { type: 'image/png' })), 'image/png') }); Promise.all([make('#008080'), make('#0000ff')]).then(files => { const d = new DataTransfer(); for (const f of files) d.items.add(f); const t = document.querySelector('.comp textarea'); t.focus(); t.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: d })) })"
+        let _ = b.js(paste)?
+        b.waits("document.querySelectorAll('.comp .clip-pic').length === 2")?
+        b.press("[...document.querySelectorAll('.comp .clip-pic')][1]")?
+        let draw = "document.querySelector('.big [title=\"Draw\"]')"
+        b.waits("$draw && !$draw.hidden")?
+        b.press(draw)?
+        b.waits("document.querySelector('.big .paint')")?
+        b.press("document.querySelector('.big .painting [title=\"Red\"]')")?
+        let rect = b.js("const r = document.querySelector('.big .paint').getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)].join()")?.split(",")
+        let got = rounds(std.text.join(rect, ","), 4)?
+        let (left, top, wide, high) = (got[0], got[1], got[2], got[3])
+        let xy = place(left, top, wide, high, 0.5, 0.5).split(" ")
+        let _ = b.acts(["{\"type\":\"pointerMove\",\"duration\":0,\"x\":$xy[0],\"y\":$xy[1]}", "{\"type\":\"pointerDown\",\"duration\":0}", "{\"type\":\"pause\",\"duration\":50}", "{\"type\":\"pointerUp\",\"duration\":0}"])?
+        b.types(ENTER)?
+        b.waits("!document.querySelector('.big') && document.querySelectorAll('.comp .clip-pic').length === 2")?
+        let check = "return await Promise.all([...document.querySelectorAll('.comp .clip-pic img')].map(async img => { const r = await fetch(img.src), b = await r.blob(), u = URL.createObjectURL(b), i = new Image(); await new Promise(g => { i.onload = g; i.src = u }); const c = Object.assign(document.createElement('canvas'), { width: i.width, height: i.height }), x = c.getContext('2d'); x.drawImage(i, 0, 0); const at = (fx, fy) => [...x.getImageData(Math.round(i.width * fx), Math.round(i.height * fy), 1, 1).data].slice(0, 3).join(); return [at(0.1, 0.1), at(0.5, 0.5)].join('|') }))"
+        let pixels = b.js(check)?
+        assert if pixels == "0,128,128|0,128,128,0,0,255|239,68,68" { "ok" } else { "waiting $pixels" } == "ok"
+    }
 } }

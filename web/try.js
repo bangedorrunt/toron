@@ -58,7 +58,16 @@ export async function played(wasm) {
         this.over = setTimeout(() => this.onload(), globalThis.keeps ?? 0)
       }
     },
-    async fetch(path, { body, signal } = {}) {
+    // A test may hold an answer back and let the person keep typing.
+    async fetch(path, opts = {}) {
+      const at = globalThis.hold?.findIndex(h => path.includes(h)) ?? -1
+      if (at >= 0) {
+        globalThis.hold.splice(at, 1)
+        return new Promise(go => (globalThis.held ??= []).push(() => go(this.fetch_now(path, opts))))
+      }
+      return this.fetch_now(path, opts)
+    },
+    async fetch_now(path, { body, signal } = {}) {
       if (path === '/limits/look') { given = made_up_limits(true); return new Response(JSON.stringify(given), { status: 200, headers: { 'content-type': 'application/json' } }) }
       if (path === '/limits') return new Response(JSON.stringify(given), { status: 200, headers: { 'content-type': 'application/json' } })
       if (path.startsWith('feed')) return new Response(new ReadableStream({ start(to) { feed = said => { if (said) to.enqueue(enc.encode(said)) }; feed(rest); rest = '' } }))

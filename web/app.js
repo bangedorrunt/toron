@@ -134,10 +134,18 @@ export async function open(wasm, root, out, broke) {
       }
     }
     if (changes.length) { const after = page.before?.(); apply(root, changes); after?.() }
-    if (held && (!document.activeElement || document.activeElement === document.body)) {
-      const now = held.at.isConnected ? held.at : [...root.querySelectorAll('textarea, input')].find(n => n.getAttribute('aria-label') === held.label && n.value === held.value)
-      if (now) now.focus({ preventScroll: true })
-      if (now?.value === held.value && held.start != null) try { now.setSelectionRange(held.start, held.end) } catch {}
+    if (held) {
+      const now = held.at.isConnected ? held.at : [...root.querySelectorAll('textarea, input')].find(n => n.getAttribute('aria-label') === held.label)
+      if (now && (!document.activeElement || document.activeElement === document.body)) now.focus({ preventScroll: true })
+      if (now && held.start != null) {
+        // When the model changed words before the caret (a skill, mention or late answer), move the caret with them.
+        const delta = now.value.length - held.value.length
+        if (now.value === held.value || now.value.startsWith(held.value.slice(0, held.start))) {
+          try { now.setSelectionRange(held.start, held.end) } catch {}
+        } else {
+          try { now.setSelectionRange(Math.min(now.value.length, held.start + delta), Math.min(now.value.length, held.end + delta)) } catch {}
+        }
+      }
     }
     flush()
     page.drawn?.()
@@ -152,6 +160,9 @@ export async function open(wasm, root, out, broke) {
   globalThis.drawn = draw
   // A page that nobody sees gets no frames, and has to call you all the same.
   const soon = () => { if (!due) { due = true; document.hidden ? setTimeout(draw, 100) : requestAnimationFrame(draw) } }
+  // A key or paste must never write into a field that still shows what the model replaced a moment ago.
+  root.addEventListener('beforeinput', () => { if (due) draw() }, true)
+  root.addEventListener('paste', () => { if (due) draw() }, true)
   document.addEventListener('visibilitychange', () => { e.page_sight(app, !document.hidden); if (due) draw(); else soon() })
   e.page_sight(app, !document.hidden)
   const tell = (name, ...texts) => { const said = !!lend(texts, (...a) => e['page_' + name](app, ...a)); soon(); return said }
