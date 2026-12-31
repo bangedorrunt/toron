@@ -34,6 +34,26 @@ test "the door keeps owner routes for the owner, refuses a stale session's tools
         let forb = std.json.encode(core.In.Called(1))
         assert http.call_exchange(http.TestReq.post("/tell").bearer(tree.clone()).body_text(forb.clone())).status == 403
         assert http.call_exchange(http.TestReq.post("/tell").bearer(owner.clone()).body_text(forb.clone())).status == 403
+        // Every owner route answers the owner and is out of reach for a seat's key.
+        let owner_routes: Vec<(str, str, str)> = [
+            ("GET", "/keys", ""),
+            ("GET", "/took", ""),
+            ("GET", "/landed", ""),
+            ("GET", "/letters", ""),
+            ("GET", "/raw?at=words.txt", ""),
+            ("GET", "/act", ""),
+            ("POST", "/grep", "{}"),
+            ("POST", "/servers", "{}"),
+            ("POST", "/replies", "{}"),
+            ("POST", "/mind/1/rests", "{}"),
+        ]
+        for (method, path, body) in owner_routes {
+            let a = if method == "GET" { http.TestReq.get(path.clone()) } else { http.TestReq.post(path.clone()) }
+            let b = if method == "GET" { http.TestReq.get(path.clone()) } else { http.TestReq.post(path.clone()) }
+            let as_seat = http.call_exchange(a.bearer(seat.clone()).body_text(body.clone())).status
+            let as_owner = http.call_exchange(b.bearer(owner.clone()).body_text(body.clone())).status
+            assert as_seat == 404 && as_owner != as_seat
+        }
         // The landed list is an owner route, and a bad ask or hash is refused under the words guard.
         assert http.call_exchange(http.TestReq.get("/landed").bearer(seat.clone())).status == 404
         assert http.call_exchange(http.TestReq.get("/landed").bearer(owner.clone())).status == 200
@@ -50,7 +70,7 @@ test "a server asked for any port takes the one it used last when it is free" { 
     let dir = "/tmp/toron-bind-last"
     let _ = try { std.sys.Fs.make_dir_all(dir)? } catch { _ => {} }
     defer { let _ = try std.sys.Fs.remove_tree(dir) }
-    let want = 7800u64
+    let want = (try { free_port(0)? } catch { _ => 7800u16 }).to_u64()
     let _ = try { std.sys.Fs.write_atomic("$dir/door", std.bytes.of_str("$want key"))? } catch { _ => {} }
     let (server, handle, port) = bind(dir, 0)?
     assert port.to_u64() == want
