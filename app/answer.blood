@@ -337,14 +337,22 @@ priv fn dressed(raw: str, base: str, files: Vec<str>, shown: str, offset: u64) -
             "/table" => { out.push("</table></div>"); out.push(does("table", "copy", "Copy this table")); out.push("</div>") }
             "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
                 let authored = given(tag, "dir")
-                let way = if authored == "ltr" || authored == "rtl" { "" } else if two_ways { direction(prose_of(html[end..closes(html, name, end)].clone())) } else { "" }
+                let inside = html[end..closes(html, name, end)].clone()
+                let prose = prose_of(inside).trim()
+                let prose_way = direction(prose)
+                let said = if prose_way == "" { Bare.of(inside).text } else { prose }
+                let way = if authored == "ltr" || authored == "rtl" { "" } else if prose_way == "" { direction(said) } else if two_ways { prose_way } else { "" }
                 let level = std.num.min((std.text.parse_u64(name[1..]) ?? 1) + offset, 6)
                 let lift = if offset > 0 { " aria-level=\"$level\"" } else { "" }
                 out.push(if way == "" { "<$tag$lift>" } else { "<$tag dir=\"$way\"$lift>" })
             }
             "p" | "li" | "ul" | "ol" | "blockquote" | "td" | "th" => {
                 let authored = given(tag, "dir")
-                let way = if authored == "ltr" || authored == "rtl" { "" } else if two_ways { direction(prose_of(html[end..closes(html, name, end)].clone())) } else { "" }
+                let inside = html[end..closes(html, name, end)].clone()
+                let prose = prose_of(inside).trim()
+                let prose_way = direction(prose)
+                let said = if prose_way == "" { Bare.of(inside).text } else { prose }
+                let way = if authored == "ltr" || authored == "rtl" { "" } else if prose_way == "" { direction(said) } else if two_ways { prose_way } else { "" }
                 out.push(if way == "" { "<$tag>" } else { "<$tag dir=\"$way\">" })
             }
             _ => out.push("<$tag>")

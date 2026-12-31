@@ -194,26 +194,35 @@ test "any mix of the pieces of the formula tests never ends the app or speaks Te
 }
 
 
+/// The dir of the block's own tag, not of a code or math element inside it.
+priv fn dir_of(h: str, tag: str) -> str {
+    let at = std.text.find(h, "<$tag") ?? return ""
+    let end = std.text.find_from(h, ">", at + tag.len() + 1) ?? return ""
+    let head = h[at..end].clone()
+    let d = std.text.find(head, "dir=\"") ?? return ""
+    let after = head[d + 5..].clone()
+    after.split("\"")[0].clone()
+}
+
 test "inline code and inline math stay out of a block's direction, and are isolated left to right" {
     let cases = [
-        ("المتغيرات $$a$$، $$b$$، $$c$$", "rtl"),
-        ("- المتغيرات: $$a$$، $$b$$، $$c$$\n- القيم: $$x$$، $$y$$، $$z$$", "rtl"),
-        ("> الصيغة:\n>\n> $$$$\\text{total cost} = \\text{base price}$$$$", "ltr"),
-        ("$$x$$", "ltr"),
-        ("١٠ - $$x$$ = ٧؟", "ltr"),
-        ("> مرحبا بالعالم\n>\n> $$$$\\sqrt{x+1} + \\frac{a}{b}$$$$", "rtl"),
-        ("$$$$\n\\text{שלום} + x\n$$$$", "ltr"),
-        ("لعرور את `apps/web/src/chat.tsx` أو `useMemo`؟", "rtl"),
+        ("المتغيرات $$a$$، $$b$$، $$c$$", "p", "rtl"),
+        ("- المتغيرات: $$a$$، $$b$$، $$c$$\n- القيم: $$x$$، $$y$$، $$z$$", "li", "rtl"),
+        ("> الصيغة:\n>\n> $$$$\\text{total cost} = \\text{base price}$$$$", "blockquote", "ltr"),
+        ("$$x$$", "p", "ltr"),
+        ("١٠ - $$x$$ = ٧؟", "p", "ltr"),
+        ("> مرحبا بالعالم\n>\n> $$$$\\sqrt{x+1} + \\frac{a}{b}$$$$", "blockquote", "rtl"),
+        ("$$$$\n\\text{שלום} + x\n$$$$", "p", "ltr"),
+        ("لعرور ات `apps/web/src/chat.tsx` أو `useMemo`؟", "p", "rtl"),
     ]
-    for (src, way) in cases {
+    for (src, tag, way) in cases {
         let h = seen(src)
-        let needle = "dir=\"$way\""
-        assert "$src -> ${h.contains(needle)}" == "$src -> true"
+        assert "$src $tag -> ${dir_of(h, tag)}" == "$src $tag -> $way"
     }
     let inline = seen("المتغيرات $$a$$، $$b$$، $$c$$")
     assert inline.contains("<code dir=\"ltr\">") == false
-    assert inline.contains("<math display=\"inline\" aria-label=\"a\" dir=\"ltr\"") || inline.contains("<span class=\"tex\" dir=\"ltr\">")
-    let code = seen("لعرور את `apps/web/src/chat.tsx` أو `useMemo`؟")
+    assert inline.contains("<math display=\"inline\" aria-label=\"a\" dir=\"ltr\"")
+    let code = seen("لعرور ات `apps/web/src/chat.tsx` أو `useMemo`؟")
     assert code.contains("<code dir=\"ltr\">")
 }
 
