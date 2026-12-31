@@ -1392,6 +1392,9 @@ test "a drawn picture waiting in the box takes its own place on Enter, keeping t
         let _ = b.js(paste)?
         b.waits("document.querySelectorAll('.comp .clip-pic').length === 2")?
         b.press("[...document.querySelectorAll('.comp .clip-pic')][1]")?
+        // From a file page the shown image is file://, which taints a canvas; give the painter the same PNG as data.
+        let _ = b.js("const i = document.querySelector('.big img'), f = new FileReader(); f.onload = () => { i.src = f.result }; f.readAsDataURL(window.sent[1])")?
+        b.waits("document.querySelector('.big img')?.src.startsWith('data:') && document.querySelector('.big img')?.complete && document.querySelector('.big img')?.naturalWidth === 200")?
         let draw = "document.querySelector('.big [title=\"Draw\"]')"
         b.waits("$draw && !$draw.hidden")?
         b.press(draw)?
