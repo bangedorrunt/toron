@@ -73,3 +73,27 @@ test "a shortcut held by two commands warns which other one has it" {
     m.on(.Put { spot: .Here, key: "key/new", value: "mod+k" })
     assert read_all(view(m)).contains("Also: Search, or say what to do.")
 }
+
+test "while a finder is open only the find shortcut answers, not another command's key" {
+    let m = some_said([("Do it", "Done")])?
+    m.on(.Find)
+    assert m.find is .Some(_)
+    assert m.key("mod+k") is .Some(.Find)
+    assert m.key("n") is .None
+    m.on(.Put { spot: .Here, key: "key/new", value: "mod+k" })
+    assert m.key("n") is .None
+}
+
+test "the hold key says nothing while a finder or dialog is up" {
+    let m = some_said([("Do it", "Done")])?
+    assert m.key("hold") is .Some(.Hold)
+    m.on(.Find)
+    assert m.find is .Some(_)
+    assert m.key("hold") is .None
+    m.on(.Find)
+    assert m.find is .None
+    m.on(.Put { spot: .Here, key: "sure_away", value: "yes" })
+    m.on(.Away { room: "1", ask: 0, on: true })
+    assert m.dialog is .Some(_)
+    assert m.key("hold") is .None
+}
