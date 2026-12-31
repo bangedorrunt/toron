@@ -412,7 +412,6 @@ export function moves(root, app) {
       over.abort()
       holder.classList.remove('dragging')
       mark.remove()
-      globalThis.window?.did?.push('rowdrop ' + cancelled + ' ' + lane + ':' + at)
       if (!cancelled && lane) app.event('rowdrop', chip, lane + ':' + at)
     }
     const escape = ev => { if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); end(true) } }
