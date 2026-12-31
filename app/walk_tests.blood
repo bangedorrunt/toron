@@ -4,7 +4,7 @@ namespace app
 
 const WALK_KEYS: [str; 18] = ["Escape", "Enter", " ", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Tab", "F6", "shift+F6", "/", "mod+f", "mod+k", "mod+e", "Backspace", "1", "2", "Home"]
 const WALK_WORDS: [str; 9] = ["a", "hello", "queue", "src/a.rs", "2", "no", "yes", "lamp", "today"]
-const WALK_PLACES: [Place; 23] = [
+const WALK_PLACES: [Place; 24] = [
     Place.Home { room: "", seat: 0 }, Place.Settings { tab: "general", room: "" }
     Place.Settings { tab: "look", room: "" }, Place.Settings { tab: "write", room: "" }
     Place.Settings { tab: "changes", room: "" }, Place.Settings { tab: "keys", room: "" }
@@ -13,11 +13,11 @@ const WALK_PLACES: [Place; 23] = [
     Place.Settings { tab: "machines", room: "" }, Place.Settings { tab: "health", room: "" }
     Place.Settings { tab: "phone", room: "" }, Place.Settings { tab: "usage", room: "" }
     Place.Settings { tab: "about", room: "" }, Place.Agents("1")
-    Place.Routines("1"), Place.Routine { room: "1", id: .Some(0) }, Place.Landed { room: "1", id: "" }
+    Place.Routines("1"), Place.Routine { room: "1", id: .Some(0) }, Place.Recipe { room: "1", id: .Some(0) }, Place.Landed { room: "1", id: "" }
     Place.Thread { room: "1", ask: 0 }, Place.Thread { room: "2", ask: 0 }
     Place.Thread { room: "3", ask: 0 }, Place.File { room: "1", path: "README.md", line: 0 }
 ]
-const WALK_STEPS: u64 = 20
+const WALK_STEPS: u64 = 60
 
 struct Wait { pub out: Out, pub said: play.Said, pub at: u64 }
 struct Walk { m: Model = Model {}, p: play.Play = play.Play {}, now: i64 = 1_798_200_000_000, log: Vec<str> = [], draft: str = "", sent: bool = false, waits: Vec<Wait> = [], step_no: u64 = 0, routes: Vec<str> = [], typed: u64 = 0, maxfields: u64 = 0, seen: Vec<str> = [], presses: Vec<str> = [], keys: Vec<str> = [], well: u64 = 0, badly: u64 = 0, pages: Vec<str> = [] }
@@ -60,19 +60,26 @@ fn walk_words(n: Node) -> str {
 }
 
 /// Every brother has a key of its own, so a redraw knows which is which.
-fn keys_apart(n: Node) -> bool {
+fn keys_apart(n: Node) -> str {
     match n {
-        .Text(_) => true
+        .Text(_) => ""
         .El(e) => {
             let seen: Vec<str> = []
             for k in e.kids {
                 if k is .El(c) {
                     let key = c.key.clone()
-                    if key != "" { if seen.contains(key.clone()) { return false }; seen.push(key) }
-                    if !keys_apart(k) { return false }
-                } else if !keys_apart(k) { return false }
+                    if key != "" {
+                        if seen.contains(key.clone()) { return "key $key in ${e.attr("class") ?? e.tag}" }
+                        seen.push(key)
+                    }
+                    let under = keys_apart(k)
+                    if under != "" { return under }
+                } else {
+                    let under = keys_apart(k)
+                    if under != "" { return under }
+                }
             }
-            true
+            ""
         }
     }
 }
@@ -89,7 +96,11 @@ fn named_els(n: Node) -> bool {
 }
 
 fn open_windows(m: Model) -> u64 {
-    (if m.menu is .Some(_) { 1u64 } else { 0 }) + (if m.dialog is .Some(_) { 1 } else { 0 }) + (if m.find is .Some(_) { 1 } else { 0 })
+    (if m.hears is .Some(_) { 1u64 } else { 0 })
+    + (if m.dialog is .Some(_) { 1 } else { 0 })
+    + (if m.recent_shown { 1 } else { 0 })
+    + (if m.find is .Some(_) { 1 } else { 0 })
+    + (if m.menu is .Some(_) { 1 } else { 0 })
 }
 
 fn draft_held(m: Model, v: Node, text: str) -> bool {
@@ -129,11 +140,10 @@ fn walk_fits(path: str, route: str) -> bool {
 fn walk_has_route(path: str, routes: Vec<str>) -> bool {
     let clean = path.split("?")[0].clone()
     let parts = [s.clone() for s in clean.split("/") if s != ""]
-    for start in 0..parts.len() {
-        let tail = "/${std.text.join(parts[start..].to_vec(), "/")}"
-        if routes.any({ r => walk_fits(tail, r.clone()) }) { return true }
-    }
-    false
+    let at = if parts.len() > 1 && parts[0] == "m" { 2u64 } else { 0 }
+    let at = if parts.len() > at + 1 && parts[at] == "p" { at + 2 } else { at }
+    let tail = "/${std.text.join(parts[at..].to_vec(), "/")}"
+    routes.any({ r => walk_fits(tail, r.clone()) })
 }
 
 fn walk_lead(move name: str, move model: str) -> core.In {
@@ -224,13 +234,17 @@ fn Walk.step(mut w: Walk, mut t: std.Tape) -> str {
         let pool = if !fresh.is_empty() && t.pick(10) != 0 { fresh } else { pressable.clone() }
         let e = pool[t.pick(pool.len())].clone()
         let (event, msg) = e.on[t.pick(e.on.len())].clone()
-        let value = if event == "rowdrop" { "middle:1" } else { WALK_WORDS[t.pick(WALK_WORDS.len())].clone() }
+        let word = WALK_WORDS[t.pick(WALK_WORDS.len())].clone()
+        let value = if event == "rowdrop" { "middle:1" }
+            else if event == "input" && msg is .Draft { .. } { "${e.attr("value") ?? ""}$word" }
+            else { word.clone() }
         let msg = if ["input", "change", "key", "click", "wide", "rowdrop", "drop", "marked", "aside", "sends", "open", "spoken", "linked", "file", "ref", "run", "quote", "place"].any({ x => x == event.clone() }) { msg.saying(value) } else { msg.clone() }
         let about = walk_identity(e)
         w.log.push("press $event ${e.tag} $about")
         if e.tag == "button" { w.seen.push(about.clone()); w.presses.push(about.clone()) }
         // Only a request that carries what you wrote, putting it by, or the field emptied by typing takes words.
         w.sent = if msg is .Discard { true } else { false }
+        if event == "input" && msg is .Draft { .. } { w.draft = value.clone() }
         if event == "input" && msg is .Draft { text: written, .. } && written == "" { w.sent = true }
         w.m.on(msg)
     } else if kind == 6 && !fields.is_empty() {
@@ -284,8 +298,18 @@ fn Walk.step(mut w: Walk, mut t: std.Tape) -> str {
     if w.sent { w.draft = "" }
     let v = view(w.m)
     let note = std.text.join(w.log, "\n")
-    if w.draft != "" && !w.sent && !draft_held(w.m, v.clone(), w.draft.clone()) { t.show("walks", "$note\nlaw: what you wrote is gone"); return "draft" }
-    if !keys_apart(v.clone()) { t.show("walks", "$note\nlaw: keys are not apart"); return "keys" }
+    let current = ""
+    for e in walk_els(v.clone()) {
+        if e.tag == "textarea" {
+            for (name, msg) in e.on.clone() { if name == "input" && msg is .Draft { .. } { current = e.attr("value") ?? "" } }
+        }
+    }
+    let held = draft_held(w.m, v.clone(), w.draft.clone())
+    if !held && current.starts_with(w.draft.clone()) && current != w.draft { w.draft = current }
+    else if w.draft != "" && !w.sent && !held { t.show("walks", "$note\nlaw: what you wrote is gone draft=${w.draft} current=$current"); return "draft" }
+    else if current.starts_with(w.draft.clone()) { w.draft = current }
+    let dup = keys_apart(v.clone())
+    if dup != "" { t.show("walks", "$note\nlaw: keys are not apart ($dup)"); return "keys" }
     if !named_els(v) { t.show("walks", "$note\nlaw: a button or field has no name"); return "name" }
     if open_windows(w.m) > 1 { t.show("walks", "$note\nlaw: ${open_windows(w.m)} windows open"); return "windows" }
     for o in new_out { if !walk_has_route(o.path.clone(), w.routes.clone()) { t.show("walks", "$note\nlaw: no route answers ${o.path}"); return "route" } }
@@ -300,7 +324,7 @@ test "a walk over the whole page by chance keeps the laws after every step" { pr
     let walks = std.text.parse_u64(std.sys.Env.var("WALKS") ?? "1200") ?? 300u64
     let trials = std.num.max(1u64, (walks + WALK_STEPS - 1) / WALK_STEPS)
     let cover = std.hot.box_new<WalkCover>(WalkCover {})
-    verify.property(verify.TrialOptions { name: "walk over the whole page", trials, shrink_replays: 400 }, { mut t =>
+    verify.property(verify.TrialOptions { name: "walk over the whole page", trials, shrink_replays: 2000 }, { mut t =>
         let w = walk_filled(mut t)
         for _ in 0..WALK_STEPS {
             let broke = w.step(mut t)
@@ -340,3 +364,31 @@ test "a menu shuts the finder, so two windows are never open" {
 }
 
 
+
+
+test "a model listed twice stands once in the picker" {
+    let m = some_said([("Do it", "Done")])?
+    let one = core.Model { id: "opencode:opencode/hy4-flash-free", name: "Hy4" }
+    m.hubs[0].lists.push(List { harness: "opencode", models: [one.clone()], asked: false })
+    m.hubs[0].lists.push(List { harness: "opencode", models: [one.clone()], asked: false })
+    assert m.models_of("", "opencode").len() == 1
+}
+
+/// Press the button with this name, as a hand would.
+fn press_label(mut m: Model, label: str) {
+    for e in walk_els(view(m)) {
+        if e.tag == "button" && e.attr("aria-label") == .Some(label.clone()) {
+            for (name, msg) in e.on.clone() { if name == "click" { m.on(msg.clone()); return } }
+        }
+    }
+}
+
+test "pressing a key and then opening a dialog leaves one window for Escape to close" {
+    let m = some_said([("Do it", "Done")])?
+    m.on(.Go(.Settings { tab: "keys", room: "" }))
+    press_label(mut m, "Key for Search, or say what to do: mod+k")
+    press_label(mut m, "Add project")
+    assert open_windows(m) == 1
+    m.on(m.key("Escape") ?? .Stay)
+    assert open_windows(m) == 0
+}
