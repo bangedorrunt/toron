@@ -103,7 +103,7 @@ export function says(root, app) {
     else if (b.dataset.file) app.event('ref', null, b.dataset.file)
     else app.event('open', null, '#thread=' + b.dataset.thread)
   }, true)
-  const file_menu = b => { move.pressed(b); app.event('menu', b, b.dataset.file) }
+  const file_menu = b => { move.pressed(b); menu_was = b; app.event('menu', b, b.dataset.file) }
   root.addEventListener('contextmenu', ev => {
     const b = ev.target.closest?.('.md .ref[data-file]')
     if (!b) return
@@ -132,9 +132,9 @@ export function says(root, app) {
   app.drawn = () => {
     was?.()
     const menu = root.querySelector('.float')
-    if (menu && !had_menu) menu_was = document.activeElement
+    if (menu && !had_menu && !menu_was) menu_was = document.activeElement
     else if (!menu && had_menu) {
-      if (menu_was?.isConnected && !document.activeElement?.closest?.('.menu')) menu_was.focus({ preventScroll: true })
+      if (menu_was?.isConnected && !root.contains(document.activeElement)) menu_was.focus({ preventScroll: true })
       menu_was = null
     }
     had_menu = !!menu
