@@ -1282,6 +1282,7 @@ test "drawing on a picture keeps its pixels, follows the hand, and undo restores
         b.waits("window.got?.type === 'image/png'")?
         let pixels = b.js(PIXELS)?
         assert if pixels == "0,128,128|239,68,68|0,128,128" { "ok" } else { "pixels $pixels" } == "ok"
+        b.picture(if phone { "paint-phone" } else { "paint" })?
         // The field for words stands where it was pressed.
         b.press(draw)?
         b.waits("document.querySelector('.big .paint')")?
@@ -1421,6 +1422,9 @@ test "a link to a thread in an answer shows its name and how it stands, and open
     b.press("document.querySelector('.comp textarea')")?
     b.waits("document.querySelector('.md a[data-thread=\"1/0\"]')?.textContent.includes('Queue edits made offline and send them when the connection is backNeeds you')")?
     let _ = b.js("document.querySelector('.md a[data-thread=\"1/0\"]').scrollIntoView({ block: 'center', behavior: 'instant' })")?
-    b.press("document.querySelector('.md a[data-thread=\"1/0\"]')")?
+    let rect = b.js("const r = document.querySelector('.md a[data-thread=\"1/0\"]').getClientRects()[0]; return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)].join()")?.split(",")
+    let lx = rounds(rect[0], 1)?[0]
+    let ly = rounds(rect[1], 1)?[0]
+    let _ = b.acts(["{\"type\":\"pointerMove\",\"duration\":0,\"x\":$lx,\"y\":$ly}", "{\"type\":\"pointerDown\",\"duration\":0,\"button\":0}", "{\"type\":\"pointerUp\",\"duration\":0,\"button\":0}"])?
     b.waits("document.querySelector('.chat')?.textContent.includes('Queue edits made offline and send them when the connection is back')")?
 } }
