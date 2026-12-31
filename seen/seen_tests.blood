@@ -1067,9 +1067,8 @@ test "four waiting words move with their picture, fold and unfold, and take back
     for phone in [false, true] {
         let b = Browser.filled(if phone { PHONE.0 } else { DESK.0 }, if phone { PHONE.1 } else { DESK.1 }, phone)?
         defer b.close()
-        // Open the long thread by its link, then put four words behind it, one with a picture.
-        let _ = b.js("location.hash = '#thread=1/7'")?
-        b.waits("document.querySelector('.chat')?.innerText.includes('Notes from the offline work')")?
+        // Open the long thread from the list, then put four words behind it, one with a picture.
+        b.opens("Notes from the offline work")?
         let added = b.js("const world = async () => JSON.parse(await (await fetch('p/1/world')).text()); let prev = 7; const ids = []; for (const t of ['First wait', 'Second wait ![shot](shot.png)', 'Third wait', 'Fourth wait']) { const r = await fetch('p/1/tell', { method: 'POST', body: JSON.stringify({ Ask: { by: 0, epoch: 0, parent: null, to: 1, kind: { Reply: { choices: [] } }, text: t, after: [prev], plan: false } }) }); if (r.status !== 200) return 'REFUSED ' + r.status; prev = (await world()).asks.length - 1; ids.push(prev) } return ids.join(',')")?
         assert !added.contains("REFUSED") && added.split(",").len() == 4
         b.waits("[...document.querySelectorAll('button')].some(e => e.innerText.includes('Show all 4 queued'))")?
