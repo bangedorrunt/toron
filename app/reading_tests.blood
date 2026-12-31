@@ -860,3 +860,28 @@ test "a step says how long it took, and one under a second says nothing" {
 
 
 
+
+/// The span that holds `word` in coloured output, or an empty span if there is none.
+priv fn ansi_span_of(s: str, word: str) -> El {
+    for k in ansi(s) {
+        if k is .El(e) {
+            for q in e.kids { if q is .Text(t) && t == word { return e.clone() } }
+        }
+    }
+    El { tag: "span" }
+}
+
+test "ANSI styles and ink match each escape, and plain words carry no style" {
+    let esc = "\u{1b}"
+    let plain = ansi_span_of("plain", "plain")
+    assert plain.attr("class") == .Some("") && !(plain.attr("style") is .Some(_))
+    assert (ansi_span_of("$esc[1mbold$esc[22m", "bold").attr("class") ?? "") == "ab"
+    assert (ansi_span_of("$esc[2mdim$esc[22m", "dim").attr("class") ?? "") == "ad"
+    assert (ansi_span_of("$esc[3mitalic$esc[23m", "italic").attr("class") ?? "") == "ai"
+    assert (ansi_span_of("$esc[30mblack$esc[39m", "black").attr("style") ?? "") == "color:var(--a0)"
+    assert (ansi_span_of("$esc[38;2;1;2;3mrgb$esc[0m", "rgb").attr("style") ?? "") == "color:rgb(1,2,3)"
+    // A truecolor escape cut off before its blue byte leaves no colour and no escape bytes.
+    assert ansi_words("$esc[38;2;1;2mrgb") == "rgb"
+    // A final byte at the low edge of a two-byte escape ends it and keeps the next word.
+    assert ansi_words("$esc(0plain") == "plain"
+}
