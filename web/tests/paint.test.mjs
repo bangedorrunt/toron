@@ -75,7 +75,7 @@ test('marks are sized by the canvas as it is shown, and labels stand at the plac
   const w = scene(800)
   const canvas = w.buttons.find(b => b.tag === 'canvas')
   w.buttons.find(b => b.dataset.paint === 'text').listeners.click()
-  canvas.listeners.pointerdown({ clientX: 40, clientY: 40, pointerId: 1 })
+  canvas.listeners.pointerdown({ clientX: 40, clientY: 40, pointerId: 1, stopPropagation() {} })
   assert.equal(w.inputs[0].style.left, '40px', 'got ' + w.inputs[0].style.left)
   assert.equal(w.inputs[0].style.top, '40px')
   w.inputs[0].value = 'Hello'
@@ -87,11 +87,11 @@ test('marks are sized by the canvas as it is shown, and labels stand at the plac
 test('the pen follows every point of the hand, and Undo takes it back', () => {
   const w = scene()
   const canvas = w.buttons.find(b => b.tag === 'canvas')
-  canvas.listeners.pointerdown({ clientX: 10, clientY: 10, pointerId: 1 })
-  canvas.listeners.pointermove({ clientX: 60, clientY: 60, pointerId: 1, getCoalescedEvents: () => [
+  canvas.listeners.pointerdown({ clientX: 10, clientY: 10, pointerId: 1, stopPropagation() {} })
+  canvas.listeners.pointermove({ clientX: 60, clientY: 60, pointerId: 1, stopPropagation() {}, getCoalescedEvents: () => [
     { clientX: 25, clientY: 40 }, { clientX: 40, clientY: 25 }, { clientX: 60, clientY: 60 },
   ] })
-  canvas.listeners.pointerup({ pointerId: 1 })
+  canvas.listeners.pointerup({ pointerId: 1, stopPropagation() {} })
   assert.equal(w.p.marks().length, 1)
   assert.equal(w.p.marks()[0].kind, 'draw')
   assert.deepEqual(w.p.marks()[0].points, [[20, 20], [50, 80], [80, 50], [120, 120]])
@@ -105,13 +105,13 @@ test('text uses a field at the place, Escape cancels without closing, Enter sets
   const w = scene()
   w.buttons.find(b => b.dataset.paint === 'text').listeners.click()
   const canvas = w.buttons.find(b => b.tag === 'canvas')
-  canvas.listeners.pointerdown({ clientX: 20, clientY: 20, pointerId: 1 })
+  canvas.listeners.pointerdown({ clientX: 20, clientY: 20, pointerId: 1, stopPropagation() {} })
   assert.equal(w.inputs.length, 1)
   w.inputs[0].value = 'No'
   w.inputs[0].listeners.keydown({ key: 'Escape', preventDefault() {}, stopPropagation() {} })
   assert.equal(w.p.marks().length, 0)
   assert.equal(w.done(), 0)
-  canvas.listeners.pointerdown({ clientX: 20, clientY: 20, pointerId: 1 })
+  canvas.listeners.pointerdown({ clientX: 20, clientY: 20, pointerId: 1, stopPropagation() {} })
   w.inputs[1].value = 'Yes'
   w.inputs[1].listeners.keydown({ key: 'Enter', preventDefault() {}, stopPropagation() {} })
   assert.equal(w.p.marks().length, 1)
@@ -124,13 +124,13 @@ test('erase takes the upper mark touched, and Save and Add to chat carry the pic
   const canvas = w.buttons.find(b => b.tag === 'canvas')
   for (const [color, y] of [[0, 20], [1, 22]]) {
     w.buttons.find(b => b.dataset.color === String(color)).listeners.click()
-    canvas.listeners.pointerdown({ clientX: 10, clientY: y, pointerId: 1 })
-    canvas.listeners.pointermove({ clientX: 60, clientY: y, pointerId: 1 })
-    canvas.listeners.pointerup({ pointerId: 1 })
+    canvas.listeners.pointerdown({ clientX: 10, clientY: y, pointerId: 1, stopPropagation() {} })
+    canvas.listeners.pointermove({ clientX: 60, clientY: y, pointerId: 1, stopPropagation() {} })
+    canvas.listeners.pointerup({ pointerId: 1, stopPropagation() {} })
   }
   assert.equal(w.p.marks().length, 2)
   w.buttons.find(b => b.dataset.paint === 'erase').listeners.click()
-  canvas.listeners.pointerdown({ clientX: 30, clientY: 21, pointerId: 1 })
+  canvas.listeners.pointerdown({ clientX: 30, clientY: 21, pointerId: 1, stopPropagation() {} })
   assert.equal(w.p.marks().length, 1)
   assert.equal(w.p.marks()[0].color, 0)
   w.buttons.find(b => b.dataset.paint === 'save').listeners.click()
@@ -201,55 +201,58 @@ test('Done closes the waiting picture before delivering its blob, even if toBlob
   assert.equal(order.includes('blob'), true)
 })
 
-test('a second touch stroke, a cancelled stroke and a tap on Undo each change the marks once', () => {
-  const real_now = Date.now
-  let clock = 1000
-  Date.now = () => clock
+test('a second finger, a wrong pointerup, and a cancelled stroke each change the marks once', () => {
   const w = scene()
   const canvas = w.buttons.find(b => b.tag === 'canvas')
   const undo = w.buttons.find(b => b.dataset.paint === 'undo')
   const stroke = id => {
-    canvas.listeners.pointerdown({ clientX: 10, clientY: 10, pointerId: id })
-    canvas.listeners.pointermove({ clientX: 60, clientY: 60, pointerId: id })
-    canvas.listeners.pointerup({ pointerId: id })
+    canvas.listeners.pointerdown({ clientX: 10, clientY: 10, pointerId: id, stopPropagation() {} })
+    canvas.listeners.pointermove({ clientX: 60, clientY: 60, pointerId: id, stopPropagation() {} })
+    canvas.listeners.pointerup({ pointerId: id, stopPropagation() {} })
   }
   stroke(1)
   assert.equal(w.p.marks().length, 1)
   // A second finger while a stroke is open cannot start another stroke.
-  canvas.listeners.pointerdown({ clientX: 10, clientY: 10, pointerId: 1 })
-  canvas.listeners.pointerdown({ clientX: 12, clientY: 12, pointerId: 2 })
+  canvas.listeners.pointerdown({ clientX: 10, clientY: 10, pointerId: 1, stopPropagation() {} })
+  canvas.listeners.pointerdown({ clientX: 12, clientY: 12, pointerId: 2, stopPropagation() {} })
   // A pointerup from another pointer cannot commit the open stroke.
-  canvas.listeners.pointerup({ pointerId: 9 })
+  canvas.listeners.pointerup({ pointerId: 9, stopPropagation() {} })
   assert.equal(w.p.marks().length, 1)
   // A cancelled stroke is committed once, so Undo can take it back.
-  canvas.listeners.pointercancel({ pointerId: 1 })
+  canvas.listeners.pointercancel({ pointerId: 1, stopPropagation() {} })
   assert.equal(w.p.marks().length, 2)
-  // Touch fires pointerup and then click on Undo; only one mark is taken back.
-  undo.listeners.pointerup()
   undo.listeners.click()
-  assert.equal(w.p.marks().length, 1, 'after pointerup+click')
-  // A keyboard or later click on Undo still works.
-  clock += 100
+  assert.equal(w.p.marks().length, 1)
   undo.listeners.click()
-  assert.equal(w.p.marks().length, 0, 'after late click')
-  Date.now = real_now
+  assert.equal(w.p.marks().length, 0)
 })
 
-test('a toolbar button acts once whether a touch tap brings click, pointerup, or both', () => {
-  const real_now = Date.now
-  let clock = 1000
-  Date.now = () => clock
+test('a stroke keeps its pointer events from the page, and an immediate tap on Undo acts once', () => {
   const w = scene()
-  const add = w.buttons.find(b => b.dataset.paint === 'add')
-  add.listeners.pointerup()
-  add.listeners.click()
-  assert.deepEqual(w.added, ['painted.png'])
-  clock += 100
-  add.listeners.click()
-  assert.deepEqual(w.added, ['painted.png', 'painted.png'])
-  const save = w.buttons.find(b => b.dataset.paint === 'save')
-  save.listeners.pointerup()
-  save.listeners.click()
-  assert.equal(w.downloaded.length, 2)
-  Date.now = real_now
+  const canvas = w.buttons.find(b => b.tag === 'canvas')
+  const bar = w.buttons.find(b => b.className === 'painting')
+  const undo = w.buttons.find(b => b.dataset.paint === 'undo')
+  let passed = 0
+  const up = ev => { ev.stopPropagation(); passed++ }
+  bar.listeners.pointerup = up
+  canvas.listeners.pointerdown({ clientX: 10, clientY: 10, pointerId: 1, stopPropagation() { passed++ } })
+  canvas.listeners.pointermove({ clientX: 60, clientY: 60, pointerId: 1, stopPropagation() { passed++ } })
+  canvas.listeners.pointerup({ pointerId: 1, stopPropagation() { passed++ } })
+  assert.equal(passed, 3)
+  assert.equal(w.p.marks().length, 1)
+  // At once: a tap on Undo sends pointerup and click; only click acts.
+  undo.listeners.pointerup?.()
+  undo.listeners.click()
+  assert.equal(w.p.marks().length, 0)
+})
+
+test('a press that slides onto another tool and lets go there does nothing', () => {
+  const w = scene()
+  const draw = w.buttons.find(b => b.dataset.paint === 'draw')
+  const text = w.buttons.find(b => b.dataset.paint === 'text')
+  // A pointerdown on Draw, a pointerup on Text, and no click on either.
+  draw.listeners.pointerdown?.()
+  text.listeners.pointerup?.()
+  assert.equal(w.p.tool(), 'draw')
+  assert.equal(w.inputs.length, 0)
 })

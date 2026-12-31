@@ -358,12 +358,12 @@ export function moves(root, app) {
   }
   addEventListener('pointerup', drop); addEventListener('pointercancel', drop)
   // A drag is no press, and beside an open row a press only closes it.
-  addEventListener('click', ev => { if (ev.isTrusted && (moved || ev.target.closest?.('.swipe.slid .card'))) { ev.stopPropagation(); ev.preventDefault(); shut() } }, true)
+  addEventListener('click', ev => { if (ev.isTrusted && !ev.target.closest?.('.big') && (moved || ev.target.closest?.('.swipe.slid .card'))) { ev.stopPropagation(); ev.preventDefault(); shut() } }, true)
 
   // Ordinary presses are left to the browser. Only when the page moved the button away under a still
   // pointer do we send the press to the button it went down on; a drag or a hand that moved still wins.
   let went = null
-  const stop = ev => { ev.stopPropagation(); ev.preventDefault() }
+  const stop = ev => { if (ev.target.closest?.('.big')) return; ev.stopPropagation(); ev.preventDefault() }
   addEventListener('pointerdown', ev => {
     if (!ev.isPrimary || ev.button) return
     const b = ev.target.closest?.('button')
