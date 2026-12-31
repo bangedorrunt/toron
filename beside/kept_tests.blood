@@ -1,0 +1,71 @@
+/// The cases t3code answered, kept in beside/kept, still get its answer on every machine, without t3code.
+namespace beside
+
+fn kept_of(what: str) needs { std.sys.Fs, std.test.Asserts } {
+    let pinned = (std.sys.Fs.read_text("PARITY.md") ?? "").split("`")[1].clone()
+    let text = std.sys.Fs.read_text("beside/kept/$what.txt") ?? ""
+    let lines = text.split("\n")
+    assert lines[0] == pinned
+    let zones = zones_of()
+    let (f, tests) = (app.Finder.new(), flow.Tests.new())
+    let count = 0u64
+    for line in lines[1..] {
+        if line == "" { continue }
+        let two = line.split("\t")
+        assert two.len() == 2
+        let case: Vec<str> = std.json.decode<Vec<str>>(two[0]) ?? []
+        let raw: str = std.json.decode<str>(two[1]) ?? "!"
+        let want = if what == "found" { raw.split("|")[0].clone() } else { raw.clone() }
+        let mine = ours(what, case.clone(), f, tests, zones.clone())
+        assert mine == want || on_purpose(what, case.clone(), mine.clone(), raw.clone(), zones.clone())
+        count += 1
+    }
+    assert count > 0
+}
+
+test "every kept case still gets the answer t3code gave, under one megabyte" { provide { std.sys.Host } {
+    let all = 0u64
+    for (name, _) in PIECES {
+        if UNKEPT.any({ x => x == name.clone() }) { continue }
+        kept_of(name)
+        all += std.sys.Fs.read_text("beside/kept/$name.txt")?.len()
+    }
+    assert all < 1_000_000
+} }
+
+test "keeping cases takes rare answers first, drops disagreements, and respects the share" { provide { std.sys.Host } {
+    let zones = zones_of()
+    let cases: Vec<Vec<str>> = []
+    let said: Vec<str> = []
+    for i in 0..30u64 { cases.push(["0\n\n"]); said.push("0\n\n") }
+    for i in 1..11u64 {
+        let word = ""
+        for _ in 0..i { word.push("a") }
+        let chunk = "${word}\n\n"
+        cases.push([chunk.clone()])
+        said.push(chunk.clone())
+    }
+    let lines = keep_lines("written", cases.clone(), said.clone(), zones.clone(), 100_000)
+    assert lines.len() == 11
+    assert lines[0] == "[\"a\\n\\n\"]\t\"a\\n\\n\""
+    assert lines[9] == "[\"aaaaaaaaaa\\n\\n\"]\t\"aaaaaaaaaa\\n\\n\""
+    let bad = keep_lines("written", [["a\n\n"], ["b\n\n"]], ["a\n\n", "ZZZ"], zones.clone(), 100_000)
+    assert bad.len() == 1
+    let small = keep_lines("written", cases, said, zones, 100)
+    assert small.len() < 10
+} }
+
+test "no kept case or answer looks like a key to the app" { provide { std.sys.Host } {
+    for (name, _) in PIECES {
+        if UNKEPT.any({ x => x == name.clone() }) { continue }
+        for line in (std.sys.Fs.read_text("beside/kept/$name.txt") ?? "").split("\n") {
+            if line == "" || line.starts_with("#") { continue }
+            let two = line.split("\t")
+            if two.len() != 2 { continue }
+            let case: Vec<str> = std.json.decode<Vec<str>>(two[0]) ?? []
+            let raw: str = std.json.decode<str>(two[1]) ?? ""
+            for word in case.clone() { assert app.key_in(word) is .None }
+            assert app.key_in(raw) is .None
+        }
+    }
+} }

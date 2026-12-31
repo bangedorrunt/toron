@@ -137,7 +137,7 @@ priv fn before_name(c: Vec<u32>) -> u64 {
     }
     i
 }
-priv fn scalars(s: str) -> Vec<u32> { let out: Vec<u32> = []; for c in s.chars() { let x: u32 = c; out.push(x) }; out }
+pub fn scalars(s: str) -> Vec<u32> { let out: Vec<u32> = []; for c in s.chars() { let x: u32 = c; out.push(x) }; out }
 /// Whether `w` reads as the name of a file with an ending: not a number with a sign or a price, and no word like `.NET`.
 priv fn names_file(w: str) -> bool {
     let c = scalars(w)
@@ -262,6 +262,36 @@ priv fn closes(html: str, name: str, from: u64) -> u64 {
     html.len()
 }
 
+/// The prose of a piece of HTML: no code, no inline math, no preformatted lines.
+/// Inline code and inline math are isolated left to right, so their letters cannot turn a sentence.
+priv fn prose_of(html: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < html.len() {
+        let a = std.text.find_from(html, "<", i) ?? html.len()
+        out.push(html[i..a])
+        if a >= html.len() { break }
+        let end = (std.text.find_from(html, ">", a) ?? html.len() - 1) + 1
+        let tag = html[a + 1..end - 1].clone()
+        let name = tag.split(" ")[0].clone()
+        if name == "pre" {
+            let z = closes(html, "pre", end)
+            out.push(" ")
+            i = std.num.min(html.len(), z + 6)
+        } else if name == "code" {
+            let z = closes(html, "code", end)
+            out.push(" ")
+            i = std.num.min(html.len(), z + 7)
+        } else if name == "span" && tag.contains("class=\"tex") {
+            // Drawn formulas, inline or wide, are math and say nothing about the prose's direction.
+            let z = closes(html, "span", end)
+            out.push(" ")
+            i = std.num.min(html.len(), z + 7)
+        } else { i = end }
+    }
+    Bare.of(out).text
+}
+
 /// Goes through the HTML that the Markdown became, tag by tag.
 priv fn dressed(raw: str, base: str, files: Vec<str>, shown: str, offset: u64) -> str {
     let html = let_go(raw)
@@ -285,15 +315,17 @@ priv fn dressed(raw: str, base: str, files: Vec<str>, shown: str, offset: u64) -
                 let z = closes(html, "code", end)
                 let words = html[end..z].clone()
                 let known = if a >= link { file_in(unescaped(words), files) } else { "" }
-                out.push(if known == "" { "<code>$words</code>" } else { "<a class=\"ref\" role=\"link\" tabindex=\"0\" data-file=\"${escaped(known)}\"><code>$words</code></a>" })
+                out.push(if known == "" { "<code dir=\"ltr\">$words</code>" } else { "<a class=\"ref\" role=\"link\" tabindex=\"0\" aria-haspopup=\"menu\" data-file=\"${escaped(known)}\"><code dir=\"ltr\">$words</code></a>" })
                 i = std.num.min(html.len(), z + 7)
             }
+            "math" => { out.push("<$tag dir=\"ltr\">") }
+            "span" => out.push(if tag.contains("class=\"tex") { "<$tag dir=\"ltr\">" } else { "<$tag>" })
             "a" => {
                 link = closes(html, "a", end)
                 let to = given(tag, "href")
                 let known = if to.contains("://") { "" } else { file_in(to, files) }
                 if { let k: Option<u64> = try std.text.find(to, "#thread="); k } is .Some(k) { out.push("<a class=\"ref\" role=\"link\" tabindex=\"0\" data-thread=\"${escaped(to[k + 8..].clone())}\">") }
-                else if known != "" { out.push("<a class=\"ref\" role=\"link\" tabindex=\"0\" data-file=\"${escaped(known)}\">") }
+                else if known != "" { out.push("<a class=\"ref\" role=\"link\" tabindex=\"0\" aria-haspopup=\"menu\" data-file=\"${escaped(known)}\" >") }
                 else { out.push(if to.contains("/files/") { tag_to(with_file(to, base)) } else { "<$tag>" }) }
             }
             "img" => {
@@ -304,13 +336,23 @@ priv fn dressed(raw: str, base: str, files: Vec<str>, shown: str, offset: u64) -
             "table" => out.push("<div class=\"tbl\"><div class=\"rolls\"><table>")
             "/table" => { out.push("</table></div>"); out.push(does("table", "copy", "Copy this table")); out.push("</div>") }
             "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
-                let way = if two_ways { direction(Bare.of(html[end..closes(html, name, end)].clone()).text) } else { "" }
+                let authored = std.text.lower(given(tag, "dir"))
+                let inside = html[end..closes(html, name, end)].clone()
+                let prose = prose_of(inside).trim()
+                let prose_way = direction(prose)
+                let said = if prose_way == "" { if inside.contains("<math display=\"block\"") { "ltr" } else { Bare.of(inside).text } } else { prose }
+                let way = if authored == "ltr" || authored == "rtl" { "" } else if prose_way == "" { direction(said) } else if two_ways { prose_way } else { "" }
                 let level = std.num.min((std.text.parse_u64(name[1..]) ?? 1) + offset, 6)
                 let lift = if offset > 0 { " aria-level=\"$level\"" } else { "" }
                 out.push(if way == "" { "<$tag$lift>" } else { "<$tag dir=\"$way\"$lift>" })
             }
             "p" | "li" | "ul" | "ol" | "blockquote" | "td" | "th" => {
-                let way = if two_ways { direction(Bare.of(html[end..closes(html, name, end)].clone()).text) } else { "" }
+                let authored = std.text.lower(given(tag, "dir"))
+                let inside = html[end..closes(html, name, end)].clone()
+                let prose = prose_of(inside).trim()
+                let prose_way = direction(prose)
+                let said = if prose_way == "" { if inside.contains("<math display=\"block\"") { "ltr" } else { Bare.of(inside).text } } else { prose }
+                let way = if authored == "ltr" || authored == "rtl" { "" } else if prose_way == "" { direction(said) } else if two_ways { prose_way } else { "" }
                 out.push(if way == "" { "<$tag>" } else { "<$tag dir=\"$way\">" })
             }
             _ => out.push("<$tag>")

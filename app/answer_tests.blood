@@ -30,8 +30,18 @@ test "a formula is drawn, money is not one, and what is not known stays as it wa
     assert seen("$$\\unknown{x}$$").contains("$$\\unknown{x}$$")
     assert formula("\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}", true) is .Some(m) && m.contains("<mtr><mtd><mi>a</mi></mtd><mtd><mi>b</mi></mtd></mtr>")
     for bad in ["\\frac{a}", "{", "}", "a & b", "\\left( x", "\\begin{matrix} a", "x_", "\\sqrt[3"] { assert "$bad ${formula(bad, false) is .None}" == "$bad true" }
+    // Wide and inline formula delimiters stay apart.
+    assert seen("$$$$x^2$$$$").contains("<math display=\"block\"")
+    assert seen("\\[x^2\\]").contains("<math display=\"block\"")
+    assert seen("\\(x^2\\)").contains("<math display=\"inline\"")
+    // A tilde fence holds its lines, and a shorter run of tildes does not open one.
+    assert seen("~~~js\nlet a = 1\n~~~").contains("<pre")
+    assert seen("~~still words~~").contains("<del")
     // Nothing in it becomes a tag.
     assert seen("$$a<b$$").contains("<mo>&lt;</mo>") && !seen("$$\\text{<script>}$$").contains("<script")
+    // A decimal starting with a point, and a lone trailing point at the end of an answer.
+    assert seen("$$.9$$").contains("<mn>.9</mn>")
+    assert seen("$$1.$$").contains("<mn>1</mn><mo>.</mo>")
 }
 
 test "Arabic and Hebrew run from right to left, each part by most of its words" {
@@ -130,4 +140,189 @@ test "a markdown fence offers rendered markdown with its frontmatter masked" {
 test "a hidden markdown preview is found and copied once" {
     let h = html_of("```md\n# Skill\nhello\n```", "", [], "", 3)
     assert Bare.of(h).text.split("hello").len() == 2 && written_as(h).split("hello").len() == 2
+}
+
+test "a file chip offers its menu, and opens the diff or the chosen editor" {
+    let h = html_of("See `src/a.rs:7` and [README.md](/x/.toron/files/README.md)", "p/1", THERE.to_vec())
+    assert h.contains("data-file=\"src/a.rs:7\"") && h.contains("aria-haspopup=\"menu\"") && h.contains("data-file=\"README.md\"")
+    let m = some_said([("Do", "Done")])?
+    m.on(.Put { spot: .Here, key: "editor", value: "zed" })
+    m.on(.Edit("src/a.rs:7"))
+    assert m.hand == "go zed://file/src/lantern/src/a.rs:7"
+    m.on(.Change("src/a.rs"))
+    assert m.panel && m.tab == .Changes && m.chose_change == "src/a.rs"
+}
+
+/// The words formula() puts in the MathML for Read aloud and a screen reader.
+priv fn formula_words(tex: str) -> str {
+    let m = formula(tex, false) ?? return ""
+    let at = std.text.find(m, "aria-label=\"") ?? return ""
+    let end = std.text.find(m[at + 12..], "\"") ?? return ""
+    m[at + 12..at + 12 + end].clone()
+}
+
+test "a formula is spoken in the words t3code holds for twenty of its formulas" {
+    let cases = [
+        ("12", "12")
+        ("3.14", "3.14")
+        ("x^2 + y^2", "x squared plus y squared")
+        ("\\frac{a}{b}", "a over b")
+        ("\\frac{a+b}{c}", "the fraction with numerator a plus b and denominator c")
+        ("\\frac{1}{2}", "one half")
+        ("\\frac{3}{4}", "three fourths")
+        ("\\frac{\\frac{a}{b}}{c}", "the fraction with numerator a over b and denominator c")
+        ("x^{10}", "x to the tenth power")
+        ("x^{-1}", "x to the negative 1 power")
+        ("x^{n+1}", "x raised to the n plus 1 power")
+        ("x^T", "x to the T power")
+        ("x^*", "x star")
+        ("f'", "f prime")
+        ("f''(x)", "f prime prime of x")
+        ("f(x, y)", "f of open paren x comma y close paren")
+        ("n!", "n factorial")
+        ("|x|", "the absolute value of x")
+        ("|x - y|", "the absolute value of x minus y")
+        ("\\|x\\|", "the norm of x")
+        ("90^\\circ", "90 degrees")
+        ("f \\circ g", "f composed with g")
+        ("\\binom{n}{k}", "n choose k")
+        ("\\lim_{x \\to 0} f(x)", "lim over x right arrow 0 of f of x")
+        ("\\log_2 x", "the log base 2 of x")
+        ("\\sin x", "sine x")
+        ("\\sin^2 x", "sine squared x")
+        ("\\int_0^1 x \\, dx", "the integral from 0 to 1 of x d x")
+        ("\\int f(x) dx", "the integral of f of x d x")
+        ("\\sum_{i=1}^{n} i", "the sum from i equals 1 to n of i")
+        ("\\sum_i x_i", "the sum over i of x sub i")
+        ("\\prod_{i=1}^{n} x_i", "the product from i equals 1 to n of x sub i")
+        ("\\sqrt{x}", "the square root of x")
+        ("\\sqrt{x+1}", "the square root of x plus 1")
+        ("\\sqrt[3]{x}", "the cube root of x")
+        ("\\sqrt[n]{x}", "the n-th root of x")
+        ("x_1", "x sub 1")
+        ("x_1^2", "x sub 1 squared")
+        ("x_{i,j}", "x sub i comma j")
+        ("-5", "negative 5")
+        ("a - b", "a minus b")
+        ("a \\cdot b", "a times b")
+        ("a \\times b", "a times b")
+        ("a / b", "a divided by b")
+        ("a \\leq b", "a is less than or equal to b")
+        ("a \\neq b", "a is not equal to b")
+        ("a \\approx b", "a almost equals b")
+        ("\\pm 1", "plus or minus 1")
+        ("\\alpha + \\beta", "alpha plus beta")
+        ("\\Delta x", "capital delta x")
+        ("\\mathbb{R}", "the real numbers")
+        ("\\mathbb{P}", "double struck cap P")
+        ("x \\in \\mathbb{R}", "x is a member of the real numbers")
+        ("\\{1, 2, 3\\}", "the set 1 comma 2 comma 3")
+        ("A \\cup B", "A union B")
+        ("A \\subseteq B", "A subset of or equal to B")
+        ("\\bar{x}", "x bar")
+        ("\\hat{x}", "x hat")
+        ("\\vec{v}", "v ⃗")
+        ("\\dot{x}", "x dot above")
+        ("\\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\end{pmatrix}", "the 2 by 2 matrix Row 1: 1 2 Row 2: 3 4")
+        ("\\begin{cases} 1 & x > 0 \\\\ 0 & x \\leq 0 \\end{cases}", "2 cases Case 1: 1 x is greater than 0 Case 2: 0 x is less than or equal to 0")
+        ("P(A \\mid B)", "P of open paren A divides B close paren")
+        ("O(n \\log n)", "O of open paren n log n close paren")
+        ("e^{i\\pi} + 1 = 0", "e raised to the i pi power plus 1 equals 0")
+        ("E = mc^2", "E equals m c squared")
+        ("\\text{if } x", "if x")
+        ("\\left( \\frac{a}{b} \\right)", "open paren a over b close paren")
+        ("(a + b)^2", "open paren a plus b close paren squared")
+        ("\\hbar", "normal italic h over two pi")
+        ("\\infty", "infinity")
+        ("\\partial f", "partial differential f")
+        ("\\frac{\\partial f}{\\partial x}", "the fraction with numerator partial differential f and denominator partial differential x")
+        ("\\nabla f", "nabla f")
+        ("a \\Rightarrow b", "a right double arrow b")
+        ("\\forall x \\exists y", "for all x there exists y")
+        ("\\lfloor x \\rfloor", "the floor of x")
+        ("\\lceil x \\rceil", "the ceiling of x")
+        ("\\ldots", "dot dot dot")
+        ("50\\%", "50 percent sign")
+        ("\\$$5", "normal dollar sign 5")
+        ("a:b", "a colon b")
+    ]
+    for (tex, want) in cases {
+        assert "$tex -> ${formula_words(tex)}" == "$tex -> $want"
+    }
+    assert formula_words("\\frac{2}{2}") == "two halves"
+    assert formula_words("\\frac{2}{3}") == "two thirds"
+}
+test "eight phrases are better on purpose than t3code's words" {
+    let cases = [
+        ("90^\\circ", "90 degrees", "90 raised to the composed with power")
+        ("x^*", "x star", "x raised to the asterisk power")
+        ("\\Delta x", "capital delta x", "normal triangle x")
+        ("\\bar{x}", "x bar", "x ˉ")
+        ("\\infty", "infinity", "normal infinity")
+        ("\\binom{n}{k}", "n choose k", "the 2 by 1 column matrix n k")
+        ("\\|x\\|", "the norm of x", "the metric of x")
+        ("\\lfloor x \\rfloor", "the floor of x", "x")
+    ]
+    for (tex, want, not) in cases {
+        let got = formula_words(tex)
+        assert "$tex -> $got" == "$tex -> $want"
+        assert "$tex -> $got" != "$tex -> $not"
+    }
+}
+test "every visible sign of the MathML leaves a word" {
+    let signs = ["+", "-", "−", "=", "≠", "<", ">", "≤", "≥", "≈", "±", "×", "⋅", "÷", "/", "!", ",", ":", ";", "|", "∣", "‖", "∑", "∏", "∫", "→", "⇒", "∈", "∪", "∩", "⊆", "∀", "∃", "ℝ", "ℙ", "∞", "∂", "∇", "Δ", "π", "α", "%", "$", "…", "′", "∘", "∗", "⌊", "⌋", "⌈", "⌉", "{", "}", "(", ")", "[", "]", "\\", "sin", "log", "x", "n", "12", "3.14"]
+    for s in signs {
+        let mn = spoken_math("<math><mn>$s</mn></math>")
+        assert "mn $s -> $mn" != "mn $s -> "
+        let mi = spoken_math("<math><mi>$s</mi></math>")
+        assert "mi $s -> $mi" != "mi $s -> "
+        let mo = spoken_math("<math><mo>$s</mo></math>")
+        assert "mo $s -> $mo" != "mo $s -> "
+    }
+}
+
+/// The dir of the block's own tag, not of a code or math element inside it.
+priv fn dir_of(h: str, tag: str) -> str {
+    let at = std.text.find(h, "<$tag") ?? return ""
+    let end = std.text.find_from(h, ">", at + tag.len() + 1) ?? return ""
+    let head = h[at..end].clone()
+    let d = std.text.find(head, "dir=\"") ?? return ""
+    let after = head[d + 5..].clone()
+    after.split("\"")[0].clone()
+}
+
+test "inline code and inline math stay out of a block's direction, and are isolated left to right" {
+    let cases = [
+        ("المتغيرات $$a$$، $$b$$، $$c$$", "p", "rtl"),
+        ("- المتغيرات: $$a$$، $$b$$، $$c$$\n- القيم: $$x$$، $$y$$، $$z$$", "li", "rtl"),
+        ("> الصيغة:\n>\n> $$$$\\text{total cost} = \\text{base price}$$$$", "blockquote", "rtl"),
+        ("$$x$$", "p", "ltr"),
+        ("١٠ - $$x$$ = ٧؟", "p", "ltr"),
+        ("> مرحبا بالعالم\n>\n> $$$$\\sqrt{x+1} + \\frac{a}{b}$$$$", "blockquote", "rtl"),
+        ("$$$$\n\\text{שלום} + x\n$$$$", "p", "ltr"),
+        ("لعرور ات `apps/web/src/chat.tsx` أو `useMemo`؟", "p", "rtl"),
+    ]
+    for (src, tag, way) in cases {
+        let h = seen(src)
+        assert "$src $tag -> ${dir_of(h, tag)}" == "$src $tag -> $way"
+    }
+    let inline = seen("المتغيرات $$a$$، $$b$$، $$c$$")
+    assert inline.contains("<code dir=\"ltr\">") == false
+    assert inline.contains("<math display=\"inline\" aria-label=\"a\" dir=\"ltr\"")
+    let code = seen("لعرور ات `apps/web/src/chat.tsx` أو `useMemo`؟")
+    assert code.contains("<code dir=\"ltr\">")
+    let wide = seen("Hello $$$$\\text{שלום עולם שלום}$$$$")
+    assert dir_of(wide, "p") == "ltr"
+}
+
+test "a preformatted block is not counted, and an authored dir is kept" {
+    let pre = seen("مرحبا\n\n```js\nconst a = 1;\nconst b = 2;\n```")
+    assert pre.contains("<p dir=\"rtl\">مرحبا")
+    let quoted = seen("> Hello there\n>\n> ```js\n> مرحبا\n> ```")
+    assert quoted.contains("<blockquote dir=\"ltr\">")
+    let authored = dressed("<p dir=\"ltr\">مرحبا بالعالم</p>\n\n<p dir=\"rtl\">Hello there</p>", "p/1", [], "", 0)
+    assert authored.contains("<p dir=\"ltr\">مرحبا بالعالم")
+    assert authored.contains("<p dir=\"rtl\">Hello there")
+    let upper = dressed("<p dir=\"RTL\">Hello there مرحبا</p>", "p/1", [], "", 0)
+    assert upper.contains("<p dir=\"RTL\">Hello there مرحبا") && !upper.contains("dir=\"ltr\"")
 }

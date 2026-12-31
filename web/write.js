@@ -70,12 +70,22 @@ export function writes(root, app, tell) {
     const blob = await new Promise(r => canvas.toBlob(r, type, type === 'image/jpeg' ? 0.92 : undefined))
     return blob ? { file: new File([blob], name, { type, lastModified: file.lastModified }) } : {}
   }
-  async function attach(field, files) {
+  app.add = files => attach(root.querySelector('.comp textarea'), files)
+  // A drawn picture takes the place of the one that waits in the box, keeping its own name as PNG.
+  app.replace = (from, blob, name) => {
+    const field = from?.closest?.('.comp')?.querySelector('textarea')
+    const png = /\.[a-z0-9]+$/i.test(name) ? name.replace(/\.[a-z0-9]+$/i, '.png') : 'picture.png'
+    if (!field) return app.add?.([new File([blob], png, { type: 'image/png' })])
+    const clips = [...field.closest('.comp').querySelectorAll('.clip')]
+    const at = clips.indexOf(from.closest('.clip'))
+    attach(field, [new File([blob], png, { type: 'image/png' })], at < 0 ? undefined : at)
+  }
+  async function attach(field, files, at) {
     const to = field.closest('.comp').querySelector('[data-attach]').dataset.attach
     for (const given of files) {
       const id = Date.now().toString(36) + nth++, called = (given.name || 'file').replace(/\s+/g, ' ')
       // The chip stands at once and what you send waits while the picture is made smaller.
-      if (!app.event('file', field, `${id} 0 ${called}`)) continue
+      if (!app.event('file', field, at !== undefined ? `${id} 0 /${at} ${called}` : `${id} 0 ${called}`)) continue
       under.set(id, { abort() {} })
       const got = await shrink(given)
       if (!got.file) {

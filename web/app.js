@@ -128,6 +128,7 @@ export async function open(wasm, root, out, broke) {
     const mine = read(e.page_keep(app))
     if (mine) page.keep?.(JSON.parse(mine))
   }
+  let set_menu = false
   const draw = () => {
     due = false
     e.page_clock(app, Date.now())
@@ -147,6 +148,10 @@ export async function open(wasm, root, out, broke) {
       }
     }
     if (changes.length) { const after = page.before?.(); apply(root, changes); after?.() }
+    // On a phone the settings menu is an overlay over the page; choosing a tab must bring its words back to the top.
+    const menu = !!root.querySelector('.sets.menu-of')
+    if (set_menu && !menu) root.querySelector('.sets .scroll')?.scrollTo?.(0, 0)
+    set_menu = menu
     if (held) {
       const now = held.at.isConnected ? held.at : [...root.querySelectorAll('textarea, input')].find(n => n.getAttribute('aria-label') === held.label)
       const replaced = now !== held.at
@@ -220,7 +225,26 @@ export async function open(wasm, root, out, broke) {
 
 // A key as the app names it: `n`, `mod+k`, `shift+ArrowUp`.
 // With Shift or Alt a number is another sign on many keyboards.
-const named = ev => /^Digit\d$/.test(ev.code) && (ev.metaKey || ev.ctrlKey) && (ev.shiftKey || ev.altKey) ? 'mod+' + (ev.altKey ? 'alt+' : '') + (ev.shiftKey ? 'shift+' : '') + ev.code[5] : (ev.metaKey || ev.ctrlKey ? 'mod+' : '') + (ev.altKey ? 'alt+' : '') + (ev.shiftKey && (ev.key.length > 1 || ev.metaKey || ev.ctrlKey) ? 'shift+' : '') + (ev.key.length === 1 && (ev.metaKey || ev.ctrlKey) ? ev.key.toLowerCase() : ev.key)
+// US Mac Option+Shift types a glyph while holding the letter's own key (t3code keybindingMatching).
+const MAC_OPTION = {
+  'å': 'a', '´': 'e', 'ˆ': 'i', '˜': 'n', '¨': 'u',
+  '∫': 'b', 'ç': 'c', '∂': 'd', 'ƒ': 'f', '©': 'g', '˙': 'h', '∆': 'j', '˚': 'k', '¬': 'l', 'µ': 'm',
+  'ø': 'o', 'π': 'p', 'œ': 'q', '®': 'r', 'ß': 's', '†': 't', '√': 'v', '∑': 'w', '≈': 'x', '¥': 'y', 'Ω': 'z',
+  'Å': 'a', 'ı': 'b', 'Ç': 'c', 'Î': 'd', 'Ï': 'f', '˝': 'g', 'Ó': 'h', 'Ô': 'j', '\uf8ff': 'k', 'Ò': 'l',
+  'Â': 'm', 'Ø': 'o', '∏': 'p', 'Œ': 'q', '‰': 'r', 'Í': 's', 'ˇ': 't', '◊': 'v', '„': 'w', '˛': 'x', 'Á': 'y', '¸': 'z'
+}
+const DVORAK_SYMBOL = { KeyQ: "'", KeyW: ',', KeyE: '.', KeyZ: ';', KeyM: ',' }
+const PUNCT = new Set(["'", ',', '.', ';', '[', ']', '\\', '`', '-', '=', '/'])
+export const named = ev => {
+  const mod = ev.metaKey || ev.ctrlKey
+  const option = ev.altKey ? MAC_OPTION[ev.key] : undefined
+  if (option && ev.code === 'Key' + option.toUpperCase()) {
+    return (mod ? 'mod+' : '') + 'alt+' + (ev.shiftKey ? 'shift+' : '') + option
+  }
+  // A punctuation symbol on a letter key of another layout still reaches that letter.
+  if (mod && !ev.altKey && /^Key[A-Z]$/.test(ev.code) && PUNCT.has(ev.key) && DVORAK_SYMBOL[ev.code] !== ev.key) return 'mod+' + ev.code[3].toLowerCase()
+  return /^Digit\d$/.test(ev.code) && mod && (ev.shiftKey || ev.altKey) ? 'mod+' + (ev.altKey ? 'alt+' : '') + (ev.shiftKey ? 'shift+' : '') + ev.code[5] : (mod ? 'mod+' : '') + (ev.altKey ? 'alt+' : '') + (ev.shiftKey && (ev.key.length > 1 || mod) ? 'shift+' : '') + (ev.key.length === 1 && mod ? ev.key.toLowerCase() : ev.key)
+}
 
 export function listen(root, app) {
   root.addEventListener('click', ev => {
@@ -252,6 +276,14 @@ export function listen(root, app) {
   })
   // A field of the settings counts once you leave it.
   root.addEventListener('change', ev => { if (ev.target.matches('input, textarea')) app.event('change', ev.target, ev.target.value) })
+  // Enter ends a waiting picture while painting, whatever holds the focus.
+  addEventListener('keydown', ev => {
+    if (ev.key !== 'Enter' || ev.target?.closest?.('input')) return
+    const top = [...document.querySelectorAll('.big.drawing')].pop()
+    if (!top || !top.contains(ev.target)) return
+    const go = top.querySelector('.painting [data-paint=done]')
+    if (go) { go.click(); ev.preventDefault(); ev.stopPropagation() }
+  }, true)
   addEventListener('keydown', ev => {
     if (ev.isComposing) return
     // A key you are choosing for something is not pressed for anything else.

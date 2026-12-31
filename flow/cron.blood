@@ -73,7 +73,7 @@ priv fn value_of(word: str, text: str, f: Field) -> u64 fails { NoTime } {
 priv fn has(bits: u64, at: i64) -> bool { (bits >> at.to_u64()) & 1 == 1 }
 
 /// The month and the day of a day counted from January 1, 1970, and its weekday, 0 for Sunday.
-fn date_of(day: i64) -> (i64, i64, i64, i64) {
+pub fn date_of(day: i64) -> (i64, i64, i64, i64) {
     let z = day + 719_468
     let era = z / 146_097
     let doe = z % 146_097
@@ -85,7 +85,7 @@ fn date_of(day: i64) -> (i64, i64, i64, i64) {
 }
 
 /// The other way round.
-fn day_of(year: i64, month: i64, day: i64) -> i64 {
+pub fn day_of(year: i64, month: i64, day: i64) -> i64 {
     let y = if month <= 2 { year - 1 } else { year }
     let era = y / 400
     let yoe = y - era * 400

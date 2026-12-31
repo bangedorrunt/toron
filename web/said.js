@@ -2,6 +2,8 @@
 // what they are made of, and how it is written as Markdown, the app knows.
 
 import { ICONS } from './icons.js'
+import { move } from './touch.js'
+import { painter } from './paint.js'
 
 const drawn = name => `<svg viewBox="0 0 24 24">${ICONS[name] ?? ''}</svg>`
 
@@ -76,6 +78,7 @@ function pictured(table) {
   return new Promise(go => sheet.toBlob(go, 'image/png'))
 }
 
+/// The file chip's own menu, by right click, ContextMenu or Shift+F10.
 export function says(root, app) {
   const done = b => { b.classList.add('done'); setTimeout(() => b.classList.remove('done'), 1200) }
   const does = {
@@ -94,13 +97,26 @@ export function says(root, app) {
   // Before the app: what stands inside of an answer it knows nothing of.
   root.addEventListener('click', ev => {
     const b = ev.target.closest?.('[data-do], [data-file], [data-thread]')
-    if (!b?.closest('.md')) return
+    if (!b?.closest('.md') && !(b?.dataset.do === 'large' && b.closest('.clip'))) return
     ev.preventDefault(); ev.stopImmediatePropagation()
     if (b.dataset.do) does[b.dataset.do]?.(b)
     else if (b.dataset.file) app.event('ref', null, b.dataset.file)
     else app.event('open', null, '#thread=' + b.dataset.thread)
   }, true)
-  root.addEventListener('keydown', ev => { if (ev.key === 'Enter' && ev.target.matches?.('[role=link][data-file], [role=link][data-thread]')) { ev.target.click(); ev.preventDefault(); ev.stopPropagation() } }, true)
+  const file_menu = b => { move.pressed(b); menu_was = b; app.event('menu', b, b.dataset.file) }
+  root.addEventListener('contextmenu', ev => {
+    const b = ev.target.closest?.('.md .ref[data-file]')
+    if (!b) return
+    ev.preventDefault(); ev.stopImmediatePropagation()
+    file_menu(b)
+  }, true)
+  root.addEventListener('keydown', ev => {
+    if (ev.key === 'ContextMenu' || ev.shiftKey && ev.key === 'F10') {
+      const b = ev.target.closest?.('.md .ref[data-file]')
+      if (b) { ev.preventDefault(); ev.stopImmediatePropagation(); file_menu(b); return }
+    }
+    if (ev.key === 'Enter' && ev.target.matches?.('[role=link][data-file], [role=link][data-thread]')) { ev.target.click(); ev.preventDefault(); ev.stopPropagation() }
+  }, true)
 
   document.addEventListener('copy', ev => {
     const s = chosen(app)
@@ -112,9 +128,23 @@ export function says(root, app) {
 
   // A thread that is named shows what it is called and how it stands, as long as it is there.
   const was = app.drawn
-  let look = dark()
+  let look = dark(), hand_did = root.dataset.hand ?? '', menu_was = null, had_menu = false
   app.drawn = () => {
     was?.()
+    const menu = root.querySelector('.float')
+    if (menu && !had_menu && !menu_was) menu_was = document.activeElement
+    else if (!menu && had_menu) {
+      if (menu_was?.isConnected && !root.contains(document.activeElement)) menu_was.focus({ preventScroll: true })
+      menu_was = null
+    }
+    had_menu = !!menu
+    const hand = root.dataset.hand ?? ''
+    if (hand !== hand_did) {
+      hand_did = hand
+      const [, what, ...rest] = hand.split(' '), at = rest.join(' ')
+      if (what === 'copyfile') fetch(at).then(r => r.blob()).then(blob => navigator.clipboard?.write?.([new ClipboardItem({ [blob.type || 'application/octet-stream']: blob })])).catch(() => app.event('word', null, 'That file cannot be copied here.'))
+      else if (what === 'keep') { const a = Object.assign(document.createElement('a'), { href: at, download: at.split('/').pop().split('?')[0] }); document.body.append(a); a.click(); a.remove() }
+    }
     if (look !== dark()) { look = dark(); for (const f of document.querySelectorAll('iframe[data-page]')) f.contentWindow?.postMessage({ look: look ? 'dark' : 'light' }, '*') }
     for (const a of root.querySelectorAll('.md a[data-thread]')) {
       const [name, stands] = app.known('#thread=' + a.dataset.thread)
@@ -181,8 +211,8 @@ export function says(root, app) {
 
   // ---- a picture as large as it goes
   function large(from) {
-    const all = [...(from.closest('.scroll') ?? root).querySelectorAll('.pic img, .plays:is(video), svg.dia')], veil = document.createElement('div')
-    let at = Math.max(0, all.indexOf(from.querySelector('img') ?? from.closest('.drawn')?.querySelector('.dia'))), zoom = 1, x = 0, y = 0, pic
+    const all = [...(from.closest('.scroll, .comp, .clips') ?? root).querySelectorAll('.pic img, .plays:is(video), svg.dia, .clip-pic img')], veil = document.createElement('div')
+    let at = Math.max(0, all.indexOf(from.querySelector('img') ?? from.closest('.drawn')?.querySelector('.dia') ?? from)), zoom = 1, x = 0, y = 0, pic
     veil.className = 'big'; veil.setAttribute('role', 'dialog'); veil.setAttribute('aria-modal', 'true')
     const tool = (icon, name, go) => { const b = Object.assign(document.createElement('button'), { className: 'tool g', title: name, ariaLabel: name, innerHTML: drawn(icon), onclick: go }); return b }
     const place = () => { pic.style.transform = zoom === 1 ? '' : `translate(${x}px, ${y}px) scale(${zoom})`; veil.classList.toggle('near', zoom > 1) }
@@ -201,35 +231,61 @@ export function says(root, app) {
       pic.onerror = () => { name.textContent = 'This picture does not open.' }
       name.textContent = [all[at].alt || all[at].title || all[at].getAttribute('aria-label'), all.length > 1 && `${at + 1} of ${all.length}`].filter(Boolean).join(', ')
       veil.setAttribute('aria-label', name.textContent || 'Picture')
-      place()
+      stop_paint(); draw_.hidden = pic.tagName !== 'IMG'; place()
     }
-    const close = () => { veil.classList.add('out'); setTimeout(() => veil.remove(), 260); from.isConnected && from.focus({ preventScroll: true, focusVisible: false }) }
+    let paint = null
+    const arrows = () => [...veil.querySelectorAll('.before, .after')]
+    const stop_paint = () => { paint?.shut(); paint = null; draw_.hidden = false; for (const b of arrows()) b.hidden = false }
+    const start_paint = () => {
+      if (pic.tagName !== 'IMG' || paint) return
+      near(1)
+      draw_.hidden = true
+      draw_.blur?.()
+      veil.tabIndex = -1
+      veil.focus({ preventScroll: true })
+      for (const b of arrows()) b.hidden = true
+      // Take the clip of the picture that is shown now, not the one first pressed.
+      const showing = all[at]
+      const clip = showing.closest?.('.clip-pic') ?? from
+      const waiting = !!clip.dataset.clip
+      const label = clip.getAttribute?.('aria-label') ?? ''
+      const oldName = waiting ? label.replace(/^Large:\s*/, '') : showing.alt || showing.getAttribute?.('aria-label') || 'picture.png'
+      paint = painter(veil, pic, app, () => { paint = null; draw_.hidden = false; for (const b of arrows()) b.hidden = false }, { waiting, name: oldName, done: () => { if (waiting) close() }, replace: blob => app.replace?.(clip, blob, oldName) })
+    }
+    const close = () => { stop_paint(); veil.classList.add('out'); setTimeout(() => veil.remove(), 260); from.isConnected && from.focus({ preventScroll: true, focusVisible: false }) }
     const name = Object.assign(document.createElement('div'), { className: 'name' })
     const x_ = tool('x', 'Close', close)
     x_.classList.add('shut')
-    veil.append(name, x_)
+    const draw_ = tool('pencil', 'Draw', start_paint)
+    veil.append(name, x_, draw_)
     if (all.length > 1) veil.append(Object.assign(tool('chevron-left', 'The one before', () => show(-1)), { className: 'tool g before' }), Object.assign(tool('chevron-right', 'The next one', () => show(1)), { className: 'tool g after' }))
     show(0)
     document.body.append(veil)
     x_.focus({ focusVisible: false })
     veil.onkeydown = ev => {
       ev.stopPropagation()
+      if (ev.key === 'Tab') { const n = [...veil.querySelectorAll('button, video')].filter(b => !b.hidden), i = n.indexOf(document.activeElement); n[(i + (ev.shiftKey ? n.length - 1 : 1)) % n.length].focus(); ev.preventDefault(); return }
+      if (paint) {
+        if (ev.key === 'Enter' && ev.target?.tagName !== 'BUTTON' && !ev.target?.closest?.('input')) { paint.done(); ev.preventDefault(); return }
+        if (paint.key(ev)) ev.preventDefault()
+        return
+      }
+      if (!ev.ctrlKey && !ev.metaKey && !ev.altKey && ev.key.toLowerCase() === 'd') { start_paint(); ev.preventDefault(); return }
       if (ev.key === 'Escape') close()
       else if (zoom > 1 && ev.key.startsWith('Arrow')) { x += { ArrowLeft: 80, ArrowRight: -80 }[ev.key] ?? 0; y += { ArrowUp: 80, ArrowDown: -80 }[ev.key] ?? 0; place() }
       else if (ev.key === 'ArrowLeft') show(-1)
       else if (ev.key === 'ArrowRight') show(1)
       else if (ev.key === '+' || ev.key === '=') near(zoom * 1.5)
       else if (ev.key === '-') near(zoom / 1.5)
-      else if (ev.key === 'Tab') { const n = [...veil.querySelectorAll('button, video')], i = n.indexOf(document.activeElement); n[(i + (ev.shiftKey ? n.length - 1 : 1)) % n.length].focus() }
       else return
       ev.preventDefault()
     }
-    veil.addEventListener('wheel', ev => { if (pic.tagName === 'VIDEO') return; ev.preventDefault(); near(zoom * Math.exp(-ev.deltaY / 300), ev.clientX, ev.clientY) }, { passive: false })
-    veil.ondblclick = ev => { if (pic.contains(ev.target) && pic.tagName !== 'VIDEO') near(zoom > 1 ? 1 : 2.5, ev.clientX, ev.clientY) }
+    veil.addEventListener('wheel', ev => { if (paint || pic.tagName === 'VIDEO') return; ev.preventDefault(); near(zoom * Math.exp(-ev.deltaY / 300), ev.clientX, ev.clientY) }, { passive: false })
+    veil.ondblclick = ev => { if (!paint && pic.contains(ev.target) && pic.tagName !== 'VIDEO') near(zoom > 1 ? 1 : 2.5, ev.clientX, ev.clientY) }
     // Two fingers make it larger, one moves it, or goes to the next one while it is not.
     const down = new Map()
     let gap = 0, moved = 0, sum = 0
-    veil.onpointerdown = ev => { if (ev.target.closest('button, video')) return; down.set(ev.pointerId, ev); veil.setPointerCapture(ev.pointerId); if (down.size === 1) { moved = 0; sum = 0 } }
+    veil.onpointerdown = ev => { if (paint || ev.target.closest('button, video, input, canvas')) return; down.set(ev.pointerId, ev); veil.setPointerCapture(ev.pointerId); if (down.size === 1) { moved = 0; sum = 0 } }
     veil.onpointermove = ev => {
       const was = down.get(ev.pointerId)
       if (!was) return

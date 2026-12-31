@@ -253,93 +253,73 @@ test "one level more or less thinking by a key, from its own choice on, and neve
     assert m.key("mod+shift+<") is .None && m.key("mod+shift+>") is .Some(_)
 }
 
-test "a dialog for changing waiting words goes with them when their order changes" {
-    let m = started("Say hello")?
-    let epoch = m.wakes(1)
-    for n in ["Then this", "And that"] { m.on(.Draft { to: TALK, text: n.clone() }); m.on(.Other(TALK)); m.sent(3000)? }
-    m.on(.Reword { room: "1", ask: 1 })
-    let was = To.Waits { room: "1", ask: 1 }
-    assert m.draft(was) == "Then this"
-    let opened = core.short_hash(std.bytes.of_str("Then this"))
-    // Another page moves these words behind "And that" while the dialog is open.
-    m.log("1", 3400, .Ask { by: core.YOU, epoch: 0, parent: .Some(1), to: .None, kind: .Note, text: "", after: [2] })
-    assert m.w().asks[1].text == "And that" && m.w().asks[2].text == "Then this"
-    let now = To.Waits { room: "1", ask: 2 }
-    assert m.draft(now) == "Then this" && m.blank(was) && m.edits is .Some((_, 2, _))
-    m.on(.Draft { to: now.clone(), text: "Then something else" })
-    m.out = []
-    m.on(.Send(now.clone()))
-    assert m.out.len() == 1 && m.out[0].path.contains("?words=$opened")
-    m.sent(3500)?
-    assert m.w().asks[1].text == "And that" && m.w().asks[2].text == "Then something else"
-    assert m.edits is .None && m.draft(TALK) == "" && m.blank(now)
-    let all = [a.text.clone() for a in m.w().asks]
-    assert [t.clone() for t in all if t == "And that"].len() == 1
-    assert [t.clone() for t in all if t == "Then something else"].len() == 1
+test "a picture that waits under the field opens large by its name, and a drawn one takes its place" {
+    let m = started("Take a look")?
+    let to: To = .Thread { room: "1", ask: 0 }
+    // These are the three words the page sends: the start on the field, then progress and the answer with no field.
+    m.on(.File { to: to.clone(), said: "a 0 ![first.png](</example/files/1-first.png>)" })
+    m.on(.File { to: to.clone(), said: "b 0 ![second.jpg](</example/files/1-second.jpg>)" })
+    m.on(.File { to: .New, said: "a there ![first.png](</example/files/1-first.png>)" })
+    m.on(.File { to: .New, said: "b there ![second.jpg](</example/files/1-second.jpg>)" })
+    let clips = view(m).all_of("clip-pic")
+    assert clips.len() == 2
+    assert clips[0].attr("aria-label") == .Some("Large: first.png".clone())
+    assert clips[0].attr("data-do") == .Some("large".clone())
+    assert clips[1].attr("aria-label") == .Some("Large: second.jpg".clone())
+    // The second picture is drawn: the place is marked with / after the progress, on the first event.
+    m.on(.File { to: to.clone(), said: "c 0 /1 second.png" })
+    m.on(.File { to: .New, said: "c 50 second.png" })
+    m.on(.File { to: .New, said: "c there ![second.png](</example/files/1-second.png>)" })
+    let files = m.kept.drafts[0].files
+    assert files.len() == 2
+    assert files[0] == "![first.png](</example/files/1-first.png>)"
+    assert files[1] == "![second.png](</example/files/1-second.png>)"
 }
 
-test "when the refusal comes before the news of a move, saving again works and keeps one of each word" {
-    let m = started("Say hello")?
-    let epoch = m.wakes(1)
-    for n in ["Then this", "And that"] { m.on(.Draft { to: TALK, text: n.clone() }); m.on(.Other(TALK)); m.sent(3000)? }
-    m.on(.Reword { room: "1", ask: 1 })
-    let was = To.Waits { room: "1", ask: 1 }
-    let opened = core.short_hash(std.bytes.of_str("Then this"))
-    m.on(.Draft { to: was.clone(), text: "Then something else" })
-    m.out = []
-    m.on(.Send(was.clone()))
-    let first = m.out[0].id
-    m.reply(first, false, "The order changed just now. Look again.")
-    assert m.word == "The order changed just now. Look again."
-    assert m.draft(was) == "Then something else" && m.draft(TALK) == "" && m.edits is .Some(_)
-    // Now the news of the move arrives; the dialog and its draft follow the words.
-    m.log("1", 3400, .Ask { by: core.YOU, epoch: 0, parent: .Some(1), to: .None, kind: .Note, text: "", after: [2] })
-    let now = To.Waits { room: "1", ask: 2 }
-    assert m.draft(now) == "Then something else" && m.edits is .Some((_, 2, _))
-    m.out = []
-    m.on(.Send(now.clone()))
-    assert m.out.len() == 1 && m.out[0].path.contains("?words=$opened")
-    m.sent(3500)?
-    assert m.w().asks[1].text == "And that" && m.w().asks[2].text == "Then something else"
-    assert m.edits is .None && m.draft(TALK) == "" && m.blank(now)
+test "files whose names begin with digits and hold spaces arrive whole and are added" {
+    let m = started("Take a look")?
+    m.on(.File { to: .New, said: "a 0 0 a.png" })
+    m.on(.File { to: .New, said: "a there [0 a.png](</example/files/1-0 a.png>)" })
+    m.on(.File { to: .New, said: "b 0 12 plan of house.png" })
+    m.on(.File { to: .New, said: "b there [12 plan of house.png](</example/files/1-12 plan of house.png>)" })
+    let files = m.kept.drafts[0].files
+    assert files.len() == 2
+    assert files[0] == "[0 a.png](</example/files/1-0 a.png>)"
+    assert files[1] == "[12 plan of house.png](</example/files/1-12 plan of house.png>)"
 }
 
-test "cancelling a change to a waiting message keeps its files and quotes in the ordinary draft" {
-    let m = started("Say hello")?
-    let epoch = m.wakes(1)
-    m.on(.Draft { to: TALK, text: "Wait for this" })
-    m.on(.Other(TALK))
-    m.sent(3000)?
-    m.on(.Reword { room: "1", ask: 1 })
-    let to = To.Waits { room: "1", ask: 1 }
-    m.on(.File { to: to.clone(), said: "f1 there words.txt" })
-    m.on(.Quote { to: to.clone(), of: "end 0", text: "Quoted words" })
-    m.on(.Draft { to: to.clone(), text: "Changed while waiting" })
-    m.on(.Asis)
-    assert m.draft(TALK).contains("Changed while waiting") && m.files_to(TALK) == ["words.txt"]
-    assert m.kept.quotes.any({ q => q.to == TALK && q.text == "Quoted words" })
-    assert m.blank(to) && m.edits is .None
+test "a drawn picture follows the one it replaces when the waiting clips changed on the way" {
+    let m = started("Take a look")?
+    let to: To = .Thread { room: "1", ask: 0 }
+    m.on(.File { to: to.clone(), said: "a 0 ![first.png](</example/files/1-first.png>)" })
+    m.on(.File { to: to.clone(), said: "b 0 ![second.jpg](</example/files/1-second.jpg>)" })
+    m.on(.File { to: .New, said: "a there ![first.png](</example/files/1-first.png>)" })
+    m.on(.File { to: .New, said: "b there ![second.jpg](</example/files/1-second.jpg>)" })
+    // Drawing starts on the second, and while it is on its way the first is taken out and a third is added.
+    m.on(.File { to: to.clone(), said: "c 0 /1 second.jpg" })
+    m.on(.Unclip { to: to.clone(), i: 0 })
+    m.on(.File { to: to.clone(), said: "d 0 ![third.png](</example/files/1-third.png>)" })
+    m.on(.File { to: .New, said: "d there ![third.png](</example/files/1-third.png>)" })
+    m.on(.File { to: .New, said: "c there ![second.png](</example/files/1-second.png>)" })
+    let files = m.kept.drafts[0].files
+    assert files.len() == 2
+    assert files[0] == "![second.png](</example/files/1-second.png>)"
+    assert files[1] == "![third.png](</example/files/1-third.png>)"
 }
 
-test "the dialog for changing waiting words stays with its own words, even when the same words wait twice or in another thread" {
-    let m = started("Say hello")?
-    let epoch = m.wakes(1)
-    for at in [3000i64, 3100] {
-        m.on(.Draft { to: TALK, text: "go on" })
-        m.on(.Other(TALK))
-        m.sent(at)?
-    }
-    let first = m.w().asks.len() - 2
-    let second = m.w().asks.len() - 1
-    // Another thread, with the same waiting words.
-    m.log("1", 3200, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "go on", after: [] })
-    let other = m.w().asks.len() - 1
-    m.on(.Reword { room: "1", ask: second })
-    assert match m.edits.clone() { .Some((r, a, _)) => r == "1" && a == second, .None => false }
-    // A move in this thread does not jump to the first of two identical words.
-    m.log("1", 3300, .Ask { by: core.YOU, epoch: 0, parent: .Some(first), to: .None, kind: .Note, text: "", after: [] })
-    assert match m.edits.clone() { .Some((r, a, _)) => r == "1" && a == second, .None => false }
-    // A move in the other thread does not take the dialog over there.
-    m.log("1", 3400, .Ask { by: core.YOU, epoch: 0, parent: .Some(other), to: .None, kind: .Note, text: "", after: [] })
-    assert match m.edits.clone() { .Some((r, a, _)) => r == "1" && a == second, .None => false }
+test "a drawn picture sent while you look in another draft still replaces its clip" {
+    let m = started("Take a look")?
+    let to: To = .Thread { room: "1", ask: 0 }
+    m.on(.File { to: to.clone(), said: "a 0 ![first.png](</example/files/1-first.png>)" })
+    m.on(.File { to: to.clone(), said: "b 0 ![second.jpg](</example/files/1-second.jpg>)" })
+    m.on(.File { to: .New, said: "a there ![first.png](</example/files/1-first.png>)" })
+    m.on(.File { to: .New, said: "b there ![second.jpg](</example/files/1-second.jpg>)" })
+    // The draw begins in the thread draft, then the person switches to the new-thread draft.
+    m.on(.File { to: to.clone(), said: "c 0 second.jpg" })
+    m.on(.File { to: .New, said: "c 0 /1 second.jpg" })
+    m.on(.File { to: .New, said: "c there ![second.png](</example/files/1-second.png>)" })
+    let files = m.files_to(to)
+    assert files.len() == 2
+    assert files[0] == "![first.png](</example/files/1-first.png>)"
+    assert files[1] == "![second.png](</example/files/1-second.png>)"
 }

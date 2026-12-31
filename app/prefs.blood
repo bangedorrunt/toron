@@ -273,7 +273,7 @@ fn pref_row_to(m: Model, p: Pref, spot: Spot, open: Option<(str, str)>) -> Node 
         .None => el("span", "named", name),
     }
     let kids: Vec<Node> = [el("span", "grow", [named, if apart.is_empty() { text("") } else { words("small", "warn", "Set differently on ${std.text.join(apart, " and ")}") }, words("small", "", if inherits && !yours { if p.about == "" { "As for every project" } else { "${p.about}. As for every project" } } else { p.about })])]
-    let wide = p.kind is .Long { .. } | .Words { .. } | .Runs { .. } | .Crew { .. } | .Later | .Many { .. } | .Paint { .. } | .Theme
+    let wide = p.kind is .Long { .. } | .Words { .. } | .Runs { .. } | .Crew { .. } | .Later | .Many { .. } | .Paint { .. } | .Theme | .Rows
     kids.push(control(m, p, spot, now))
     el("div", if wide { "set tall" } else { "set" }, kids).with("data-target", p.key.clone()).keyed("set ${p.key}")
 }

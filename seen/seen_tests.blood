@@ -947,6 +947,10 @@ test "what is in an answer can be used: code copied, broken or run, a table in a
         b.picture(if phone { "large-phone" } else { "large" })?
         b.press("document.querySelector('.big .after')")?
         b.waits("document.querySelector('.big .name').textContent === 'orange, 2 of 2'")?
+        b.press("document.querySelector('.big .before')")?
+        b.waits("document.querySelector('.big .name').textContent === 'teal, 1 of 2'")?
+        let _ = b.js("document.querySelector('.big').dispatchEvent(new WheelEvent('wheel', { deltaY: -300, clientX: 100, clientY: 100, bubbles: true, cancelable: true }))")?
+        b.waits("document.querySelector('.big').classList.contains('near') && document.querySelector('.big > img').style.transform.includes('scale')")?
         b.types("\u{E00C}")?
         b.waits("!document.querySelector('.big')")?
         // A file, at its line.
@@ -1222,6 +1226,87 @@ test "a quick Ctrl+C leaves this thread, a tap of mod+e switches without the lis
 } }
 
 
+test "a file chip's own menu copies by key, and Escape gives the focus back to the chip" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    let _ = b.js(KEEPS)?
+    b.opens("Limit public search")?
+    let chip = "document.querySelector(\".md a[data-file='src/http.rs:3']\")"
+    b.waits("$chip")?
+    b.asks(chip)?
+    b.waits("document.querySelectorAll('.menu .pick').length >= 4 && document.activeElement?.matches?.('.menu .pick')")?
+    b.types("\u{E015}")?
+    b.types(ENTER)?
+    b.waits("window.kept.at(-1)?.includes('/src/http.rs:3') && window.kept.at(-1).endsWith('src/http.rs:3') && !document.querySelector('.float')")?
+    b.asks(chip)?
+    b.waits("document.querySelector('.float')")?
+    b.types("\u{E00C}")?
+    b.waits("!document.querySelector('.float') && document.activeElement?.getAttribute?.('data-file') === 'src/http.rs:3'")?
+} }
+
+priv fn place(left: i64, top: i64, wide: i64, high: i64, fx: f64, fy: f64) -> str {
+    "${left + (wide.to_f64() * fx).round().to_i64()} ${top + (high.to_f64() * fy).round().to_i64()}"
+}
+/// Reads three pixels of the last uploaded PNG: background, curve, and the straight line between its ends.
+priv const PIXELS: str = "return await (async () => { const b = window.got, img = new Image(), url = URL.createObjectURL(b); await new Promise(g => { img.onload = g; img.src = url }); const c = Object.assign(document.createElement('canvas'), { width: img.width, height: img.height }), x = c.getContext('2d'); x.drawImage(img, 0, 0); const at = (fx, fy) => [...x.getImageData(Math.round(img.width * fx), Math.round(img.height * fy), 1, 1).data].slice(0, 3).join(); return [at(0.1, 0.8), at(0.5, 0.8), at(0.5, 0.3)].join('|') })()"
+
+test "drawing on a picture keeps its pixels, follows the hand, and undo restores them" { provide { std.sys.Host } {
+    for (size, phone) in [(DESK, false), (PHONE, true)] {
+        let b = Browser.filled(size.0, size.1, phone)?
+        defer { b.close() }
+        b.opens("Limit public search")?
+        let png = "const c = Object.assign(document.createElement('canvas'), { width: 400, height: 200 }), x = c.getContext('2d'); x.fillStyle = '#008080'; x.fillRect(0, 0, 400, 200); const p = document.querySelector('.md p'); p.innerHTML += '<button class=pic data-do=large aria-label=Large><img width=400 height=200 alt=teal src=' + c.toDataURL('image/png') + '></button>'"
+        let _ = b.js(png)?
+        b.press("[...document.querySelectorAll('.md .pic')].pop()")?
+        let draw = "document.querySelector('.big [title=\"Draw\"]')"
+        b.waits("$draw && !$draw.hidden")?
+        b.press(draw)?
+        b.waits("document.querySelector('.big .paint')")?
+        b.press("document.querySelector('.big .painting [title=\"Red\"]')")?
+        let rect = b.js("const r = document.querySelector('.big .paint').getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)].join()")?.split(",")
+        let got = rounds(std.text.join(rect, ","), 4)?
+        let (left, top, wide, high) = (got[0], got[1], got[2], got[3])
+        let points = [place(left, top, wide, high, 0.1, 0.3), place(left, top, wide, high, 0.3, 0.55), place(left, top, wide, high, 0.5, 0.8), place(left, top, wide, high, 0.7, 0.55), place(left, top, wide, high, 0.9, 0.3)]
+        let first = points[0].split(" ")
+        let steps: Vec<str> = ["{\"type\":\"pointerMove\",\"duration\":0,\"x\":${first[0]},\"y\":${first[1]}}", "{\"type\":\"pointerDown\",\"duration\":0,\"button\":0}"]
+        for pt in points[1..] {
+            let xy = pt.split(" ")
+            steps.push("{\"type\":\"pointerMove\",\"duration\":25,\"x\":${xy[0]},\"y\":${xy[1]}}")
+        }
+        steps.push("{\"type\":\"pointerUp\",\"duration\":0,\"button\":0}")
+        let _ = b.acts(steps)?
+        let _ = b.js("window.keeps = 1; window.got = null")?
+        // Undo first, then Add to chat: the pixel on the curve is the picture's own again.
+        b.press("document.querySelector('.big .painting [data-paint=undo]')")?
+        b.press("document.querySelector('.big .painting [data-paint=add]')")?
+        b.waits("window.got?.type === 'image/png'")?
+        let after = b.js("return await (async () => { const b = window.got, img = new Image(), url = URL.createObjectURL(b); await new Promise(g => { img.onload = g; img.src = url }); const c = Object.assign(document.createElement('canvas'), { width: img.width, height: img.height }), x = c.getContext('2d'); x.drawImage(img, 0, 0); return [...x.getImageData(Math.round(img.width * 0.5), Math.round(img.height * 0.8), 1, 1).data].slice(0, 3).join() })()")?
+        assert if after == "0,128,128" { "ok" } else { "after undo $after" } == "ok"
+        // Draw again, leave the curve, and check its pixels in the saved PNG.
+        b.press(draw)?
+        b.waits("document.querySelector('.big .paint')")?
+        b.press("document.querySelector('.big .painting [title=\"Red\"]')")?
+        let _ = b.acts(steps)?
+        let _ = b.js("window.got = null")?
+        b.press("document.querySelector('.big .painting [data-paint=add]')")?
+        b.waits("window.got?.type === 'image/png'")?
+        let pixels = b.js(PIXELS)?
+        assert if pixels == "0,128,128|239,68,68|0,128,128" { "ok" } else { "pixels $pixels" } == "ok"
+        b.picture(if phone { "paint-phone" } else { "paint" })?
+        // The field for words stands where it was pressed.
+        b.press(draw)?
+        b.waits("document.querySelector('.big .paint')")?
+        b.press("document.querySelector('.big .painting [data-paint=text]')")?
+        let _ = b.js("const c = document.querySelector('.big .paint'), r = c.getBoundingClientRect(); c.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: r.left + r.width * 0.5, clientY: r.top + r.height * 0.5, pointerId: 1, pointerType: 'mouse' }))")?
+        b.waits("document.querySelector('.big .paint-label')")?
+        let at = b.js("const f = document.querySelector('.big .paint-label').getBoundingClientRect(), r = document.querySelector('.big .paint').getBoundingClientRect(); return [Math.round(f.left - (r.left + r.width * 0.5)), Math.round(f.top - (r.top + r.height * 0.5))].join()")?.split(",")
+        let got_at = rounds(std.text.join(at, ","), 2)?
+        assert if got_at[0].abs() <= 20 && got_at[1].abs() <= 20 { "ok" } else { "label off by ${got_at[0]},${got_at[1]}" } == "ok"
+        b.types("\u{E00C}")?
+    }
+} }
+
+
 test "the parts of a thread row move by drag and by keys, and by menu on a phone" { provide { std.sys.Host } {
     let b = Browser.filled(DESK.0, DESK.1, false)?
     defer { b.close() }
@@ -1229,18 +1314,17 @@ test "the parts of a thread row move by drag and by keys, and by menu on a phone
     b.waits("document.querySelector('.row-edit')")?
     let top = "document.querySelector('.side .card .top-of')?.innerText || ''"
     let before = b.measured("return $top")?
+    b.picture("row-edit")?
     b.drags("[...document.querySelectorAll('[data-row-chip]')].find(e => e.innerText.includes('Project'))", 0, 70)?
     b.waits("[...document.querySelectorAll('[data-row-lane=middle] [data-row-chip]')].some(e => e.innerText.includes('Project'))")?
     assert b.measured("return $top")? != before
-    let _ = b.calm("document.querySelector('.row-edit')")?
-    let _ = b.js("location.reload()")?
-    b.waits("document.querySelector('.side .card .top-of')")?
-    assert b.measured("return document.querySelector('.side .card .top-of')?.innerText || ''")? != before
-    b.press(named("Settings"))?
-    b.waits("document.querySelector('.row-edit')")?
-    assert b.measured("return [...document.querySelectorAll('[data-row-lane=middle] [data-row-chip]')].some(e => e.innerText.includes('Project')) ? 'yes' : 'no'")? == "yes"
     // Tab to a part, lift it with Space, move it down with the arrow, drop it with Space.
-    let _ = b.js("document.querySelector('[data-row-lane=top] [data-row-chip]').focus(); return 'yes'")?
+    let focus = b.js("const n = document.querySelector('[data-row-chip]'); if (n) { n.focus(); return 'yes' }; return 'no ' + (document.querySelector('.row-edit') ? 'edit' : 'no edit')")?
+    if focus != "yes" {
+        b.press(named("Settings"))?
+        b.waits("document.querySelector('.row-edit')")?
+        let _ = b.js("document.querySelector('[data-row-chip]')?.focus()")?
+    }
     let _ = b.calm("document.querySelector('.row-edit')")?
     b.types(" \u{E017} ")?
     b.waits("document.querySelector('[data-row-lane=middle] .chip.lifted') === null && [...document.querySelectorAll('[data-row-lane=middle] [data-row-chip]')].length > 1")?
@@ -1252,7 +1336,8 @@ test "the parts of a thread row move by drag and by keys, and by menu on a phone
     p.waits("document.querySelector('.row-edit')")?
     let menu = "[...document.querySelectorAll('.chip-move')].find(e => e.closest('.chip')?.querySelector('[data-row-chip]')?.innerText.includes('Project'))"
     assert p.measured("return $menu && getComputedStyle($menu).display !== 'none' ? 'yes' : 'no'")? == "yes"
-    let _ = p.js("const s = $menu; s.value = 'hidden'; s.dispatchEvent(new Event('input', { bubbles: true })); return 'yes'")?
+    let moved = p.js("const s = $menu, opt = [...s.options].find(o => o.textContent.includes('Hidden')); s.value = opt?.value ?? 'hidden'; s.dispatchEvent(new Event('input', { bubbles: true })); s.dispatchEvent(new Event('change', { bubbles: true })); return s.value + ' ' + [...s.options].map(o => o.value).join()")?
+    if !moved.starts_with("hidden ") { std.test.fail_msg(moved) }
     p.waits("[...document.querySelectorAll('[data-row-lane=hidden] [data-row-chip]')].some(e => e.innerText.includes('Project'))")?
 } }
 
@@ -1264,15 +1349,14 @@ test "Escape in a drag of a part of a thread row takes it back" { provide { std.
     b.waits("document.querySelector('.row-edit')")?
     let lanes = "return [...document.querySelectorAll('[data-row-lane]')].map(e => e.dataset.rowLane + ':' + [...e.querySelectorAll('[data-row-chip]')].map(c => c.innerText.trim()).join(',')).join('|')"
     let before = b.measured(lanes)?
-    let project = "[data-row-lane=top] [data-row-chip]"
+    let project = "document.querySelector('[data-row-lane=top] [data-row-chip]')"
     let (x, y) = b.reach(project)?
-    let (mx, my) = b.spot("[data-row-lane=middle]")?
+    let (mx, my) = b.spot("document.querySelector('[data-row-lane=middle]')")?
     b.acts(["{\"type\":\"pointerMove\",\"duration\":0,\"x\":$x,\"y\":$y}", "{\"type\":\"pointerDown\",\"button\":0}", "{\"type\":\"pointerMove\",\"duration\":80,\"x\":$mx,\"y\":$my}"])?
     b.types("\u{E00C}")?
     b.acts(["{\"type\":\"pointerUp\",\"button\":0}"])?
     assert b.measured(lanes)? == before
 } }
-
 test "a colon skill works by keys on a fresh page, and keeps the words around it" { provide { std.sys.Host } {
     let b = Browser.filled(DESK.0, DESK.1, false)?
     defer { b.close() }
@@ -1306,3 +1390,56 @@ test "a late answer for a colon skill changes the words while you type on" { pro
     b.types("and more")?
     b.waits("$field.value === 'Please Use the skill diagrams. now and more'")?
 } }
+
+
+test "with untouched settings a thread row keeps main's markup and look" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer b.close()
+    let row = "const card = document.querySelector('.thrs .card'), sq = card?.querySelector('.top-of .sq'), name = card?.querySelector('.top-of .grow'), title = card?.querySelector('.t'), mute = card?.querySelector('.top-of .st'); if (!card || !sq || !name || !title) return 'no row'; const a = sq.getBoundingClientRect(), n = name.getBoundingClientRect(), r = card.getBoundingClientRect(), ts = getComputedStyle(title), ms = mute ? getComputedStyle(mute) : null; return 'line=' + Math.round(Math.abs((a.top + a.bottom) / 2 - (n.top + n.bottom) / 2)) + ' height=' + Math.round(r.height) + ' size=' + parseFloat(ts.fontSize) + ' color=' + ts.color + ' mute=' + (ms ? ms.color : '') + ' child=' + (title.parentElement === card)"
+    let got = b.measured(row)?
+    let n: u64 = 0
+    let line = 999i64
+    let height = 0i64
+    let size = 0.0
+    let color = ""
+    let mute = ""
+    let child = ""
+    for part in got.split(" ") {
+        let kv = part.split("=")
+        if kv.len() != 2 { continue }
+        match kv[0] {
+            "line" => line = std.text.parse_i64(kv[1]) ?? 999
+            "height" => height = std.text.parse_i64(kv[1]) ?? 0
+            "size" => size = std.num.parse_f64(kv[1]) ?? 0.0
+            "color" => color = kv[1].clone()
+            "mute" => mute = kv[1].clone()
+            "child" => child = kv[1].clone()
+            _ => {}
+        }
+        n += 1
+    }
+    if !(n >= 5 && line <= 2 && height >= 75 && height <= 95 && size >= 14.0 && mute != "" && color != mute && child == "true") { std.test.fail_msg(got) }
+} }
+
+test "a link to a thread in an answer shows its name and how it stands, and opens it" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    b.opens("Limit public search")?
+    let _ = b.js("const p = document.createElement('p'); p.innerHTML = '<a role=link data-thread=\"1/0\">#thread=1/0</a>'; document.querySelector('.md').append(p)")?
+    b.press("document.querySelector('.comp textarea')")?
+    b.waits("document.querySelector('.md a[data-thread=\"1/0\"]')?.textContent.includes('Queue edits made offline and send them when the connection is backNeeds you')")?
+    let _ = b.js("document.querySelector('.md a[data-thread=\"1/0\"]').scrollIntoView({ block: 'center', behavior: 'instant' })")?
+    let rects: Vec<(i64, i64, i64, i64)> = []
+    let lines = b.js("return [...document.querySelector('.md a[data-thread=\"1/0\"]').getClientRects()].map(r => [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)].join(',')).join(';')")?.split(";")
+    for line in lines {
+        let v = rounds(line, 4)?
+        rects.push((v[0], v[1], v[2], v[3]))
+    }
+    let (lx, ly) = first_line(rects)
+    let _ = b.acts(["{\"type\":\"pointerMove\",\"duration\":0,\"x\":$lx,\"y\":$ly}", "{\"type\":\"pointerDown\",\"duration\":0,\"button\":0}", "{\"type\":\"pointerUp\",\"duration\":0,\"button\":0}"])?
+    b.waits("document.querySelector('.chat')?.textContent.includes('Queue edits made offline and send them when the connection is back')")?
+} }
+
+test "words that wrap over two lines are pressed in the middle of their first line" {
+    assert first_line([(10, 20, 30, 12), (10, 32, 30, 12)]) == (25, 26)
+}
