@@ -344,3 +344,13 @@ test "a file pasted into a draft that already has waiting clips keeps its place 
     m.on(.File { to: .New, said: "b1 there ![second.png](</h/files/2-second.png>)" })
     assert m.files_to(TALK) == ["![first.png](</h/files/1-first.png>)", "![second.png](</h/files/2-second.png>)"]
 }
+
+test "a progress line does not move a later pasted file ahead of an earlier one" {
+    let m = started("Say hello")?
+    m.on(.File { to: TALK, said: "a1 0 first.png" })
+    m.on(.File { to: TALK, said: "a2 0 second.png" })
+    m.on(.File { to: TALK, said: "a2 50 second.png" })
+    m.on(.File { to: .New, said: "a1 there ![first.png](</h/files/1-first.png>)" })
+    m.on(.File { to: .New, said: "a2 there ![second.png](</h/files/2-second.png>)" })
+    assert m.files_to(TALK) == ["![first.png](</h/files/1-first.png>)", "![second.png](</h/files/2-second.png>)"]
+}

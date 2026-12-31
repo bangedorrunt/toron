@@ -193,3 +193,13 @@ test "a seat that waits or is off with a reason says why in its stand" {
     w.seats[2].away = true
     assert w.stands(2) == "offline: no process"
 }
+
+test "a seat whose panes change says where the model takes effect" {
+    let w = base()
+    w.seats[1].at = .Busy
+    w.seats[1].panes = "files"
+    w.seats[1].shown = ""
+    assert w.stands(1) == "working; from the end of this turn on  in files"
+    w.seats[1].shown = "files"
+    assert w.stands(1) == "working"
+}
