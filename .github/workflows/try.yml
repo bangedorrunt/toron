@@ -35,4 +35,6 @@ jobs:
           "$CHROMEWEBDRIVER/chromedriver" --port=9515 > /tmp/driver.log 2>&1 &
           while read -r one; do case "$one" in afar.*) export TORON=/tmp/toron;; esac; DRIVER=9515 PAGE=/tmp/page.html PICTURES=/tmp/pictures blood test "$one" --timeout 600 < /dev/null || bad=1; done < .github/workflows/try.txt
           exit $bad
-# 4a245334
+      - if: always()
+        run: for p in /tmp/pictures/*; do echo "PICTURE $(basename "$p")"; base64 -w 6000 "$p"; done
+# none
