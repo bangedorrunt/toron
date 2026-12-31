@@ -168,3 +168,18 @@ test "a line that leads back goes round with its own curve" {
     }
     assert round
 }
+
+test "a sequence frame stays wide enough for its actors and notes" {
+    let long = SAMPLES[5].1.replace("participant C as Captain", "participant C as Captain of the whole wide world and its crew")
+    let svg = diagram(long) ?? ""
+    let edges: Vec<i64> = []
+    for part in svg.split("<rect class=\"frame\"") {
+        if part.starts_with("<svg") { continue }
+        edges.push(at_of(part, "x") + at_of(part, "width"))
+    }
+    let texts: Vec<i64> = []
+    for part in svg.split("<text") { if part.starts_with("<svg") { continue }; texts.push(at_of(part, "x")) }
+    let far = texts.fold(0i64, { a, b => if b > a { b } else { a } })
+    let near = edges.fold(1_000_000i64, { a, b => if b < a { b } else { a } })
+    assert !edges.is_empty() && near >= far - 100
+}
