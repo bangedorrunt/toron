@@ -109,6 +109,16 @@ test('the built app answers every call the page makes of it', async () => {
   assert.equal(page.event('skill', field2, 'my-skill', 9), true)
   page.draw()
   assert.equal(box().value.includes('Use the skill my-skill.'), true)
+  // `:name ` on a page with no finder opened: the files are asked for, and the space is kept once.
+  assert.equal(page.event('files', box(), ''), true)
+  const ask2 = wishes.findLast(w => w.path.endsWith('/code'))
+  page.reply(ask2.id, true, 0, '.agents/skills/diagrams/SKILL.md\n')
+  const field3 = box()
+  assert.equal(page.event('input', field3, 'Please :diagrams now'), true)
+  page.draw()
+  assert.equal(page.event('skill', box(), 'diagrams', 16), true)
+  page.draw()
+  assert.equal(box().value, 'Please Use the skill diagrams. now')
   assert.equal(broke, null)
 })
 

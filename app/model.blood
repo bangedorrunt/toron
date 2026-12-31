@@ -286,6 +286,8 @@ pub struct Model {
     edits: Option<(str, u64)> = .None
     /// What did not work, in words.
     pub word: str = ""
+    /// A `:name` typed before the skills were known, to apply once the files come.
+    pub pending_skill: Option<(To, str, u64)> = .None
     /// What you just did to a thread, while it can be taken back.
     undo: Option<Undone> = .None
     /// The threads you chose, the one a range starts from, and what the last range added. While you are
@@ -910,6 +912,10 @@ pub fn Model.reply(mut m: Model, id: u64, ok: bool, text: str, status: u64 = 0) 
             // Answers name files, and what they name can be pressed once it is there.
             if m.rooms[i].files != was { m.rooms[i].laid = []; for k in 0..m.streams.len() { if m.streams[k].room == room { for a in 0..m.streams[k].acts.len() { m.streams[k].acts[a].lay(m.rooms[i].base(), m.rooms[i].files) } } } }
             if m.find is .Some(f) { let was = f.text.clone(); m.seek(was) }
+            if m.pending_skill.clone() is .Some((to, name, at)) {
+                m.pending_skill = .None
+                m.on(.Skill { to: to.clone(), name: name.clone(), at })
+            }
         }
         .Coming(when) => if m.plot.clone() is .Some(p) && p.when() == when {
             m.word = ""

@@ -246,6 +246,8 @@ pub enum Msg {
     /// One line that an answer gave, run the same way; and a file that one named.
     RunLine { line: str }
     Ref { said: str }
+    /// Ask for the names of the files of the project without opening a finder.
+    FilesOf
     Remove { room: str }
     Forget { hub: str }
     /// About another machine, and by which addresses it is reached.
@@ -1024,6 +1026,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Mention { to, at } => { m.files_of(); let next = Find.over(m, ""); next.aim = .Naming(to.clone()); next.at = at; m.find = .Some(next) }
         .Slash(to) => { m.files_of(); m.find = .Some(Find.doing(m, to, "")) }
         .Dollar { to, at, q } => { m.files_of(); m.find = .Some(Find.skills(m, to, q, at)) }
+        .FilesOf => m.files_of()
         .Skill { to, name, at } => {
             let r = m.room_of(m.goes(to.clone()))
             let all = r.files.clone()
@@ -1033,9 +1036,14 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
                 if to_at < name.len() + 1 || !draft[..to_at].ends_with(":$name") { return }
                 let token = to_at - name.len() - 1
                 if token > 0 && draft.byte(token - 1) != ' ' && draft.byte(token - 1) != '\n' { return }
-                m.set_draft(to.clone(), "${draft[..token]}Use the skill $name. ${draft[to_at..]}")
+                let after = draft[to_at..].clone()
+                let words = if after.starts_with(" ") || after.starts_with("\n") { "Use the skill $name." } else { "Use the skill $name. " }
+                m.pending_skill = .None
+                m.set_draft(to.clone(), "${draft[..token]}${words}${after}")
                 return
             } }
+            // The skills may still be on their way: remember this `:name` until the files come.
+            m.pending_skill = .Some((to.clone(), name.clone(), at))
         }
         .Pick(by) => if m.find is .Some(f) {
             let to = f.pick.to_i64() + by
@@ -1269,7 +1277,8 @@ priv fn Model.take(mut m: Model, f: Find, h: Hit) {
     let to_at = std.text.floor_char_boundary(text, std.num.min(f.at, text.len()))
     let token = if f.aim is .Skills(_) { "$" } else { "@" }
     let from = if f.at > 0 { std.text.rfind(text[..to_at], token) ?? to_at } else { std.text.rfind(text, token) ?? text.len() }
-    m.set_draft(to, "${text[..from]}${h.called()} ${if f.at > 0 { text[to_at..].clone() } else if from < text.len() { text[from + 1..].clone() } else { "" }}")
+    let gap = if f.aim is .Skills(_) && (text[to_at..].starts_with(" ") || text[to_at..].starts_with("\n")) { "" } else { " " }
+    m.set_draft(to, "${text[..from]}${h.called()}${gap}${if f.at > 0 { text[to_at..].clone() } else if from < text.len() { text[from + 1..].clone() } else { "" }}")
 }
 
 // Keys
