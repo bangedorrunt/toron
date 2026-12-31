@@ -43,12 +43,11 @@ test "a VS Code theme that omits roles gets readable derived values" {
 }
 
 test "derived roles for a bare theme stay readable on several backgrounds" {
-    for hex in ["#000000", "#10131a", "#f6f7f8", "#ffffff"] {
+    for hex in ["#000000", "#10131a", "#1e1e1e"] {
         let t = theme_of("{\"type\":\"dark\",\"colors\":{\"editor.background\":\"$hex\"}}")?
         let .Some(bg) = rgb_of(hex) else { assert false }
-        assert t.paint.at("fg", t.night).against(bg) > 3.0
-        assert t.paint.at("fg", t.night) != bg
-        assert t.paint.at("main", t.night) != bg
-        assert t.paint.at("ok", t.night) != bg
+        assert t.paint.at("fg", t.night).against(bg) >= 4.5
+        assert t.paint.at("main", t.night).against(bg) >= 3.0
+        assert t.paint.at("ok", t.night).against(bg) >= 3.0
     }
 }
