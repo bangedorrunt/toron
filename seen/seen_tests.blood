@@ -715,7 +715,7 @@ test "files and changes: folders, words in all files, files as they look, remark
         b.looks("search", mut wrong)?
         b.press("document.querySelector('.beside .hit-line')")?
         b.waits("document.querySelector('.beside .l.here')")?
-        if wrong != [] { b.stops(std.text.join(wrong, "\n"))? }
+        assert std.text.join(wrong, "\n") == ""
     }
     // What landed is a page of its own.
     let b = Browser.filled(DESK.0, DESK.1, false)?
@@ -732,7 +732,7 @@ test "files and changes: folders, words in all files, files as they look, remark
     b.press("document.querySelector('.box .row.to')")?
     b.waits("document.querySelector('.diff')")?
     b.looks("landing", mut wrong)?
-    if wrong != [] { b.stops(std.text.join(wrong, "\n"))? }
+    assert std.text.join(wrong, "\n") == ""
 } }
 
 test "it looks as you want it: a theme that you bring, a picture behind it, and every part is reached without a mouse" { provide { std.sys.Host } {
@@ -776,7 +776,7 @@ test "it looks as you want it: a theme that you bring, a picture behind it, and 
     b.holds(CONTROL, ",", 1)?
     b.press("[...document.querySelectorAll('[data-tries]')].find(e => e.innerText.trim() === 'Bell')")?
     b.waits("window.heard === 2")?
-    if wrong != [] { b.stops(std.text.join(wrong, "\n"))? }
+    assert std.text.join(wrong, "\n") == ""
 } }
 
 test "what it took is read by day and by hour, what a machine keeps is cleared, and a newer toron is at hand" { provide { std.sys.Host } {
@@ -814,7 +814,7 @@ test "what it took is read by day and by hour, what a machine keeps is cleared, 
     b.press("[...document.querySelectorAll('.page button')].find(e => e.innerText.trim() === 'Get it')")?
     b.waits("document.querySelector('.page .steps .run')")?
     b.looks("newer-comes", mut wrong)?
-    if wrong != [] { b.stops(std.text.join(wrong, "\n"))? }
+    assert std.text.join(wrong, "\n") == ""
 } }
 
 test "an answer draws: a diagram that can be large, and a small page that works behind its wall" { provide { std.sys.Host } {
@@ -829,7 +829,7 @@ test "an answer draws: a diagram that can be large, and a small page that works 
         let _ = b.js("document.querySelector('.md .dia').scrollIntoView({ block: 'start', behavior: 'instant' })")?
         let wrong: Vec<str> = []
         b.looks("drawn", mut wrong)?
-        if wrong != [] { b.stops(std.text.join(wrong, "\n"))? }
+        assert std.text.join(wrong, "\n") == ""
         if !phone { b.rests("document.querySelector('.md .shown .cap')")? }
         b.press("document.querySelector('.md .shown [data-do=whole]')")?
         b.waits("document.querySelector('.big iframe')?.getBoundingClientRect().height > 300")?
@@ -916,7 +916,7 @@ test "what is in an answer can be used: code copied, broken or run, a table in a
         let _ = b.js("document.querySelector('.md .tbl').scrollIntoView({ block: 'center', behavior: 'instant' })")?
         let wrong: Vec<str> = []
         b.looks(if phone { "answer-phone" } else { "answer" }, mut wrong)?
-        if wrong != [] { b.stops(std.text.join(wrong, "\n"))? }
+        assert std.text.join(wrong, "\n") == ""
         assert b.js("return [...document.querySelectorAll('.md .tbl tr')].map(r => getComputedStyle(r.children[1]).textAlign).join()")? == "right,right,right"
         // Its marks go along.
         let marks = b.js(copied("[...document.querySelectorAll('.md .tbl')].pop()", "[...document.querySelectorAll('.md .tbl')].pop()"))?
@@ -1062,7 +1062,7 @@ test "what is left of your subscriptions stands plainly on a desk and a phone" {
     p.press(named("Put this away"))?
     p.waits("!document.querySelector('.compose-banner')")?
     p.looks("limits-phone", mut wrong)?
-    if wrong != [] { b.stops(std.text.join(wrong, "\n"))? }
+    assert std.text.join(wrong, "\n") == ""
 } }
 
 
@@ -1099,7 +1099,7 @@ test "four waiting words move with their picture, fold and unfold, and take back
         b.waits("!document.querySelector('[aria-posinset=\"1\"]')?.innerText.includes('Fourth wait')")?
         b.looks(if phone { "queue-phone" } else { "queue-desk" }, mut wrong)?
     }
-    assert wrong.is_empty()
+    assert std.text.join(wrong, "\n") == ""
 } }
 
 test "the Put by list leaves letters and plain Backspace to the field, and ignores a held Enter" { provide { std.sys.Host } {
