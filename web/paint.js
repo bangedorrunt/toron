@@ -33,11 +33,7 @@ export function painter(veil, pic, app, onDone = () => {}, opts = {}) {
     const b = Object.assign(document.createElement('button'), { className: role === 'radio' ? 'dye' : 'tool', title: label, ariaLabel: label, textContent: label })
     b.dataset.paint = name
     if (role) b.setAttribute('role', role)
-    // A touch tap may give pointerup without a click, or both; a button acts once either way.
-    let last = 0
-    const once = () => { const now = Date.now(); if (now - last < 60) return; last = now; go() }
-    b.addEventListener('click', once)
-    b.addEventListener('pointerup', once)
+    b.addEventListener('click', go)
     bar.append(b)
     return b
   }
@@ -138,7 +134,10 @@ export function painter(veil, pic, app, onDone = () => {}, opts = {}) {
     veil.append(input)
     input.focus()
   }
+  const stop = ev => ev.stopPropagation()
+  for (const kind of ['pointerdown', 'pointerup', 'pointercancel']) bar.addEventListener(kind, stop)
   canvas.addEventListener('pointerdown', ev => {
+    ev.stopPropagation()
     if (live) return
     const [x, y] = point(ev)
     if (tool === 'erase') return erase(x, y)
@@ -149,6 +148,7 @@ export function painter(veil, pic, app, onDone = () => {}, opts = {}) {
     redraw()
   })
   canvas.addEventListener('pointermove', ev => {
+    ev.stopPropagation()
     if (!live) return
     for (const one of ev.getCoalescedEvents?.() ?? [ev]) {
       const [x, y] = point(one)
@@ -158,6 +158,7 @@ export function painter(veil, pic, app, onDone = () => {}, opts = {}) {
     redraw()
   })
   const finish = ev => {
+    ev.stopPropagation()
     if (!live || (ev.pointerId !== undefined && live_id !== null && ev.pointerId !== live_id)) return
     const last = marks[marks.length - 1]
     if (!(live.kind === 'draw' && last?.kind === 'draw' && last.color === live.color && JSON.stringify(last.points) === JSON.stringify(live.points))) {
