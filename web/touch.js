@@ -233,7 +233,7 @@ export function moves(root, app) {
     if (!phone()) {
       const n = +(root.dataset.deep ?? 0)
       try {
-        if (n > far && root.dataset.forth === '0') while (far < n) history.pushState({ far: ++far }, '')
+        if (n > far) while (far < n) history.pushState({ far: ++far }, '')
         else if (n !== far) { const by = n - far; far = n; quiet = true; history.go(by) }
       } catch {}
       return
