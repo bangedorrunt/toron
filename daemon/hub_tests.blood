@@ -56,3 +56,13 @@ test "two writers keep every line they did not take out" {
         true
     }
 }
+
+test "a phone is rung with short words that hold no reason, project or thread name" {
+    let h = Hub { home: "", me: "", key: "", name: "", port: 0, shelf: Shelf {}, projects: [], machines: [] }
+    h.need = "Something needs you."
+    h.rung_at = 10_000
+    h.done = "That is settled by now."
+    h.done_on = 1000
+    assert Hub.words(h.clone(), true, 10_000) == "Something needs you."
+    assert Hub.words(h.clone(), true, 20_000) == ""
+}

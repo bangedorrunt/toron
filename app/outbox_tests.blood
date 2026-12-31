@@ -237,3 +237,19 @@ test "what waited and is said at once is one step: it is there once, whatever ha
     m.sent(6000)?
     assert m.w().asks.filter({ a => a.text == "And then goodbye" && !(a.end is .Dropped { .. }) }).len() == 1
 }
+
+test "a file you add while the way is gone waits with the words and goes with the same once" {
+    let (m, thread) = away()?
+    m.on(.File { to: thread.clone(), said: "f1 0 shot.png" })
+    m.on(.File { to: thread.clone(), said: "f1 there shot.png" })
+    m.types(thread.clone(), "With a picture ![shot](shot.png)")
+    m.in_vain()
+    let waiting = m.to_go()
+    assert waiting.len() == 1
+    let body = waiting[0].body.clone()
+    assert body.contains("shot.png") && body.contains("With a picture")
+    let once = waiting[0].once.clone()
+    m.on(.Sends)
+    let sent = m.out_now()
+    assert sent.len() == 1 && (sent[0].body ?? "").contains("shot.png") && sent[0].once == once
+}
