@@ -1309,6 +1309,7 @@ test "the parts of a thread row move by drag and by keys, and by menu on a phone
     b.waits("document.querySelector('.row-edit')")?
     let top = "document.querySelector('.side .card .top-of')?.innerText || ''"
     let before = b.measured("return $top")?
+    b.picture("row-edit")?
     b.drags("[...document.querySelectorAll('[data-row-chip]')].find(e => e.innerText.includes('Project'))", 0, 70)?
     b.waits("[...document.querySelectorAll('[data-row-lane=middle] [data-row-chip]')].some(e => e.innerText.includes('Project'))")?
     assert b.measured("return $top")? != before

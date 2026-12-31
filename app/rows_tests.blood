@@ -142,6 +142,7 @@ test "with untouched settings a row's markup is what main drew" {
 
 test "a rowdrop carries its lane and place into the layout" {
     let m = some_threads(["One"])?
+    assert SAID_EVENTS.any({ x => x == "rowdrop" })
     assert m.row_layout().top.any({ t => t.id == "project" })
     m.on(Msg.RowDrop { key: "project", drop: "" }.saying("middle:0"))
     assert m.row_layout().middle.any({ t => t.id == "project" })
