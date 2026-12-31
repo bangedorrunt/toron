@@ -234,3 +234,22 @@ test('a second touch stroke, a cancelled stroke and a tap on Undo each change th
   assert.equal(w.p.marks().length, 0, 'after late click')
   Date.now = real_now
 })
+
+test('a toolbar button acts once whether a touch tap brings click, pointerup, or both', () => {
+  const real_now = Date.now
+  let clock = 1000
+  Date.now = () => clock
+  const w = scene()
+  const add = w.buttons.find(b => b.dataset.paint === 'add')
+  add.listeners.pointerup()
+  add.listeners.click()
+  assert.deepEqual(w.added, ['painted.png'])
+  clock += 100
+  add.listeners.click()
+  assert.deepEqual(w.added, ['painted.png', 'painted.png'])
+  const save = w.buttons.find(b => b.dataset.paint === 'save')
+  save.listeners.pointerup()
+  save.listeners.click()
+  assert.equal(w.downloaded.length, 2)
+  Date.now = real_now
+})

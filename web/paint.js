@@ -33,7 +33,11 @@ export function painter(veil, pic, app, onDone = () => {}, opts = {}) {
     const b = Object.assign(document.createElement('button'), { className: role === 'radio' ? 'dye' : 'tool', title: label, ariaLabel: label, textContent: label })
     b.dataset.paint = name
     if (role) b.setAttribute('role', role)
-    b.addEventListener('click', go)
+    // A touch tap may give pointerup without a click, or both; a button acts once either way.
+    let last = 0
+    const once = () => { const now = Date.now(); if (now - last < 60) return; last = now; go() }
+    b.addEventListener('click', once)
+    b.addEventListener('pointerup', once)
     bar.append(b)
     return b
   }
@@ -47,10 +51,7 @@ export function painter(veil, pic, app, onDone = () => {}, opts = {}) {
     b.dataset.color = String(i)
     groups.append(b)
   }
-  let undone = 0
-  const undo_once = () => { const now = Date.now(); if (now - undone < 60) return; undone = now; undo() }
-  const undo_b = button('undo', 'Undo', undo_once)
-  undo_b.addEventListener('pointerup', undo_once)
+  button('undo', 'Undo', undo)
   button('save', 'Save', save)
   const deliver = () => canvas.toBlob(blob => {
     if (!blob) return
