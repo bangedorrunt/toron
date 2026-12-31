@@ -22,11 +22,9 @@ const distance = (x, y, ax, ay, bx, by) => {
   return Math.hypot(x - ax - t * dx, y - ay - t * dy)
 }
 
-export function painter(veil, pic, app, onDone = () => {}) {
+export function painter(veil, pic, app, onDone = () => {}, opts = {}) {
   const width = pic.naturalWidth || pic.width || 800, height = pic.naturalHeight || pic.height || 600
-  const shown = pic.getBoundingClientRect?.() ?? { width, height }
-  const scale = width / (shown.width || width)
-  const stroke = 4 * scale, label_size = 20 * scale
+  let scale = 1, stroke = 4, label_size = 20
   let tool = 'draw', color = 0, marks = [], past = [], live = null, input = null
   const canvas = Object.assign(document.createElement('canvas'), { className: 'paint', width, height })
   const ctx = canvas.getContext('2d')
@@ -34,7 +32,7 @@ export function painter(veil, pic, app, onDone = () => {}) {
   const button = (name, label, go, role = '') => {
     const b = Object.assign(document.createElement('button'), { className: role === 'radio' ? 'dye' : 'tool', title: label, ariaLabel: label, textContent: label })
     b.dataset.paint = name
-    b.setAttribute('role', role)
+    if (role) b.setAttribute('role', role)
     b.addEventListener('click', go)
     bar.append(b)
     return b
@@ -51,11 +49,13 @@ export function painter(veil, pic, app, onDone = () => {}) {
   }
   button('undo', 'Undo', undo)
   button('save', 'Save', save)
-  button('add', 'Add to chat', () => {
-    canvas.toBlob(blob => { if (blob) app.add?.([new File([blob], 'painted.png', { type: 'image/png' })]) })
-    shut()
+  const deliver = () => canvas.toBlob(blob => {
+    if (!blob) return
+    if (opts.waiting) opts.replace?.(blob)
+    else app.add?.([new File([blob], opts.name || 'painted.png', { type: 'image/png' })])
   })
-  button('done', 'Done', shut)
+  button('add', 'Add to chat', () => { deliver(); shut() })
+  button('done', 'Done', () => { if (opts.waiting) deliver(); shut() })
 
   function mark(m, c = ctx) {
     c.strokeStyle = c.fillStyle = ink(m.color)
@@ -73,6 +73,10 @@ export function painter(veil, pic, app, onDone = () => {}) {
       c.closePath(); c.fill()
     } else if (m.kind === 'text') {
       c.font = `600 ${label_size}px system-ui, sans-serif`
+      c.lineWidth = 3 * scale
+      c.strokeStyle = m.color === 0 || m.color === 5 ? 'rgba(255,255,255,0.85)' : 'rgba(0,0,0,0.6)'
+      c.strokeText(m.text, m.x0, m.y0)
+      c.fillStyle = ink(m.color)
       c.fillText(m.text, m.x0, m.y0)
     }
   }
@@ -84,14 +88,14 @@ export function painter(veil, pic, app, onDone = () => {}) {
   }
   // The upper mark touched by `x, y` goes first, by distance to its stroke rather than a loose box.
   function erase(x, y) {
-    let hit = -1, best = stroke * 3
+    let hit = -1
     for (let i = marks.length - 1; i >= 0; i--) {
       const m = marks[i], d = m.kind === 'draw' && m.points?.length > 1 ? (() => {
         let least = 1e9
         for (let k = 1; k < m.points.length; k++) least = Math.min(least, distance(x, y, m.points[k - 1][0], m.points[k - 1][1], m.points[k][0], m.points[k][1]))
         return least
       })() : m.kind === 'text' ? distance(x, y, m.x0, m.y0 - label_size / 2, m.x0 + m.text.length * label_size * .55, m.y0 - label_size / 2) : distance(x, y, m.x0, m.y0, m.x1, m.y1)
-      if (d <= best) { best = d; hit = i }
+      if (d <= stroke * 3) { hit = i; break }
     }
     if (hit < 0) return
     past.push([...marks])
@@ -108,7 +112,7 @@ export function painter(veil, pic, app, onDone = () => {}) {
   }
   function select(name) { tool = name; sync() }
   function sync() {
-    for (const b of bar.querySelectorAll('[data-paint]')) b.setAttribute('aria-pressed', String(b.dataset.paint === tool))
+    for (const b of bar.querySelectorAll('[data-paint]')) if (TOOLS.some(t => t[0] === b.dataset.paint)) b.setAttribute('aria-pressed', String(b.dataset.paint === tool))
     for (const b of bar.querySelectorAll('[data-color]')) b.setAttribute('aria-checked', String(Number(b.dataset.color) === color))
   }
   function point(ev) {
@@ -117,8 +121,9 @@ export function painter(veil, pic, app, onDone = () => {}) {
   }
   function label(at) {
     input = Object.assign(document.createElement('input'), { className: 'paint-label', placeholder: 'Words on the picture' })
-    input.style.left = `${(at[0] / width) * (shown.width || width)}px`
-    input.style.top = `${(at[1] / height) * (shown.height || height)}px`
+    const r = canvas.getBoundingClientRect(), v = veil.getBoundingClientRect?.() ?? { left: 0, top: 0 }
+    input.style.left = `${r.left - v.left + (at[0] / width) * (r.width || width)}px`
+    input.style.top = `${r.top - v.top + (at[1] / height) * (r.height || height)}px`
     input.addEventListener('keydown', ev => {
       if (ev.key === 'Enter') {
         if (input.value.trim()) { past.push([...marks]); marks.push({ kind: 'text', color, x0: at[0], y0: at[1], text: input.value.trim() }); redraw() }
@@ -147,6 +152,7 @@ export function painter(veil, pic, app, onDone = () => {}) {
   })
   canvas.addEventListener('pointerup', () => { if (!live) return; past.push([...marks]); marks.push(live); live = null; redraw() })
   function key(ev) {
+    if (ev.key === 'Escape') { shut(); return true }
     if (ev.ctrlKey || ev.metaKey) {
       if (ev.key.toLowerCase() === 'z') { ev.preventDefault(); undo(); return true }
       return false
@@ -164,6 +170,10 @@ export function painter(veil, pic, app, onDone = () => {}) {
   }
   veil.append(canvas, bar)
   veil.classList.add('drawing')
+  const shown = canvas.getBoundingClientRect?.() ?? { width, height }
+  scale = width / (shown.width || width)
+  stroke = 4 * scale
+  label_size = 20 * scale
   sync()
   redraw()
   return { shut, key, undo, active: () => true, marks: () => marks, tool: () => tool, color: () => color }

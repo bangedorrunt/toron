@@ -1209,7 +1209,7 @@ test "drawing on a picture keeps its pixels, follows the hand, and undo restores
         let _ = b.js(png)?
         b.press("[...document.querySelectorAll('.md .pic')].pop()")?
         let draw = "document.querySelector('.big [title=\"Draw\"]')"
-        b.waits("$draw && !$draw.hidden")?
+        b.waits("$draw && !$draw.hidden && !document.querySelector('.big .before').hidden")?
         b.press(draw)?
         b.waits("document.querySelector('.big .paint')")?
         b.press("document.querySelector('.big .painting [title=\"Red\"]')")?
@@ -1226,18 +1226,33 @@ test "drawing on a picture keeps its pixels, follows the hand, and undo restores
         steps.push("{\"type\":\"pointerUp\",\"duration\":0}")
         let _ = b.acts(steps)?
         let _ = b.js("window.blobs = []; const send = XMLHttpRequest.prototype.send; XMLHttpRequest.prototype.send = function(body) { if (body instanceof Blob) window.blobs.push(body); return send.apply(this, arguments) }")?
-        b.press("document.querySelector('.big .painting [data-paint=add]')")?
-        b.waits("window.blobs.length === 1")?
-        let pixels = b.js(PIXELS)?
-        assert if pixels == "0,128,128|239,68,68|0,128,128" { "ok" } else { "pixels $pixels" } == "ok"
-        // Undo takes the curve away and the picture's own pixel is back.
-        b.press(draw)?
-        b.waits("document.querySelector('.big .paint')")?
+        // Undo first, then Add to chat: the pixel on the curve is the picture's own again.
         b.press("document.querySelector('.big .painting [data-paint=undo]')")?
         b.press("document.querySelector('.big .painting [data-paint=add]')")?
-        b.waits("window.blobs.length === 2")?
+        b.waits("window.blobs.length === 1")?
         let after = b.js("return await (async () => { const b = window.blobs.at(-1), img = new Image(), url = URL.createObjectURL(b); await new Promise(g => { img.onload = g; img.src = url }); const c = Object.assign(document.createElement('canvas'), { width: img.width, height: img.height }), x = c.getContext('2d'); x.drawImage(img, 0, 0); return [...x.getImageData(Math.round(img.width * 0.5), Math.round(img.height * 0.8), 1, 1).data].slice(0, 3).join() })()")?
         assert if after == "0,128,128" { "ok" } else { "after undo $after" } == "ok"
+        // Draw again, leave the curve, and check its pixels in the saved PNG.
+        b.press(draw)?
+        b.waits("document.querySelector('.big .paint')")?
+        let _ = b.acts(steps)?
+        b.press("document.querySelector('.big .painting [data-paint=add]')")?
+        b.waits("window.blobs.length === 2")?
+        let pixels = b.js(PIXELS)?
+        assert if pixels == "0,128,128|239,68,68|0,128,128" { "ok" } else { "pixels $pixels" } == "ok"
+        // The field for words stands where it was pressed.
+        b.press(draw)?
+        b.waits("document.querySelector('.big .paint')")?
+        b.press("document.querySelector('.big .painting [data-paint=text]')")?
+        let where = "const r = document.querySelector('.big .paint').getBoundingClientRect(); return [Math.round(r.left + r.width * 0.5), Math.round(r.top + r.height * 0.5), r.left, r.top].join()"
+        let spot = b.js(where)?.split(",")
+        let num = rounds(std.text.join(spot, ","), 4)?
+        let _ = b.acts(["{\"type\":\"pointerMove\",\"duration\":0,\"x\":$num[0],\"y\":$num[1]}", "{\"type\":\"pointerDown\",\"duration\":0}", "{\"type\":\"pointerUp\",\"duration\":0}"])?
+        b.waits("document.querySelector('.big .paint-label')")?
+        let at = b.js("const f = document.querySelector('.big .paint-label').getBoundingClientRect(); return [Math.round(f.left), Math.round(f.top)].join()")?.split(",")
+        let got_at = rounds(std.text.join(at, ","), 2)?
+        assert if (got_at[0] - num[2] - num[0]).abs() <= 20 && (got_at[1] - num[3] - num[1]).abs() <= 20 { "ok" } else { "label at ${got_at[0]},${got_at[1]}, wanted ${num[0]},${num[1]}" } == "ok"
+        b.types("\u{E00C}")?
     }
 } }
 

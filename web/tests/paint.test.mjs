@@ -5,7 +5,7 @@ import fs from 'node:fs'
 const source = fs.readFileSync(new URL('../paint.js', import.meta.url), 'utf8')
 const { painter, COLORS, TOOLS } = new Function(source.replace(/^export /gm, '') + '\nreturn { painter, COLORS, TOOLS }')()
 
-function scene() {
+function scene(show = 200) {
   const calls = [], added = [], downloaded = [], buttons = [], inputs = []
   const ctx = {
     clearRect() { calls.push(['clear']) },
@@ -16,6 +16,7 @@ function scene() {
     stroke() { calls.push(['stroke']) },
     closePath() {}, fill() { calls.push(['fill']) },
     fillText(t, x, y) { calls.push(['text', t, x, y]) },
+    strokeText(t, x, y) { calls.push(['outline', t, x, y]) },
     set strokeStyle(v) {}, set fillStyle(v) {},
     set lineWidth(v) { calls.push(['width', v]) }, set lineCap(v) {}, set lineJoin(v) {},
     set font(v) { calls.push(['font', v]) },
@@ -32,7 +33,7 @@ function scene() {
         getContext: () => ctx,
         toBlob(go) { go({ type: 'image/png' }) },
         click() { downloaded.push(this) },
-        getBoundingClientRect: () => ({ left: 0, top: 0, width: 200, height: 100 }),
+        getBoundingClientRect: () => ({ left: 0, top: 0, width: show, height: show / 2 }),
         setPointerCapture() {},
         focus() {},
       }
@@ -44,7 +45,7 @@ function scene() {
   globalThis.getComputedStyle = () => ({ getPropertyValue: () => '#2563eb' })
   globalThis.URL.createObjectURL = () => 'blob:painted'
   globalThis.File = class { constructor(parts, name, opts) { this.name = name; this.type = opts.type } }
-  const veil = { classList: { add() {}, remove() {} }, append() {} }
+  const veil = { classList: { add() {}, remove() {} }, append() {}, getBoundingClientRect: () => ({ left: 0, top: 0 }) }
   const pic = { naturalWidth: 400, naturalHeight: 200, getBoundingClientRect: () => ({ width: 200, height: 100 }) }
   let done = 0
   const p = painter(veil, pic, { add: files => added.push(files[0].name) }, () => done++)
@@ -63,6 +64,24 @@ test('the canvas paints the picture first, at the size of the marks on screen', 
   assert.equal(w.p.color(), 1)
   const group = w.buttons.find(b => b.role === 'radiogroup')
   assert.equal(group.kids.length, 6)
+  assert.equal(w.buttons.filter(b => b.attrs['aria-pressed'] !== undefined).length, 4)
+  assert.equal(w.buttons.filter(b => b.attrs['aria-checked'] !== undefined).length, 6)
+  assert.equal(w.buttons.filter(b => b.attrs.role === '').length, 0)
+  assert.equal(w.p.key({ key: 'Escape' }), true)
+  assert.equal(w.done(), 1)
+})
+
+test('marks are sized by the canvas as it is shown, and labels stand at the place with an outline', () => {
+  const w = scene(800)
+  const canvas = w.buttons.find(b => b.tag === 'canvas')
+  w.buttons.find(b => b.dataset.paint === 'text').listeners.click()
+  canvas.listeners.pointerdown({ clientX: 40, clientY: 40, pointerId: 1 })
+  assert.equal(w.inputs[0].style.left, '40px', 'got ' + w.inputs[0].style.left)
+  assert.equal(w.inputs[0].style.top, '40px')
+  w.inputs[0].value = 'Hello'
+  w.inputs[0].listeners.keydown({ key: 'Enter', preventDefault() {}, stopPropagation() {} })
+  assert.equal(w.calls.some(c => c[0] === 'outline' && c[1] === 'Hello'), true)
+  assert.equal(w.calls.some(c => c[0] === 'width' && c[1] === 2), true)
 })
 
 test('the pen follows every point of the hand, and Undo takes it back', () => {
@@ -90,11 +109,13 @@ test('text uses a field at the place, Escape cancels without closing, Enter sets
   assert.equal(w.inputs.length, 1)
   w.inputs[0].value = 'No'
   w.inputs[0].listeners.keydown({ key: 'Escape', preventDefault() {}, stopPropagation() {} })
-  assert.equal(w.p.marks().length, 0) && assert.equal(w.done(), 0)
+  assert.equal(w.p.marks().length, 0)
+  assert.equal(w.done(), 0)
   canvas.listeners.pointerdown({ clientX: 20, clientY: 20, pointerId: 1 })
   w.inputs[1].value = 'Yes'
   w.inputs[1].listeners.keydown({ key: 'Enter', preventDefault() {}, stopPropagation() {} })
-  assert.equal(w.p.marks().length, 1) && assert.equal(w.p.marks()[0].text, 'Yes')
+  assert.equal(w.p.marks().length, 1)
+  assert.equal(w.p.marks()[0].text, 'Yes')
   assert.equal(w.done(), 0)
 })
 
@@ -110,11 +131,41 @@ test('erase takes the upper mark touched, and Save and Add to chat carry the pic
   assert.equal(w.p.marks().length, 2)
   w.buttons.find(b => b.dataset.paint === 'erase').listeners.click()
   canvas.listeners.pointerdown({ clientX: 30, clientY: 21, pointerId: 1 })
-  assert.equal(w.p.marks().length, 1) && assert.equal(w.p.marks()[0].color, 0)
+  assert.equal(w.p.marks().length, 1)
+  assert.equal(w.p.marks()[0].color, 0)
   w.buttons.find(b => b.dataset.paint === 'save').listeners.click()
   w.buttons.find(b => b.dataset.paint === 'add').listeners.click()
   assert.deepEqual(w.added, ['painted.png'])
   assert.equal(w.done(), 1)
   // Every saved blob was drawn over the picture, not an empty canvas.
   assert.equal(w.calls.filter(c => c[0] === 'drawImage').length, w.calls.filter(c => c[0] === 'clear').length)
+})
+
+test('Done on a picture waiting in the box takes its place, with its own name as PNG', () => {
+  const source = fs.readFileSync(new URL('../paint.js', import.meta.url), 'utf8')
+  const { painter } = new Function(source.replace(/^export /gm, '') + '\nreturn { painter }')()
+  const replaced = [], added = []
+  globalThis.document = {
+    documentElement: {}, body: { append() {} },
+    createElement(tag) {
+      return {
+        tag, className: '', dataset: {}, style: {}, kids: [], attrs: {}, value: '',
+        setAttribute(k, v) { this.attrs[k] = v },
+        append(...xs) { this.kids.push(...xs); for (const k of xs) k.parent = this }, remove() {},
+        querySelectorAll(sel) { const all = []; const walk = n => { for (const k of n.kids ?? []) { if (sel === '[data-paint]' && k.dataset?.paint !== undefined) all.push(k); if (sel === '[data-color]' && k.dataset?.color !== undefined) all.push(k); walk(k) } }; walk(this); return all },
+        addEventListener(k, f) { (this.listeners ??= {})[k] = f },
+        getContext: () => ({ clearRect() {}, drawImage() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}, closePath() {}, fill() {}, fillText() {}, strokeText() {}, set strokeStyle(v) {}, set fillStyle(v) {}, set lineWidth(v) {}, set lineCap(v) {}, set lineJoin(v) {}, set font(v) {} }),
+        toBlob(go) { go({ type: 'image/png' }) },
+        getBoundingClientRect: () => ({ left: 0, top: 0, width: 200, height: 100 }),
+      }
+    },
+  }
+  globalThis.File = class { constructor(parts, name) { this.name = name } }
+  const veil = { kids: [], classList: { add() {}, remove() {} }, append(...xs) { this.kids.push(...xs) }, getBoundingClientRect: () => ({ left: 0, top: 0 }) }
+  const pic = { naturalWidth: 400, naturalHeight: 200, getBoundingClientRect: () => ({ width: 200, height: 100 }) }
+  painter(veil, pic, { add: files => added.push(files[0].name) }, () => {}, { waiting: true, name: 'photo.heic', replace: blob => replaced.push(blob.type) })
+  const done = veil.kids.flatMap(k => k.kids ?? []).find(b => b.dataset.paint === 'done')
+  done.listeners.click()
+  assert.deepEqual(replaced, ['image/png'])
+  assert.deepEqual(added, [])
 })

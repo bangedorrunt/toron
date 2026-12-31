@@ -71,6 +71,16 @@ export function writes(root, app, tell) {
     return blob ? { file: new File([blob], name, { type, lastModified: file.lastModified }) } : {}
   }
   app.add = files => attach(root.querySelector('.comp textarea'), files)
+  // A drawn picture takes the place of the one that waits in the box, keeping its own name as PNG.
+  app.replace = (from, blob, name) => {
+    const field = from?.closest?.('.comp')?.querySelector('textarea')
+    const clip = from?.closest?.('.comp')?.querySelector('.clip[data-clip]')
+    const id = clip?.dataset.clip?.split(' ')[0]
+    if (!field) return app.add?.([new File([blob], name, { type: 'image/png' })])
+    if (id) app.event('file', null, `${id} gone`)
+    const png = name.replace(/\.[^.]+$/, '') + '.png'
+    attach(field, [new File([blob], png, { type: 'image/png' })])
+  }
   async function attach(field, files) {
     const to = field.closest('.comp').querySelector('[data-attach]').dataset.attach
     for (const given of files) {

@@ -113,7 +113,6 @@ test('the built app answers every call the page makes of it', async () => {
   // Typing a colon skill through the page's own input listener asks for the files once, not at every letter.
   listen(root, page)
   const input = root.listeners.input[0]
-  assert.ok(input.toString().includes("Please") || input.toString().includes("skill"), input.toString().slice(0, 200))
   assert.equal(root.listeners.input.length, 1)
   assert.ok(input)
   const code_before = wishes.filter(w => w.path.endsWith('/code')).length

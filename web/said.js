@@ -234,8 +234,17 @@ export function says(root, app) {
       stop_paint(); draw_.hidden = pic.tagName !== 'IMG'; place()
     }
     let paint = null
-    const stop_paint = () => { paint?.shut(); paint = null; draw_.hidden = false }
-    const start_paint = () => { if (pic.tagName !== 'IMG' || paint) return; draw_.hidden = true; paint = painter(veil, pic, app, () => { paint = null; draw_.hidden = false }) }
+    const arrows = () => [...veil.querySelectorAll('.before, .after')]
+    const stop_paint = () => { paint?.shut(); paint = null; draw_.hidden = false; for (const b of arrows()) b.hidden = false }
+    const start_paint = () => {
+      if (pic.tagName !== 'IMG' || paint) return
+      near(1)
+      draw_.hidden = true
+      for (const b of arrows()) b.hidden = true
+      const waiting = !!from.closest?.('.comp, .clips')
+      const oldName = all[at].alt || all[at].getAttribute?.('aria-label') || 'picture.png'
+      paint = painter(veil, pic, app, () => { paint = null; draw_.hidden = false; for (const b of arrows()) b.hidden = false }, { waiting, name: oldName, replace: blob => app.replace?.(from, blob, oldName) })
+    }
     const close = () => { stop_paint(); veil.classList.add('out'); setTimeout(() => veil.remove(), 260); from.isConnected && from.focus({ preventScroll: true, focusVisible: false }) }
     const name = Object.assign(document.createElement('div'), { className: 'name' })
     const x_ = tool('x', 'Close', close)
@@ -248,7 +257,12 @@ export function says(root, app) {
     x_.focus({ focusVisible: false })
     veil.onkeydown = ev => {
       ev.stopPropagation()
-      if (paint) { if (paint.key(ev)) ev.preventDefault(); return }
+      if (ev.key === 'Tab') { const n = [...veil.querySelectorAll('button, video')].filter(b => !b.hidden), i = n.indexOf(document.activeElement); n[(i + (ev.shiftKey ? n.length - 1 : 1)) % n.length].focus(); ev.preventDefault(); return }
+      if (paint) {
+        if (ev.key === 'Enter' && !document.activeElement?.closest?.('button')) { paint.shut(); ev.preventDefault(); return }
+        if (paint.key(ev)) ev.preventDefault()
+        return
+      }
       if (!ev.ctrlKey && !ev.metaKey && !ev.altKey && ev.key.toLowerCase() === 'd') { start_paint(); ev.preventDefault(); return }
       if (ev.key === 'Escape') close()
       else if (zoom > 1 && ev.key.startsWith('Arrow')) { x += { ArrowLeft: 80, ArrowRight: -80 }[ev.key] ?? 0; y += { ArrowUp: 80, ArrowDown: -80 }[ev.key] ?? 0; place() }
@@ -256,7 +270,6 @@ export function says(root, app) {
       else if (ev.key === 'ArrowRight') show(1)
       else if (ev.key === '+' || ev.key === '=') near(zoom * 1.5)
       else if (ev.key === '-') near(zoom / 1.5)
-      else if (ev.key === 'Tab') { const n = [...veil.querySelectorAll('button, video')], i = n.indexOf(document.activeElement); n[(i + (ev.shiftKey ? n.length - 1 : 1)) % n.length].focus() }
       else return
       ev.preventDefault()
     }

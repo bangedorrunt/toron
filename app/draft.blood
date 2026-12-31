@@ -72,7 +72,7 @@ fn Model.clips(m: Model, to: To, base: str) -> Vec<Node> {
         let (name, at) = spoken(files[i])
         let kept = at.split("/")
         let look = if files[i].starts_with("!") { el("img", "", []).with("src", "$base/files/${kept[kept.len() - 1]}").with("alt", "") } else { icon("file") }
-        out.push(el("div", "clip", [look, words("span", "cut", name), tool("x", "Without $name", .Unclip { to: to.clone(), i })]).keyed("clip ${files[i]}"))
+        out.push(el("div", "clip", [look, words("span", "cut", name), tool("x", "Without $name", .Unclip { to: to.clone(), i })]).with("data-clip", files[i].clone()).keyed("clip ${files[i]}"))
     }
     for c in m.fetching {
         if c.to != to { continue }
