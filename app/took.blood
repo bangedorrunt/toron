@@ -25,8 +25,8 @@ fn Model.takes_in(mut m: Model, room: str) {
 }
 
 /// An hour or a day in which something was taken, by the clocks you go by: which one, and what it is called.
-priv fn Model.stretch(m: Model, at: i64, hours: bool) -> i64 { let s = at / 1000 + m.clock.offset(at); s / (if hours { 3600 } else { 86_400 }) }
-priv fn Model.stretch_name(m: Model, slot: i64, hours: bool, whole: bool) -> str {
+pub fn Model.stretch(m: Model, at: i64, hours: bool) -> i64 { let s = at / 1000 + m.clock.offset(at); s / (if hours { 3600 } else { 86_400 }) }
+pub fn Model.stretch_name(m: Model, slot: i64, hours: bool, whole: bool) -> str {
     let day = if hours { slot / 24 } else { slot }
     let (_, month, d) = date_of(day)
     let date = "${MONTHS[month.to_u64() - 1]} $d"
@@ -39,14 +39,59 @@ priv fn Model.stretch_name(m: Model, slot: i64, hours: bool, whole: bool) -> str
 priv struct Share { name: str, harness: str = "", sum: core.Took }
 priv fn none() -> core.Took { core.Took { at: 0, ask: 0, harness: "", model: "" } }
 
+/// Whether a machine still has a `/took` answer on its way.
+priv fn Model.hub_pending(m: Model, label: str) -> bool {
+    for a in m.asked { if a.1 is .Spent(room) && m.room(room) is .Some(i) && m.rooms[i].hub == label { return true } }
+    false
+}
+
+/// What this machine's usage is doing now.
+priv fn Model.hub_status(m: Model, label: str) -> str {
+    let reached = if label == "" { true } else if m.hubs[0].state is .Some(s) { s.machines.any({ x => x.label == label.clone() && !x.off && !(x.stand is .No { .. }) }) } else { true }
+    if !reached || m.hubs[m.hub(label)].state is .None && !(m.hubs[0].state is .Some(s) && s.machines.any({ x => x.label == label.clone() })) { "Unavailable" }
+    else if m.hub_pending(label) { "Scanning…" } else { "Ready" }
+}
+
+/// Every machine, pinned ones first, and whose usage counts now.
+fn Model.took_machines(m: Model) -> Vec<str> {
+    let pins = m.machine_pins()
+    let out: Vec<str> = []
+    for h in pins { if m.hubs[m.hub(h.clone())].state is .Some(_) && !out.contains(h.clone()) && h != "" { out.push(h.clone()) } }
+    for h in m.hubs { if !out.contains(h.label.clone()) { out.push(h.label.clone()) } }
+    if out.is_empty() { out.push("") }
+    out
+}
+
+fn Model.took_hubs(m: Model) -> Vec<str> { [h.clone() for h in m.took_machines() if !m.took_off.contains(h.clone())] }
+
+/// The menu under the machine button: all machines, then every one with a tick and its state.
+pub fn machines_menu(m: Model) -> Node {
+    let all = m.took_machines()
+    let on = m.took_hubs()
+    let pins = m.machine_pins()
+    let rows: Vec<Node> = [pick("All machines", "", on.len() == all.len(), .TookAll)]
+    let (pinned, rest) = ([h.clone() for h in all if pins.contains(h.clone())], [h.clone() for h in all if !pins.contains(h.clone())])
+    for (k, group) in [(0u64, pinned.clone()), (1, rest)] {
+        if k == 1 && !pinned.is_empty() { rows.push(el("hr", "", [])) }
+        for label in group {
+            let status = m.hub_status(label.clone())
+            let kids: Vec<Node> = [text(m.machine(label.clone())), words("small", if status == "Unavailable" { "bad" } else { "mute" }, status)]
+            if on.contains(label.clone()) { kids.push(icon("check")) }
+            rows.push(el("div", "pick", [el("button", "grow", [text(m.machine(label.clone())), words("small", if status == "Unavailable" { "bad" } else { "mute" }, status), if on.contains(label.clone()) { icon("check") } else { text("") }]).when("click", .TookHub { label: label.clone(), on: !on.contains(label.clone()) }), tool("pin", if pins.contains(label.clone()) { "No longer on top" } else { "Keep this machine on top" }, .Put { spot: .Every, key: "machine_pin", value: std.text.join(if pins.contains(label.clone()) { [x.clone() for x in pins if x != label.clone()] } else { let a = pins.clone(); a.push(label.clone()); a }, ",") }, if pins.contains(label.clone()) { "on" } else { "" })]))
+        }
+    }
+    el("div", "menu", rows).with("role", "menu")
+}
+
 /// All that shows now, with whose it is.
 priv fn Model.taken(m: Model) -> Vec<(u64, core.Took)> {
     let hours = m.span() == 1
     let last = m.stretch(m.now, hours)
     let first = last - (if hours { 24 } else { m.span() }) + 1
     let off = m.unseen()
+    let hubs = m.took_hubs()
     let out: Vec<(u64, core.Took)> = []
-    for i in 0..m.rooms.len() { for t in m.rooms[i].took { if t.at == 0 || off.contains(t.harness) { continue }; let s = m.stretch(t.at, hours); if s >= first && s <= last { out.push((i, t.clone())) } } }
+    for i in 0..m.rooms.len() { if !hubs.contains(m.rooms[i].hub.clone()) { continue }; for t in m.rooms[i].took { if t.at == 0 || off.contains(t.harness) { continue }; let s = m.stretch(t.at, hours); if s >= first && s <= last { out.push((i, t.clone())) } } }
     out
 }
 
@@ -96,6 +141,14 @@ fn Model.took_page(m: Model) -> Vec<Node> {
         tool("rotate-cw", "Look again", .Go(.Settings { tab: "usage" }))
     ])]
     kids.push(limits_page(m.clone()))
+    // One button for all machines, one name, or how many; its menu holds each machine's state.
+    if m.hubs.len() > 1 {
+        let all = m.took_machines()
+        let on = m.took_hubs()
+        let label = if on.len() == all.len() { "All machines" } else if on.len() == 1 { m.machine(on[0].clone()) } else { "${on.len()} machines" }
+        let bad = on.any({ h => m.hub_status(h.clone()) == "Unavailable" })
+        kids.push(el("div", "btns", [el("button", "tab", [text(label), if bad { icon("circle-alert", "bad") } else { icon("chevron-down", "faint") }]).with("aria-haspopup", "menu").when("click", .Menu(.Machines))]))
+    }
     // Which harnesses count, where there is more than one.
     let kinds: Vec<str> = []
     for r in m.rooms { for t in r.took { if !kinds.contains(t.harness) { kinds.push(t.harness.clone()) } } }
@@ -140,6 +193,7 @@ fn Model.took_page(m: Model) -> Vec<Node> {
             el("span", "ends", side)
         } else { text("") }
     ]))
+    if m.took_hubs().any({ h => m.hub_status(h.clone()) != "Ready" }) { kids.push(words("p", "warn", "Totals are partial while machines scan.")) }
     kids.push(m.columns(all, first, last, only, inks))
     if sum.calls > 0 {
         let read = sum.fresh + sum.kept + sum.put

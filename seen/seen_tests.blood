@@ -661,6 +661,8 @@ test "files and changes: folders, words in all files, files as they look, remark
         b.press(if phone { named("Changes") } else { "[...document.querySelectorAll('.facts button, .aside button, button')].find(e => e.innerText.trim().startsWith('Changes'))" })?
         b.waits("document.querySelectorAll('.beside .diff').length > 1 && document.querySelector('.act.files')")?
         b.looks("changes", mut wrong)?
+        let folded = "document.querySelector('.beside .diff:not([open]) > summary')"
+        if (try b.is(folded)).ok() ?? false { b.press(folded)?; b.waits("document.querySelector('.beside .diff[open]')")? }
         b.press("document.querySelectorAll('.beside .diff .l[data-row]')[1]")?
         b.waits("document.querySelector('.remark textarea')?.placeholder.includes('about this line')")?
         if !phone {
@@ -1174,6 +1176,58 @@ test "a quick Ctrl+C leaves this thread, a tap of mod+e switches without the lis
     b.key(false, SHIFT)?
     b.key(false, CONTROL)?
     b.waits("document.querySelector('.page .top .name').innerText !== ${std.json.encode(back_before)} && !document.querySelector('.switcher')")?
+} }
+
+
+test "the parts of a thread row move by drag and by keys, and by menu on a phone" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    b.press(named("Settings"))?
+    b.waits("document.querySelector('.row-edit')")?
+    let top = "document.querySelector('.side .card .top-of')?.innerText || ''"
+    let before = b.measured("return $top")?
+    b.drags("[...document.querySelectorAll('[data-row-chip]')].find(e => e.innerText.includes('Project'))", 0, 70)?
+    b.waits("[...document.querySelectorAll('[data-row-lane=middle] [data-row-chip]')].some(e => e.innerText.includes('Project'))")?
+    assert b.measured("return $top")? != before
+    let _ = b.calm("document.querySelector('.row-edit')")?
+    let _ = b.js("location.reload()")?
+    b.waits("document.querySelector('.side .card .top-of')")?
+    assert b.measured("return document.querySelector('.side .card .top-of')?.innerText || ''")? != before
+    b.press(named("Settings"))?
+    b.waits("document.querySelector('.row-edit')")?
+    assert b.measured("return [...document.querySelectorAll('[data-row-lane=middle] [data-row-chip]')].some(e => e.innerText.includes('Project')) ? 'yes' : 'no'")? == "yes"
+    // Tab to a part, lift it with Space, move it down with the arrow, drop it with Space.
+    let _ = b.js("document.querySelector('[data-row-lane=top] [data-row-chip]').focus(); return 'yes'")?
+    let _ = b.calm("document.querySelector('.row-edit')")?
+    b.types(" \u{E017} ")?
+    b.waits("document.querySelector('[data-row-lane=middle] .chip.lifted') === null && [...document.querySelectorAll('[data-row-lane=middle] [data-row-chip]')].length > 1")?
+
+    let p = Browser.filled(PHONE.0, PHONE.1, true)?
+    defer { p.close() }
+    p.press(named("Settings"))?
+    p.press("[...document.querySelectorAll('.setnav .row')].find(e => e.innerText.includes('General'))")?
+    p.waits("document.querySelector('.row-edit')")?
+    let menu = "[...document.querySelectorAll('.chip-move')].find(e => e.closest('.chip')?.querySelector('[data-row-chip]')?.innerText.includes('Project'))"
+    assert p.measured("return $menu && getComputedStyle($menu).display !== 'none' ? 'yes' : 'no'")? == "yes"
+    let _ = p.js("const s = $menu; s.value = 'hidden'; s.dispatchEvent(new Event('input', { bubbles: true })); return 'yes'")?
+    p.waits("[...document.querySelectorAll('[data-row-lane=hidden] [data-row-chip]')].some(e => e.innerText.includes('Project'))")?
+} }
+
+
+test "Escape in a drag of a part of a thread row takes it back" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    b.press(named("Settings"))?
+    b.waits("document.querySelector('.row-edit')")?
+    let lanes = "return [...document.querySelectorAll('[data-row-lane]')].map(e => e.dataset.rowLane + ':' + [...e.querySelectorAll('[data-row-chip]')].map(c => c.innerText.trim()).join(',')).join('|')"
+    let before = b.measured(lanes)?
+    let project = "[data-row-lane=top] [data-row-chip]"
+    let (x, y) = b.reach(project)?
+    let (mx, my) = b.spot("[data-row-lane=middle]")?
+    b.acts(["{\"type\":\"pointerMove\",\"duration\":0,\"x\":$x,\"y\":$y}", "{\"type\":\"pointerDown\",\"button\":0}", "{\"type\":\"pointerMove\",\"duration\":80,\"x\":$mx,\"y\":$my}"])?
+    b.types("\u{E00C}")?
+    b.acts(["{\"type\":\"pointerUp\",\"button\":0}"])?
+    assert b.measured(lanes)? == before
 } }
 
 test "a colon skill works by keys on a fresh page, and keeps the words around it" { provide { std.sys.Host } {

@@ -1,0 +1,229 @@
+/// Where the parts of a thread row in the list stand, and how they read.
+namespace app
+
+const LANES: [(str, str); 4] = [("top", "Top"), ("middle", "Middle"), ("bottom", "Bottom"), ("hidden", "Hidden")]
+const ROW_ITEMS: [(str, str, str); 8] = [
+    ("title", "Thread title", "type"), ("project", "Project", "folder")
+    ("captain", "Captain", "user-round"), ("machine", "Machine", "laptop")
+    ("model", "Model", "cpu"), ("changes", "What it changed", "file-diff")
+    ("age", "When something last happened", "clock"), ("space", "Spacer", "move-horizontal")
+]
+
+@derive(Eq)
+pub struct RowToken { pub id: str, pub form: str = "", pub key: str = "" }
+@derive(Eq)
+pub struct RowLayout { pub top: Vec<RowToken>, pub middle: Vec<RowToken>, pub bottom: Vec<RowToken>, pub hidden: Vec<RowToken> }
+/// What a row shows, whether it is a real thread or the preview in settings.
+pub struct RowSample { pub hub: str, pub id: u64, pub project: str, pub captain: str, pub model: str, pub plus: u64, pub minus: u64, pub machine: str, pub age: str, pub title: str, pub pin: bool }
+
+pub fn RowLayout.lane(l: RowLayout, name: str) -> Vec<RowToken> {
+    match name { "top" => l.top.clone(), "middle" => l.middle.clone(), "bottom" => l.bottom.clone(), _ => l.hidden.clone() }
+}
+
+fn RowLayout.put(mut l: RowLayout, name: str, tokens: Vec<RowToken>) {
+    let tokens = tokens.clone()
+    match name { "top" => l.top = tokens, "middle" => l.middle = tokens, "bottom" => l.bottom = tokens, _ => l.hidden = tokens }
+}
+
+fn RowLayout.append(mut l: RowLayout, name: str, move tok: RowToken) {
+    let tokens = l.lane(name.clone())
+    tokens.push(move tok)
+    l.put(name, tokens)
+}
+
+fn row_forms(id: str) -> Vec<str> { match id { "project" => ["wide", "compact"], "title" => ["truncate", "wrap"], _ => [] } }
+fn row_name(id: str) -> str { for (k, name, _) in ROW_ITEMS { if k == id { return name.clone() } }; id.clone() }
+fn row_icon(id: str) -> str { for (k, _, picture) in ROW_ITEMS { if k == id { return picture.clone() } }; "grip-vertical" }
+fn row_form_name(form: str) -> str { match form { "compact" => "Icon only", "wrap" => "Wrap", _ => "Full" } }
+pub fn row_lane_name(lane: str) -> str { for (k, label) in LANES { if k == lane { return label.clone() } }; lane.clone() }
+
+pub fn row_default() -> RowLayout { row_parse("top:project|middle:title|bottom:captain,machine|hidden:model,changes,age") }
+pub fn Model.row_layout(m: Model) -> RowLayout { row_parse(m.pref("parts")) }
+
+/// Lanes with their parts as `top:project,age|middle:title|…`. What does not parse is the default.
+pub fn row_parse(raw: str) -> RowLayout {
+    let text = raw.trim()
+    let l = RowLayout { top: [], middle: [], bottom: [], hidden: [] }
+    let placed: Vec<str> = []
+    for part in text.split("|") {
+        // Only the first colon divides the lane from its parts; a later one names a form.
+        let colon = std.text.find(part, ":") ?? return row_default()
+        let lane = part[..colon].trim()
+        let rest = part[colon + 1..].trim()
+        if !LANES.any({ x => x.0 == lane.clone() }) { return row_default() }
+        let idx: u64 = 0
+        for value in if rest == "" { [] } else { rest.split(",").clone() } {
+            let tok = row_token_of(value.trim())
+            if tok.id == "" || (tok.id != "space" && placed.contains(tok.id.clone())) { return row_default() }
+            let key = if tok.id == "space" { "space-$idx" } else { tok.id.clone() }
+            idx += 1
+            if tok.id != "space" { placed.push(tok.id.clone()) }
+            let tok = RowToken { id: tok.id.clone(), form: tok.form.clone(), key }
+            if tok.id == "title" && lane == "hidden" { l.append("middle", move tok) } else { l.append(lane.clone(), move tok) }
+        }
+    }
+    if !placed.contains("title") { return row_default() }
+    for (id, _, _) in ROW_ITEMS { if id != "title" && id != "space" && !placed.contains(id.clone()) { return row_default() } }
+    row_renumber(l)
+}
+
+fn row_token_of(value: str) -> RowToken {
+    let pieces = value.split(":")
+    let id = pieces[0].clone()
+    let form = if pieces.len() > 1 && row_forms(id.clone()).contains(pieces[1].clone()) { pieces[1].clone() } else { "" }
+    if ROW_ITEMS.any({ x => x.0 == id.clone() }) { RowToken { id, form, key: "" } } else { RowToken { id: "", form: "", key: "" } }
+}
+
+pub fn row_encode(l: RowLayout) -> str {
+    let out: Vec<str> = []
+    for (lane, _) in LANES {
+        let parts = [if t.form != "" { "${t.id}:${t.form}" } else { t.id.clone() } for t in l.lane(lane.clone())]
+        out.push("$lane:${std.text.join(parts, ",")}")
+    }
+    std.text.join(out, "|")
+}
+
+fn row_renumber(move l: RowLayout) -> RowLayout {
+    let n: u64 = 0
+    for (lane, _) in LANES {
+        let out: Vec<RowToken> = []
+        for t in l.lane(lane.clone()) {
+            if t.id == "space" { out.push(RowToken { id: "space", key: "space-$n" }); n += 1 } else { out.push(t.clone()) }
+        }
+        l.put(lane.clone(), out)
+    }
+    l
+}
+
+pub fn row_has(l: RowLayout, id: str) -> bool {
+    for (lane, _) in LANES { if lane != "hidden" { for t in l.lane(lane.clone()) { if t.id == id { return true } } } }
+    false
+}
+
+pub fn row_find(l: RowLayout, key: str) -> Option<(str, u64, RowToken)> {
+    for (lane, _) in LANES {
+        let tokens = l.lane(lane.clone())
+        for i in 0..tokens.len() { if tokens[i].key == key { return .Some((lane.clone(), i, tokens[i].clone())) } }
+    }
+    .None
+}
+
+fn row_without(move l: RowLayout, key: str) -> RowLayout {
+    for (lane, _) in LANES { l.put(lane.clone(), [t.clone() for t in l.lane(lane.clone()) if t.key != key]) }
+    l
+}
+
+/// Move a token to `at` in `lane`. A spacer dropped into Hidden is taken out; the title cannot be hidden.
+pub fn row_move(l: RowLayout, key: str, lane: str, at: u64) -> (RowLayout, bool) {
+    let (from, old_at, tok) = row_find(l.clone(), key) ?? return (l.clone(), false)
+    if tok.id == "title" && lane == "hidden" && from != "hidden" || from == lane && at == old_at { return (l.clone(), false) }
+    let next = row_without(l.clone(), key)
+    if tok.id == "space" && lane == "hidden" { return (row_renumber(next), true) }
+    let list = next.lane(lane.clone())
+    let index = std.num.min(at, list.len())
+    let out: Vec<RowToken> = []
+    for i in 0..list.len() { if i == index { out.push(tok.clone()) }; out.push(list[i].clone()) }
+    if index >= list.len() { out.push(tok.clone()) }
+    next.put(lane.clone(), out)
+    (row_renumber(next), false)
+}
+
+pub fn row_form_set(move l: RowLayout, key: str, form: str) -> RowLayout {
+    let (lane, _, tok) = row_find(l.clone(), key) ?? return l.clone()
+    if !row_forms(tok.id.clone()).contains(form.clone()) { return l.clone() }
+    let tokens = [if t.key == key { RowToken { id: t.id.clone(), form: form.clone(), key: t.key.clone() } } else { t.clone() } for t in l.lane(lane.clone())]
+    l.put(lane, tokens)
+    l
+}
+
+pub fn row_space(l: RowLayout) -> (RowLayout, str) {
+    let count: u64 = 0
+    for (lane, _) in LANES { for t in l.lane(lane.clone()) { if t.id == "space" { count += 1 } } }
+    if count >= 6 { return (l.clone(), "") }
+    let (next, _) = row_move(l.clone(), "space-$count", "bottom", l.bottom.len())
+    (next, "space-$count")
+}
+
+/// One loop over the lanes, one `row_part`, used by the list and by the settings preview.
+pub fn row_body(m: Model, l: RowLayout, s: RowSample, stand: Node, unsent: Node) -> Vec<Node> {
+    let kids: Vec<Node> = []
+    for (lane, _) in LANES {
+        if lane == "hidden" { continue }
+        let row: Vec<Node> = []
+        for t in l.lane(lane.clone()) { row.push(row_part(m, t, s.clone())) }
+        if lane == "top" {
+            if s.pin { row.push(icon("pin")) }
+            row.push(stand.clone())
+        }
+        if !row.is_empty() { kids.push(el("div", if lane == "top" { "top-of" } else if lane == "middle" { "mid-of" } else { "below" }, row)) }
+        if lane == "middle" && unsent is .El(_) { kids.push(unsent.clone()) }
+    }
+    kids
+}
+
+fn row_part(m: Model, t: RowToken, s: RowSample) -> Node {
+    match t.id {
+        "title" => words("div", if t.form == "wrap" { "t wrap" } else { "t cut" }, s.title.clone())
+        "project" => if t.form == "compact" { el("span", "grow", [badge_of(m, s.hub.clone(), s.id, s.project.clone())]) } else { el("span", "grow cut", [badge_of(m, s.hub.clone(), s.id, s.project.clone()), words("span", "", s.project.clone())]) }
+        "age" => words("span", "num", s.age.clone())
+        "captain" => el("span", "grow", [face(s.captain.clone(), "s"), words("span", "cut", if s.captain == "" { "no captain any more" } else { s.captain.clone() })])
+        "model" => words("span", "cut faint", s.model.clone())
+        "changes" => if s.plus + s.minus > 0 { lines_of(s.plus, s.minus) } else { text("") }
+        "machine" => words("span", "cut", s.machine.clone())
+        _ => words("span", "grow", "")
+    }
+}
+
+fn preview_sample() -> RowSample {
+    RowSample { hub: "", id: 0, project: "Studio", captain: "Ada", model: "Opus", plus: 12, minus: 3, machine: "laptop", age: "5 min", title: "A thread in the list", pin: false }
+}
+
+/// The lanes and chips to arrange, above a preview drawn by the same `row_body` as the list.
+pub fn row_editor(m: Model) -> Node {
+    let l = m.row_layout()
+    let kids: Vec<Node> = [el("div", "row-preview", [words("span", "small mute", "Preview"), el("div", "card preview", row_body(m, l.clone(), preview_sample(), stood("ok", "circle-check", "Done"), text("")))])]
+    kids.push(el("div", "row-head", [
+        words("span", "small mute", "Layout · drag a part, or lift it with Space and use the arrow keys")
+        btn("Spacer", "sm", .RowAddSpace), btn("Reset", "sm", .RowReset)
+    ]))
+    for (lane, label) in LANES {
+        let tokens = l.lane(lane.clone())
+        let chips: Vec<Node> = []
+        for i in 0..tokens.len() { chips.push(row_chip(m, tokens[i].clone(), i, tokens.len(), lane.clone())) }
+        if chips.is_empty() { chips.push(words("span", "small mute", if lane == "hidden" { "Drop an item here to hide it." } else { "Empty" })) }
+        kids.push(el("div", "row-lane", [words("span", "row-lane-name", label), el("div", "row-lane-chips", chips)]).with("data-row-lane", lane.clone()).with("role", "group").with("aria-label", label))
+    }
+    el("div", "row-edit", kids)
+}
+
+fn row_chip(m: Model, tok: RowToken, at: u64, count: u64, lane: str) -> Node {
+    let key = tok.key.clone()
+    let name = row_name(tok.id.clone())
+    let on = m.row_at == key
+    let lifted = m.row_lift == key
+    let kids: Vec<Node> = [
+        el("button", if lifted { "chip-go on" } else { "chip-go" }, [icon(row_icon(tok.id.clone())), words("span", "", name)])
+            .with("data-row-chip", key.clone()).with("aria-label", "Move $name, ${at + 1} of $count")
+            .with("aria-pressed", if on { "true" } else { "false" })
+            .when("click", .RowPick { key: key.clone() })
+            .when("rowspace", .RowSpace { key: key.clone() })
+            .when("rowdrop", .RowDrop { key: key.clone(), drop: "" })
+    ]
+    if row_forms(tok.id.clone()).len() > 1 {
+        kids.push(el("button", "chip-form", [words("span", "", row_form_name(tok.form.clone())), icon("chevron-down")])
+            .with("aria-label", "Show $name as").when("click", .RowForm { key: key.clone() }))
+    }
+    // On a phone or a tablet, where dragging in a scrolled page is hard, this menu moves the part.
+    let acts: Vec<Node> = [words("option", "", "Move…").with("value", ""), words("option", "", "Earlier").with("value", "earlier"), words("option", "", "Later").with("value", "later")]
+    for (other, label) in LANES { if other != lane && !(other == "hidden" && tok.id == "title") { acts.push(words("option", "", "To $label").with("value", other.clone())) } }
+    for form in row_forms(tok.id.clone()) { acts.push(words("option", "", "Show as ${row_form_name(form.clone())}").with("value", "form:$form")) }
+    kids.push(.El(El { tag: "select", attrs: [("class", "chip-move"), ("aria-label", "Move $name")], on: [("input", .RowAct { key: key.clone(), what: "" })], kids: acts }))
+    el("div", "chip${if lifted { " lifted" } else if on { " on" } else { "" }}", kids).with("data-row-key", key)
+}
+
+/// What the polite line says when a part moves, or a spacer is taken out.
+pub fn row_say(m: Model, key: str, gone: bool, lane: str, at: u64, count: u64) -> str {
+    let name = match row_find(m.row_layout(), key) { .Some((_, _, tok)) => row_name(tok.id), .None => "Spacer" }
+    if gone { return "$name removed." }
+    "$name, ${row_lane_name(lane)}, ${at + 1} of $count"
+}

@@ -263,6 +263,15 @@ pub struct Model {
     file_page: Option<FilePage> = .None
     /// Find in a rendered Markdown file preview.
     file_find: Option<Within> = .None
+    /// Machines left out of usage for now, not kept.
+    pub took_off: Vec<str> = []
+    /// The match you are at in the settings search.
+    sift_at: u64 = 0
+    /// The part of a thread row chosen in the layout editor, and the one lifted by Space.
+    row_at: str = ""
+    row_lift: str = ""
+    /// The layout before lifting, to put back on Escape.
+    row_was: str = ""
     /// The file beside a thread, with its line, and files as commits left them, as far as you asked.
     sight: Sight = Sight {}
     texts: Vec<(str, str)> = []
@@ -646,7 +655,8 @@ fn Model.limits_put(mut m: Model, all: Vec<core.SubLimits>) {
         let key = core.limit_key(one.clone())
         let i: u64 = 0
         while i < had.len() && core.limit_key(had[i].clone()) != key { i += 1 }
-        if i < had.len() && had[i].at > one.at { out.push(had[i].clone()) } else { out.push(one.clone()) }
+        let failed = one.status == "probe_failed" && one.windows.is_empty() && i < had.len() && had[i].status == "ok" && !had[i].windows.is_empty()
+        if failed || i < had.len() && had[i].at > one.at { out.push(had[i].clone()) } else { out.push(one.clone()) }
     }
     let newest = 0i64
     for x in all { if x.at > newest { newest = x.at } }
@@ -1000,7 +1010,7 @@ priv fn Model.granted(mut m: Model, hub: str, wish: core.Wish, move done: core.D
 /// Goes to the machine called `label` and takes it in.
 fn Model.reach(mut m: Model, label: str) {
     m.send("reach/$label", .Some(""), .Any)
-    m.dialog = .Some(Dialog { kind: .On, hub: label.clone() })
+    m.uncover(.Dialog(Dialog { kind: .On, hub: label.clone() }))
 }
 
 /// Asks for a list of models once.

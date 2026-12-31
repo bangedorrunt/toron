@@ -1,0 +1,191 @@
+/// One property over made-up usage, read from what the page shows against a plain count.
+namespace app
+
+/// A made-up forty days of usage: two projects, three threads each with follow-ups,
+/// three models, two harnesses, and a clock with a summer-time change in the stretch.
+fn made_usage(mut t: std.Tape, move m: Model) -> (Model, Vec<(u64, core.Took)>) {
+    let now = 1_798_200_000_000
+    let base = t.pick(25).to_i64() - 11
+    let turn = (now - 20 * 86_400_000) / 1000
+    m.now = now
+    m.clock = flow.Zone { turns: [(turn, base * 3600), (turn + 86_400, (base + 1) * 3600)], first: base * 3600, tail: .None }
+    for who in ["1", "2"] {
+        let began = now - 40 * 86_400_000
+        let times = core.Times {}
+        assert m.feed("$who ${std.json.encode(core.Snapshot { by: "x", at: began, world: core.World.new(), raised: times.raised.clone(), ended: times.ended.clone() })}")
+        m.log(who.clone(), began, .Lead { seat: .None, post: core.Post { name: "ada", model: "claude:opus" } })
+        for a in 0..3 { m.log(who.clone(), began + 500, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .None, kind: .Reply { choices: [] }, text: "${who}/Thread $a", after: [] }) }
+        for a in 3..6 { m.log(who.clone(), began + 1000, .Ask { by: core.YOU, epoch: 0, parent: .Some(a - 3), to: .None, kind: .Reply { choices: [] }, text: "${who}/Follow $a", after: [] }) }
+    }
+    let all: Vec<(u64, core.Took)> = []
+    for i in 0..2u64 {
+        let took: Vec<core.Took> = []
+        for k in 0..18u64 {
+            let at = if k == 0 { now - (t.pick(86_400_000)).to_i64() } else { now - (t.pick(40 * 86_400_000)).to_i64() }
+            let models = ["a", "b", "c"]
+            let harnesses = ["claude", "opencode"]
+            let fresh = t.pick(7) * 1000
+            let kept = t.pick(7) * 1000
+            let put = t.pick(3) * 1000
+            let wrote = t.pick(3) * 1000
+            let one = core.Took {
+                at: at - at % core.QUARTER
+                ask: t.pick(m.rooms[i].world.asks.len())
+                harness: harnesses[t.pick(2)].clone()
+                model: models[t.pick(3)].clone()
+                calls: 1u64, fresh, kept, put, wrote
+                cost: (fresh + kept + put + wrote).to_f64() / 1_000_000.0 * (0.2 + t.pick(20).to_f64() / 10.0)
+                saved: kept.to_f64() / 10_000_000.0
+                saved_known: kept
+            }
+            took.push(one.clone())
+            all.push((i, one))
+        }
+        m.rooms[i].took = took
+    }
+    (m, all)
+}
+
+/// The number a row or a column shows, parsed from the words on the page.
+fn shown_number(text: str) -> f64 {
+    let s = text.trim().replace("$", "").replace(",", "").trim()
+    let clean = if s.ends_with("M") { "${std.text.replace((s[..s.len() - 1]).clone(), ".", "")}00000" } else if s.ends_with("k") { "${(s[..s.len() - 1]).clone()}000" } else { s.clone() }
+    std.num.parse_f64(clean) ?? 0.0
+}
+
+/// The hour or day the owner's own wall clock showed, counted without asking the page.
+fn usage_slot(m: Model, at: i64, hours: bool) -> i64 {
+    (at / 1000 + m.clock.offset(at)) / (if hours { 3600 } else { 86_400 })
+}
+
+fn took_sum_value(m: Model) -> f64 {
+    for e in view(m).all_of("took-sum") {
+        return shown_number((read_all(.El(e.clone())).split(" "))[0].clone())
+    }
+    0.0
+}
+
+fn list_values(m: Model, title: str) -> Vec<f64> {
+    let out: Vec<f64> = []
+    let els = walk_els(view(m))
+    let seen = false
+    for e in els.clone() {
+        if e.tag == "div" && (e.attr("class") ?? "") == "lab" && read_all(.El(e.clone())).trim() == title { seen = true }
+        else if seen && (e.attr("class") ?? "") == "lab" { break }
+        else if seen && " ${e.attr("class") ?? ""} ".contains(" took-row ") {
+            for k in e.kids {
+                if k is .El(c) && (c.attr("class") ?? "") == "took-n" {
+                    for n in c.kids { if n is .El(b) && (b.attr("class") ?? "") == "num" { out.push(shown_number(read_all(.El(b.clone())))) } }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Plain shares of the taken usage, in the order the page should show them.
+fn plain_groups(m: Model, take: Vec<(u64, core.Took)>, by: str, dollars: bool) -> Vec<f64> {
+    let keys: Vec<str> = []
+    let sums: Vec<f64> = []
+    for (i, x) in take.clone() {
+        let key = match by {
+            "model" => "${x.harness}:${x.model}"
+            "project" => "$i"
+            _ => { let root = if x.ask < m.rooms[i].world.asks.len() { m.rooms[i].world.root(x.ask) } else { x.ask }; "$i $root" }
+        }
+        let val = if dollars { x.cost } else { x.tokens().to_f64() }
+        let at: u64 = 0
+        while at < keys.len() && keys[at] != key { at += 1 }
+        if at < keys.len() { sums[at] += val } else { keys.push(key); sums.push(val) }
+    }
+    sums.sort()
+    let out: Vec<f64> = []
+    for i in 0..sums.len() { out.push(sums[sums.len() - 1 - i]) }
+    out
+}
+
+fn usage_near(a: f64, b: f64, dollars: bool) -> bool {
+    (a - b).abs() <= std.num.max(if dollars { 0.25 } else { 2.0 }, b / 20.0)
+}
+
+test "made-up usage adds up, sorts down, lands on the owner's day and shares the cache" {
+    verify.property(verify.TrialOptions { name: "made-up usage", trials: 20, shrink_replays: 400 }, { mut t =>
+        let m = some_said([("Make it fast", "Done")])?
+        assert m.feed("0 ${std.json.encode(state(["lantern", "quay"]))}")
+        let (m, all) = made_usage(mut t, m)
+        m.on(.Go(.Settings { tab: "usage" }))
+        for span in ["1", "7", "30", "90"] {
+            m.sets("took/days", span.clone())
+            for dollars in [true, false] {
+                m.sets("took/by", if dollars { "cost" } else { "tokens" })
+                for pressed in [false, true] {
+                    if pressed {
+                        let cols = view(m).all_of("tcol")
+                        let col = cols[t.pick(cols.len())].clone()
+                        for (name, msg) in col.on.clone() { if name == "click" { m.on(msg.clone()); break } }
+                    } else {
+                        let all_of_it = [e.on[0].1.clone() for e in view(m).all_of("btn") if read_all(.El(e.clone())).trim() == "All of it"]
+                        if !all_of_it.is_empty() { m.on(all_of_it[0].clone()) }
+                    }
+                    let hours = span == "1"
+                    let last = usage_slot(m, m.now, hours)
+                    let first = last - (if hours { 24 } else { std.text.parse_i64(span) ?? 30 }) + 1
+                    let take_all: Vec<(u64, core.Took)> = []
+                    for (i, x) in all.clone() {
+                        let slot = usage_slot(m, x.at, hours)
+                        if slot >= first && slot <= last { take_all.push((i, x.clone())) }
+                    }
+                    let only: Option<i64> = if m.column is .Some(c) && c >= first && c <= last { .Some(c) } else { .None }
+                    let take: Vec<(u64, core.Took)> = [x.clone() for x in take_all.clone() if only is .None || usage_slot(m, x.1.at, hours) == (only ?? 0)]
+                    let total_cost = 0.0
+                    let total_tokens = 0u64
+                    let kept = 0u64
+                    let read = 0u64
+                    for (_, x) in take.clone() {
+                        total_cost += x.cost
+                        total_tokens += x.tokens()
+                        kept += x.kept
+                        read += x.fresh + x.kept + x.put
+                    }
+                    let expect = if dollars { total_cost } else { total_tokens.to_f64() }
+                    let got = took_sum_value(m)
+                    if !usage_near(got, expect, dollars) { t.show("why", "total $span $dollars $pressed $got $expect"); return false }
+                    for (title, by) in [("Models", "model"), ("Projects", "project"), ("Threads", "thread")] {
+                        let values = list_values(m, title.clone())
+                        let plain = plain_groups(m, take.clone(), by.clone(), dollars)
+                        if values.len() != plain.len() { t.show("why", "rows $title $values $plain"); return false }
+                        for i in 0..plain.len() {
+                            if !usage_near(values[i], plain[i], dollars) { t.show("why", "share $title $span $dollars $pressed $values $plain"); return false }
+                        }
+                    }
+                    let total_all = 0.0
+                    for (_, x) in take_all.clone() { total_all += if dollars { x.cost } else { x.tokens().to_f64() } }
+                    let sum_cols = 0.0
+                    let col_words: Vec<str> = []
+                    for c in view(m).all_of("tcol") {
+                        let word = c.attr("aria-label") ?? ""
+                        col_words.push(word.clone())
+                        let at = (try std.text.rfind(word, ": ")).ok() ?? continue
+                        let day = word[..at].clone()
+                        let comma = (try std.text.find_from(word, ", ", at)).ok() ?? word.len()
+                        let val = if comma + 2 > word.len() { 0.0 } else { shown_number(((if dollars { (word[at + 2..comma]).clone() } else { (word[comma + 2..]).clone() }).split(" "))[0].clone()) }
+                        sum_cols += val
+                        let plain_day = 0.0
+                        for (_, x) in take_all.clone() {
+                            if m.stretch_name(usage_slot(m, x.at, hours), hours, true) == day { plain_day += if dollars { x.cost } else { x.tokens().to_f64() } }
+                        }
+                        if !usage_near(val, plain_day, dollars) { t.show("why", "col $span $dollars $pressed $day $val $plain_day"); return false }
+                    }
+                    if !usage_near(sum_cols, total_all, dollars) { t.show("why", "cols $span $dollars $pressed $sum_cols $total_all"); return false }
+                    let want = percent(kept.to_f64(), read.to_f64())
+                    if read > 0 && !read_all(view(m)).contains("$want Came from a cache") { t.show("why", "cache $want"); return false }
+                    for (_, x) in take_all.clone() {
+                        let day = m.stretch_name(usage_slot(m, x.at, hours), hours, true)
+                        if !col_words.any({ w => w.starts_with(day.clone()) }) { t.show("why", "day $day"); return false }
+                    }
+                }
+            }
+        }
+        true
+    })
+}

@@ -22,6 +22,8 @@ pub enum Kind {
     Later
     /// As many of these as you like, with a comma between.
     Many { all: Vec<(str, str)> }
+    /// The lanes and forms of a thread row in the list.
+    Rows
     Words { hint: str }
     Long { hint: str }
     /// A harness, its model and how hard that thinks; `none` is what it says without one.
@@ -36,9 +38,10 @@ const DYES: [(str, str); 7] = [("blue", "Blue"), ("violet", "Violet"), ("pink", 
 
 /// What holds until you say otherwise.
 fn preset(key: str) -> str {
+    if key == "parts" { return row_encode(row_default()) }
     match key {
         "look" => "auto", "theme" => "toron", "accent" => "blue", "glass" => "frosted", "contrast" => "no", "font" => "system", "ui" => "100", "size" => "15", "code_size" => "12", "width" => "normal", "motion" => "full", "rows" => "full", "effort" => "both"
-        "later" => "after 60,after 180,today 18:00,tomorrow 09:00,monday 09:00", "parts" => "project,captain,machine", "facts" => "machine,captain,crew,changes,mail,panes,servers,memory,time", "side" => "288", "bare" => "no", "tell" => "needs", "sound" => "off", "hours" => "auto", "night" => "", "dim" => "80", "order" => "needs", "land" => "end", "sure_away" => "no", "sure_stop" => "no", "sure_undo" => "yes", "editor" => "none"
+        "later" => "after 60,after 180,today 18:00,tomorrow 09:00,monday 09:00", "facts" => "machine,captain,crew,changes,mail,panes,servers,memory,time", "side" => "288", "bare" => "no", "tell" => "needs", "sound" => "off", "hours" => "auto", "night" => "", "dim" => "80", "order" => "needs", "land" => "end", "sure_away" => "no", "sure_stop" => "no", "sure_undo" => "yes", "editor" => "none"
         "enter" => "enter", "busy" => "now", "plan" => "no", "preview" => "yes", "code_wrap" => "no", "math" => "no", "writes" => "parts", "steps" => "folded", "thoughts" => "yes", "aloud" => "no", "speed" => "1"
         "diff" => "one", "diff_colors" => "green", "diff_wrap" => "no", "white" => "no", "files_open" => "yes", "tests_out" => "no", "comes_up" => "no"
         "first" => "no", "tidy" => "0", "resume" => "yes", "newer" => "yes", "clear" => "no", "less" => "no", "awake" => "no", "run" => "any", "pin" => "no", "proof" => "yes", "used_limits" => "no", "resize_pictures" => "yes"
@@ -54,7 +57,7 @@ fn prefs() -> Vec<Pref> {
         a("general", .Here, "sound", "Sound", "When something needs you, and when work is done if you are told of that. Not for the thread you look at", .Sound { all: [("off", "None"), ("soft", "Soft"), ("bell", "Bell"), ("wood", "Wood")] })
         a("general", .Here, "hours", "Hours", "", .Pick { all: [("auto", "As this machine"), ("12", "12 hours"), ("24", "24 hours")] })
         a("general", .Here, "order", "Order of threads", "What comes first in the list", .Pick { all: [("needs", "What needs me"), ("new", "The newest"), ("project", "By project"), ("mine", "My own")] })
-        a("general", .Here, "parts", "What a row in the list shows", "Beside the name of a thread and how it stands", .Many { all: [(k.clone(), v.clone()) for (k, v) in PARTS] })
+        a("general", .Here, "parts", "What a row in the list shows", "Beside the name of a thread and how it stands", .Rows)
         a("general", .Here, "facts", "What stands beside a thread", "On a wide screen, while nothing else is open there", .Many { all: [(k.clone(), v.clone()) for (k, v) in FACTS] })
         a("general", .Here, "later", "When a thread you put off comes back", "The times in its menu, the soonest first. A weekday is the next one after today", .Later)
         a("general", .Here, "land", "Open a thread at", "Where it stands when you come to it", .Pick { all: [("end", "Its end"), ("mine", "My last words")] })
@@ -216,7 +219,10 @@ priv fn paint_rows(m: Model, key: str, night: bool) -> Node {
 pub enum Spot { Here, Every, Hub { hub: str }, Project { room: str } }
 
 /// A setting with what sets it.
-fn pref_row(m: Model, p: Pref, spot: Spot) -> Node {
+fn pref_row(m: Model, p: Pref, spot: Spot) -> Node { pref_row_to(m, p, spot, .None) }
+
+/// A setting with what sets it; `open` lets the name in search results go to the setting.
+fn pref_row_to(m: Model, p: Pref, spot: Spot, open: Option<(str, str)>) -> Node {
     let own: Option<str> = match spot {
         .Here => m.own(p.key)
         .Every => m.there("", 0, p.key)
@@ -232,10 +238,14 @@ fn pref_row(m: Model, p: Pref, spot: Spot) -> Node {
     // The other machines may have it otherwise: they came later, or were out of reach when it was set.
     let apart: Vec<str> = if spot is .Every { [m.machine(h.label) for h in m.hubs if h.state is .Some(_) && m.there(h.label, 0, p.key) != own] } else { [] }
     if !apart.is_empty() { name.push(btn("The same everywhere", "sm", if own is .Some(v) { Msg.Put { spot: .Every, key: p.key.clone(), value: v } } else { Msg.Unset { spot: .Every, key: p.key.clone() } }).with("title", "${p.name}: as on ${m.machine("")}, on every machine")) }
-    let kids: Vec<Node> = [el("span", "grow", [el("span", "named", name), if apart.is_empty() { text("") } else { words("small", "warn", "Set differently on ${std.text.join(apart, " and ")}") }, words("small", "", if inherits && !yours { if p.about == "" { "As for every project" } else { "${p.about}. As for every project" } } else { p.about })])]
+    let named = match open {
+        .Some((tab, target)) => el("span", "named", name).when("click", .SiftOpen { tab: tab.clone(), target: target.clone() }),
+        .None => el("span", "named", name),
+    }
+    let kids: Vec<Node> = [el("span", "grow", [named, if apart.is_empty() { text("") } else { words("small", "warn", "Set differently on ${std.text.join(apart, " and ")}") }, words("small", "", if inherits && !yours { if p.about == "" { "As for every project" } else { "${p.about}. As for every project" } } else { p.about })])]
     let wide = p.kind is .Long { .. } | .Words { .. } | .Runs { .. } | .Crew { .. } | .Later | .Many { .. } | .Paint { .. } | .Theme
     kids.push(control(m, p, spot, now))
-    el("div", if wide { "set tall" } else { "set" }, kids).keyed("set ${p.key}")
+    el("div", if wide { "set tall" } else { "set" }, kids).with("data-target", p.key.clone()).keyed("set ${p.key}")
 }
 
 /// How the value `now` of a setting is changed.
@@ -276,6 +286,7 @@ priv fn control(m: Model, p: Pref, spot: Spot, now: str) -> Node {
         }
         .Sound(all) => el("span", "slide pills", [words("button", if value == now { "tab on" } else { "tab" }, what).with("data-tries", value).with("aria-pressed", if value == now { "true" } else { "false" }).when("click", .Put { spot: spot.clone(), key: p.key.clone(), value: value.clone() }) for (value, what) in all]).with("role", "group").with("aria-label", p.name)
         .Later => later_rows(m)
+        .Rows => row_editor(m)
         .Many(all) => {
             let kids: Vec<Node> = []
             let on: Vec<str> = [x.clone() for x in now.split(",") if x != ""]

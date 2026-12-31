@@ -256,6 +256,7 @@ priv fn menu_of(m: Model, what: Menu) -> Node {
             for (name, line) in r.acts(m) { rows.push(pick(name, line, false, .Act { room: room.clone(), name: name.clone() })) }
             rows.push(pick("Change this list", "", false, .Go(.Settings { tab: "project", room: room.clone() })))
         }
+        .Machines => { return machines_menu(m) }
         .Thread => if m.subject() is .Some(p) { for d in m.deeds(p) { rows.push(pick(d.name, d.about, false, d.msg.clone(), d.hint)) } }
     }
     let shown: Vec<Node> = []
