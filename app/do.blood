@@ -27,7 +27,7 @@ pub enum Msg {
     Unstash { to: To, i: u64 }
     Unput { i: u64 }
     /// Says what waits its turn in other words, or leaves it as it is.
-    Reword { room: str, ask: u64 }
+    Reword { room: str, ask: u64, words: str = "" }
     Asis
     /// Says the first that waits at once.
     First
@@ -49,7 +49,7 @@ pub enum Msg {
     Plan
     /// Lets a plan start.
     Start { room: str, ask: u64 }
-    Drop { room: str, ask: u64 }
+    Drop { room: str, ask: u64, words: str = "" }
     /// Has what landed for it taken out again.
     Undo { room: str, ask: u64 }
     /// Begins a routine from what is known of it.
@@ -77,7 +77,7 @@ pub enum Msg {
     /// Wake an agent that hit a limit, before or after its reset opens.
     Uncap { room: str, seats: Vec<u64> }
     /// Move one waiting message of yours right after another, or before all that wait.
-    Reorder { room: str, ask: u64, after: Vec<u64> }
+    Reorder { room: str, ask: u64, after: Vec<u64>, words: str = "" }
     /// Hold this one seat past its limit, without changing the project's setting.
     CapSeat { room: str, seats: Vec<u64>, until: i64, why: str }
     /// Sends one away that has nothing to do.
@@ -185,7 +185,7 @@ pub enum Msg {
     /// The other of the two ways to send while somebody works.
     Other { to: To }
     /// Has waiting words reach their captain at once after all.
-    Now { room: str, ask: u64 }
+    Now { room: str, ask: u64, words: str = "" }
     /// Lets a note of the app at `hub` go.
     LetGo { hub: str, key: str }
     /// Notes on a thread: `name`, `pin`, `later`; nothing takes it away. And as if you had not seen it.
@@ -550,7 +550,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Unput(i) => { if i < m.kept.aside.len() { let _ = try m.kept.aside.remove(i) }; if m.kept.aside.is_empty() { m.menu = .None } }
         .Reword { room, ask } => m.rewords(room, ask)
         .Asis => {
-            if m.edits.clone() is .Some((room, ask)) {
+            if m.edits.clone() is .Some((room, ask, _)) {
                 let was_to = To.Waits { room: room.clone(), ask }
                 let was = m.room_of(room).world.asks[ask].text.clone()
                 let typed = m.whole(was_to.clone())
@@ -603,21 +603,21 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         }
         .Send(to) => m.send_words(to, m.pref("busy") == "next")
         .Other(to) => m.send_words(to, m.pref("busy") != "next")
-        .Now { room, ask } => {
+        .Now { room, ask, words } => {
             let r = m.room_of(room).to_owned()
             let text = r.world.asks[ask].text.clone()
             let last = r.world.asks[ask].after[0]
-            m.tell_all(room, [
+            m.tell_all_words(room, [
                 .Drop { by: core.YOU, epoch: 0, ask, why: "said at once instead" }
                 .Ask { by: core.YOU, epoch: 0, parent: .Some(last), to: r.world.asks[last].to, kind: .Reply { choices: [] }, text, after: [] }
-            ])
+            ], words)
         }
         .Stash(to) => m.puts_by(to)
         .Say { room, ask, text } => m.tell(room, .Answer { by: core.YOU, epoch: 0, ask, ok: true, text })
         .Fine { room, ask } => m.tell(room, .Answer { by: core.YOU, epoch: 0, ask, ok: true, text: "You said yes." })
         .Plan => m.plan = !m.plan
         .Start { room, ask } => m.tell(room, .Go { ask })
-        .Drop { room, ask } => m.tell(room, .Drop { by: core.YOU, epoch: 0, ask, why: "you took it back" })
+        .Drop { room, ask, words } => m.tell_words(room, .Drop { by: core.YOU, epoch: 0, ask, why: "you took it back" }, words)
         .Undo { room, ask } if m.yes("sure_undo") && !m.sure => m.ask(.Sure { title: "Undo this on main?", about: "A new piece of work takes it out again. What came after it stays.", yes: "Undo it", does: .Back { room, ask } }, "", false)
         .Undo { room, ask } => { m.menu = .None; if m.room_of(room).world.undo(ask) is .Some(x) { m.tell(room, x) } }
         .Sketch { room, to, when, words } => { m.go(.Routine { room, id: .None }); m.sketch(to, when, words) }
@@ -658,7 +658,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
                 else { m.tell(room, .Uncap(s)) }
             }
         }
-        .Reorder { room, ask, after } => { m.hands("move"); m.tell(room, .Ask { by: core.YOU, epoch: 0, parent: .Some(ask), to: .None, kind: .Note, text: "", after }) }
+        .Reorder { room, ask, after, words } => { m.hands("move"); m.tell_words(room, .Ask { by: core.YOU, epoch: 0, parent: .Some(ask), to: .None, kind: .Note, text: "", after }, words) }
         .CapSeat { room, seats, until, why } => {
             m.menu = .None
             let r = m.room_of(room).to_owned()
@@ -991,8 +991,13 @@ fn Model.send_words(mut m: Model, to: To, turn: bool) {
         .Answer { ask, .. } => .Answer { by: you, epoch: 0, ask, ok: true, text }
         // It may have begun by now: then this comes after it.
         .Waits { ask, .. } => {
-            m.edits = .None
-            if !r.world.open(ask) || r.world.may_start(ask) { let t = r.thread(ask) ?? return; m.adds(.Thread { room: room.clone(), ask: t[0] }, m.draft(to), m.files_to(to)); m.clears(to); return }
+            if !r.world.open(ask) || r.world.may_start(ask) {
+                m.edits = .None
+                let t = r.thread(ask) ?? return
+                m.adds(.Thread { room: room.clone(), ask: t[0] }, m.draft(to), m.files_to(to))
+                m.clears(to)
+                return
+            }
             .Ask { by: core.YOU, epoch: 0, parent: .Some(ask), to: .None, kind: .Note, text, after: [] }
         }
         .Seat { seat, .. } => .Ask { by: you, epoch: 0, parent: .None, to: .Some(seat), kind: .Note, text, after: [] }
@@ -1004,9 +1009,17 @@ fn Model.send_words(mut m: Model, to: To, turn: bool) {
             .Ask { by: you, epoch: 0, parent: .None, to: r.world.asks[p.asks[0]].to, kind: .Note, text: "${r.place_of(program, row, last)}: $text", after: [] }
         }
     }
-    m.clears(to)
-    if to is .New { m.plan = m.yes("plan") }
-    m.say(room, x, to, was)
+    if to is .Waits { .. } {
+        let words = match (m.edits.clone(), to.clone()) {
+            (.Some((e_room, e_ask, hash)), .Waits { room: w_room, ask: w_ask }) if e_room == w_room && e_ask == w_ask => hash
+            _ => ""
+        }
+        m.say_words(room, x, to, was, words)
+    } else {
+        m.clears(to)
+        if to is .New { m.plan = m.yes("plan") }
+        m.say(room, x, to, was)
+    }
 }
 
 /// Opens a dialog, and asks for what it shows.

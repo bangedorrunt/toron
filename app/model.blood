@@ -277,7 +277,7 @@ pub struct Model {
     fetching: Vec<Coming> = []
     later: Option<(To, bool)> = .None
     /// What you said and what waits its turn that you say in other words now.
-    edits: Option<(str, u64)> = .None
+    edits: Option<(str, u64, str)> = .None
     /// What did not work, in words.
     pub word: str = ""
     /// What you just did to a thread, while it can be taken back.
@@ -773,14 +773,18 @@ fn Model.send(mut m: Model, path: str, body: Option<str>, move about: About) {
 }
 
 fn Model.tell(mut m: Model, room: str, x: core.In) { m.send("${m.room_of(room).base()}/tell", .Some(std.json.encode(x)), .Any) }
+/// The same, carrying which waiting words the page saw, so the daemon can refuse if they moved.
+fn Model.tell_words(mut m: Model, room: str, x: core.In, words: str) { m.send("${m.room_of(room).base()}/tell${if words == "" { "" } else { "?words=$words" }}", .Some(std.json.encode(x)), .Any) }
 /// All of it happens or nothing.
 fn Model.tell_all(mut m: Model, room: str, xs: Vec<core.In>) { m.send("${m.room_of(room).base()}/tell", .Some(std.json.encode(xs)), .Any) }
+fn Model.tell_all_words(mut m: Model, room: str, xs: Vec<core.In>, words: str) { m.send("${m.room_of(room).base()}/tell${if words == "" { "" } else { "?words=$words" }}", .Some(std.json.encode(xs)), .Any) }
 
 /// The same with words that must not get lost.
-fn Model.say(mut m: Model, room: str, x: core.In, to: To, text: str) {
+fn Model.say(mut m: Model, room: str, x: core.In, to: To, text: str) { m.say_words(room, x, to, text, "") }
+fn Model.say_words(mut m: Model, room: str, x: core.In, to: To, text: str, words: str) {
     let body = std.json.encode(x)
     // Two windows that say something at the same moment say different things, or it is the same word twice.
-    m.kept.out.push(Sent { once: "${m.now}-${m.next}-${core.short_hash(std.bytes.of_str(body))}", path: "${m.room_of(room).base()}/tell", body, to: to.clone(), text: text.clone(), at: m.now })
+    m.kept.out.push(Sent { once: "${m.now}-${m.next}-${core.short_hash(std.bytes.of_str(body))}", path: "${m.room_of(room).base()}/tell${if words == "" { "" } else { "?words=$words" }}", body, to: to.clone(), text: text.clone(), at: m.now })
     m.sends()
 }
 
@@ -803,7 +807,8 @@ fn Model.under_way(m: Model, once: str) -> bool { m.asked.any({ x => x.1 is .Wor
 fn Model.at_it(m: Model, s: Sent) -> bool { s.tried != 0 && m.now - s.tried < 30_000 }
 /// Whether the project it is for is in toron no more.
 fn Model.gone(m: Model, s: Sent) -> bool {
-    if m.hubs[0].state is .None || m.hubs[0].old || m.rooms.any({ r => "${r.base()}/tell" == s.path }) { return false }
+    let at = std.text.find(s.path, "?") ?? s.path.len()
+    if m.hubs[0].state is .None || m.hubs[0].old || m.rooms.any({ r => "${r.base()}/tell" == s.path[..at] }) { return false }
     let parts = s.path.split("/")
     let label = if parts[0] == "m" { parts[1].clone() } else { "" }
     // A machine that nothing is known of may have it still.
@@ -860,7 +865,16 @@ pub fn Model.reply(mut m: Model, id: u64, ok: bool, text: str) {
         if !ok && text == "" { m.kept.out[i].late = true; m.kept.out[i].tried = 0; m.coming_thread = .None; return }
         let s = m.kept.out[i].clone()
         let _ = try m.kept.out.remove(i)
-        if !ok { m.word = text.clone(); m.words_back(s) } else if text == "kept" { m.word = "It gets there as soon as that machine can be reached." }
+        if !ok {
+            m.word = text.clone()
+            m.words_back(s)
+        } else {
+            if s.to.clone() is .Waits { room, ask } {
+                if m.edits.clone() is .Some((e_room, e_ask, _)) && e_room == room && e_ask == ask { m.edits = .None }
+                m.clears(s.to.clone())
+            }
+            if text == "kept" { m.word = "It gets there as soon as that machine can be reached." }
+        }
         m.sends()
         return
     }

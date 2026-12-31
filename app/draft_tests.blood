@@ -127,7 +127,7 @@ test "what waits its turn is changed in place, and what began meanwhile is not" 
     assert m.says("It has begun by now")
     m.on(.Draft { to: TALK, text: "" })
     m.out = []
-    m.on(.Send(to))
+    m.on(.Send(to.clone()))
     assert m.w().asks[1].text == "Then something else" && m.goes_out().is_empty() && m.draft(TALK) == "Too late"
 }
 
@@ -232,4 +232,25 @@ test "one level more or less thinking by a key, from its own choice on, and neve
     m.sent(4000)?
     assert m.w().seats[1].model == "claude:opus#low"
     assert m.key("mod+shift+<") is .None && m.key("mod+shift+>") is .Some(_)
+}
+
+test "when the order changes while the dialog is open, the save is refused and what you typed stays" {
+    let m = started("Say hello")?
+    let epoch = m.wakes(1)
+    for n in ["Then this", "And that"] { m.on(.Draft { to: TALK, text: n.clone() }); m.on(.Other(TALK)); m.sent(3000)? }
+    m.on(.Reword { room: "1", ask: 1 })
+    let to = To.Waits { room: "1", ask: 1 }
+    assert m.draft(to) == "Then this"
+    let opened = core.short_hash(std.bytes.of_str("Then this"))
+    // Another page moves these words while the dialog is open.
+    m.log("1", 3400, .Ask { by: core.YOU, epoch: 0, parent: .Some(1), to: .None, kind: .Note, text: "", after: [2] })
+    assert m.w().asks[1].text == "And that" && m.w().asks[2].text == "Then this"
+    m.on(.Draft { to: to.clone(), text: "Then something else" })
+    m.out = []
+    m.on(.Send(to.clone()))
+    assert m.out.len() == 1 && m.out[0].path.contains("?words=$opened")
+    let id = m.out[0].id
+    m.reply(id, false, "The order changed just now. Look again.")
+    assert m.word == "The order changed just now. Look again."
+    assert m.draft(to) == "Then something else" && m.edits is .Some(_)
 }

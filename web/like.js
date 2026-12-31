@@ -87,10 +87,33 @@ export function likes(root, app, tell) {
     window(to) { open(location.pathname + to, '_blank') },
     go(to) { location.href = to },
   }
+  // A move swaps the words between rows: keep the same button with the words, or the other arrow
+  // when the words reach the end of the queue.
+  let moving = null
+  root.addEventListener('click', ev => {
+    const b = ev.target.closest?.('button')
+    const label = b?.getAttribute('aria-label')
+    if (b && (label === 'Move up' || label === 'Move down')) {
+      const row = b.closest('[data-name]')
+      moving = { label, row: row?.getAttribute('data-name'), text: row?.querySelector('.md')?.textContent ?? '' }
+    }
+  }, true)
+  function follow_words() {
+    if (!moving) return
+    const rows = [...root.querySelectorAll('.msg[data-name]')]
+    const target = rows.find(n => n.querySelector('.md')?.textContent === moving.text && n.getAttribute('data-name') !== moving.row)
+    if (!target) return
+    const label = moving.label === 'Move up' ? 'Move down' : 'Move up'
+    const next = [...target.querySelectorAll('button')].find(n => n.getAttribute('aria-label') === moving.label)
+      ?? [...target.querySelectorAll('button')].find(n => n.getAttribute('aria-label') === label)
+    moving = null
+    next?.focus({ preventScroll: true })
+  }
   let did = root.dataset.hand ?? ''
   const then = app.drawn
   app.drawn = () => {
     then()
+    follow_words()
     const now = root.dataset.hand ?? ''
     if (now === did) return
     did = now

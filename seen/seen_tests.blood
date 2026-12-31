@@ -953,3 +953,35 @@ test "what is left of your subscriptions stands plainly on a desk and a phone" {
     }
 } }
 
+
+test "four waiting words move with their picture, fold and unfold, and take back the right one" { provide { std.sys.Host } {
+    let wrong: Vec<str> = []
+    for phone in [false, true] {
+        let b = Browser.filled(if phone { PHONE.0 } else { DESK.0 }, if phone { PHONE.1 } else { DESK.1 }, phone)?
+        defer b.close()
+        b.opens("Limit public search")?
+        // Four words waiting behind an open ask in this thread, one with a picture.
+        let added = b.js("const world = async () => JSON.parse((await fetch('p/1/world')).text()); const w = await world(); let prev = w.asks.findIndex(a => a.to === 1 && a.end === 'Open'); if (prev < 0) prev = w.asks.length - 1; const ids = []; for (const t of ['First wait', 'Second wait ![shot](shot.png)', 'Third wait', 'Fourth wait']) { const r = await fetch('p/1/tell', { method: 'POST', body: JSON.stringify({ Ask: { by: 0, epoch: 0, parent: null, to: 1, kind: { Reply: { choices: [] } }, text: t, after: [prev], plan: false } }) }); if (r.status !== 200) return 'REFUSED ' + r.status; prev = (await world()).asks.length - 1; ids.push(prev) } return ids.join(',')")?
+        assert !added.contains("REFUSED") && added.split(",").len() == 4
+        b.waits("[...document.querySelectorAll('button')].some(e => e.innerText.includes('Show all 4 queued'))")?
+        b.press("[...document.querySelectorAll('button')].find(e => e.innerText.includes('Show all 4 queued'))")?
+        b.waits("document.querySelectorAll('.bubble.waits').length === 4")?
+        // Tab to "Move up" on the last of four, press Enter three times: focus stays with the words.
+        assert b.js("const all = [...document.querySelectorAll('button')].filter(e => e.getAttribute('aria-label') === 'Move up'); all[all.length - 1].focus(); return document.activeElement === all[all.length - 1]")? == "true"
+        b.key_for("\u{E007}", 80)?
+        std.time.sleep(std.time.millis(250))
+        b.key_for("\u{E007}", 80)?
+        std.time.sleep(std.time.millis(250))
+        b.key_for("\u{E007}", 80)?
+        std.time.sleep(std.time.millis(400))
+        let focused = b.js("const a = document.activeElement; return (a?.getAttribute('aria-label') ?? '') + ' ' + (a?.closest('[aria-posinset]')?.getAttribute('aria-posinset') ?? '')")?
+        assert focused == "Move up 1"
+        // The picture went with its words into the first row.
+        assert b.js("document.querySelector('[aria-posinset=\"1\"]')?.innerText.includes('Second wait')")? == "true"
+        // Taking back the first row takes the words that stand there now.
+        b.press("[...document.querySelectorAll('[aria-posinset=\"1\"] button')].find(e => e.innerText.trim() === 'Take it back')")?
+        b.waits("!document.querySelector('.bubble.waits')?.innerText.includes('Second wait')")?
+        b.looks(if phone { "queue-phone" } else { "queue-desk" }, mut wrong)?
+    }
+    assert wrong.is_empty()
+} }

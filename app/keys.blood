@@ -156,7 +156,7 @@ fn Model.does(m: Model, id: str, who: (str, u64)) -> Option<Msg> {
                 "up" => .Some(.Shift(-1))
                 "down" => .Some(.Shift(1))
                 "first" => if r.lined(t).is_empty() { .None } else { .Some(.First) }
-                "reword" => { let all = r.lined(t); if all.is_empty() { .None } else { .Some(.Reword { room: room.clone(), ask: all[all.len() - 1] }) } }
+                "reword" => { let all = r.lined(t); if all.is_empty() { .None } else { let a = all[all.len() - 1]; .Some(.Reword { room: room.clone(), ask: a, words: core.short_hash(std.bytes.of_str(r.text_of(a))) }) } }
                 "stop" => if how is .Work { .Some(.Stop { room: room.clone(), seats: r.seats_of(t) }) } else { .None }
                 _ => .None
             }

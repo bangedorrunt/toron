@@ -292,9 +292,10 @@ priv fn said_by_you(m: Model, r: Room, t: Vec<u64>, a: u64, pos: u64, total: u64
     if w.open(a) && w.asks[a].parent is .None && !w.asks[a].after.is_empty() && w.open(w.asks[a].after[0]) {
         let live = el("span", "aloud-only", [words("span", "", "$total queued")]).with("role", "status").with("aria-live", "polite")
         let waiting = r.waiting(t)
-        let up = if pos > 1 { btn("Move up", "sm ghost", .Reorder { room: r.who.clone(), ask: a, after: if pos > 2 { [waiting[pos - 3]] } else { [] } }) } else { text("") }
-        let down = if pos < total && pos < waiting.len() { btn("Move down", "sm ghost", .Reorder { room: r.who.clone(), ask: a, after: [waiting[pos]] }) } else { text("") }
-        return el("div", "msg", [el("div", "say", [html("div", "md bubble waits", r.text_of(a)), if pos == 1 { live } else { text("") }]), el("div", "when", [icon("clock"), text("Waits its turn"), up, down, btn("Say it now", "sm ghost", .Now { room: r.who.clone(), ask: a }), btn("Change it", "sm ghost", .Reword { room: r.who.clone(), ask: a }), btn("Take it back", "sm ghost", .Drop { room: r.who.clone(), ask: a })])])
+        let words = core.short_hash(std.bytes.of_str(r.text_of(a)))
+        let up = if pos > 1 { tool("chevron-up", "Move up", .Reorder { room: r.who.clone(), ask: a, after: if pos > 2 { [waiting[pos - 3]] } else { [] }, words: words.clone() }, "sm ghost") } else { text("") }
+        let down = if pos < total && pos < waiting.len() { tool("chevron-down", "Move down", .Reorder { room: r.who.clone(), ask: a, after: [waiting[pos]], words: words.clone() }, "sm ghost") } else { text("") }
+        return el("div", "msg", [el("div", "say", [html("div", "md bubble waits", r.text_of(a)), if pos == 1 { live } else { text("") }]), el("div", "when", [icon("clock"), text("Waits its turn"), up, down, btn("Say it now", "sm ghost", .Now { room: r.who.clone(), ask: a, words: words.clone() }), btn("Change it", "sm ghost", .Reword { room: r.who.clone(), ask: a, words: words.clone() }), btn("Take it back", "sm ghost", .Drop { room: r.who.clone(), ask: a, words: words.clone() })])])
             .with("data-name", "ask $a").with("role", "listitem").with("aria-posinset", "$pos").with("aria-setsize", "$total").with("aria-label", "Queued message $pos of $total, not sent")
     }
     let said = w.asks[a].text

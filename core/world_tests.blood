@@ -1359,3 +1359,48 @@ test "a move takes the words out and puts them back behind, in any thread and up
         }
     }
 }
+
+/// Law: after any mix of moves, take-backs, changes and say-nows from two pages, of which one is any
+/// number of events behind, every text you did not take back yourself is there exactly once. An act
+/// from the page behind carries the hash of the words it saw, and is refused when those words have
+/// moved; a refused act changes nothing at all.
+test "two pages, one any number of events behind, never lose a word they did not take back" {
+    let moves: Vec<In> = [
+        .Ask { by: YOU, epoch: 0, parent: .Some(2), to: .None, kind: .Note, text: "", after: [4] }
+        .Ask { by: YOU, epoch: 0, parent: .Some(4), to: .None, kind: .Note, text: "New words", after: [] }
+        .Ask { by: YOU, epoch: 0, parent: .Some(6), to: .None, kind: .Note, text: "", after: [2] }
+        .Drop { by: YOU, epoch: 0, ask: 4, why: "you took it back" }
+    ]
+    let ahead = two_threads(3)
+    for x in moves { assert ahead.step(x.clone()) == .None }
+    for behind in 0..=4 {
+        let page = two_threads(3)
+        for k in 0..moves.len() - behind { assert page.step(moves[k].clone()) == .None }
+        let words = [page.asks[2].text.clone(), page.asks[4].text.clone(), page.asks[6].text.clone()]
+        for ask in [2u64, 4, 6] {
+            let hash = short_hash(std.bytes.of_str(page.asks[ask].text))
+            let others = [x for x in [2u64, 4, 6] if x != ask]
+            let acts: Vec<In> = [
+                .Drop { by: YOU, epoch: 0, ask, why: "you took it back" }
+                .Go(ask)
+                .Ask { by: YOU, epoch: 0, parent: .Some(ask), to: .None, kind: .Note, text: "Changed words", after: [] }
+                .Ask { by: YOU, epoch: 0, parent: .Some(ask), to: .None, kind: .Note, text: "", after: [others[0]] }
+            ]
+            for x in acts {
+                let next = ahead.clone()
+                let same = short_hash(std.bytes.of_str(ahead.asks[ask].text)) == hash
+                let got = if same { next.step(x.clone()) } else { Option<No>.Some(.NotNow) }
+                if !same { assert got is .Some(_) && next == ahead }
+                for t in words {
+                    let let_go = x is .Drop { .. } && page.asks[ask].text == t
+                    let changed = x is .Ask { text, .. } && text != "" && page.asks[ask].text == t
+                    if ahead.asks.any({ a => a.text == t }) && !let_go && !changed {
+                        let found = 0u64
+                        for a in 0..next.asks.len() { if next.asks[a].text == t { found += 1 } }
+                        assert found == 1
+                    }
+                }
+            }
+        }
+    }
+}

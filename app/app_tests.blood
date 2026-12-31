@@ -29,7 +29,7 @@ fn Model.sent(mut m: Model, at: i64) fails { std.json.Bad } {
     let out = m.out.clone()
     m.out = []
     for o in out {
-        if o.path.ends_with("/tell") {
+        if o.path.contains("/tell") {
             let xs = core.inputs(o.body ?? "") ?? []
             if xs.len() > 1 { assert m.feed("1 ${std.json.encode(core.Entry { at, x: xs[0].clone(), also: xs[1..].to_vec() })}"); m.reply(o.id, true, ""); continue }
             let x = xs[0].clone()
