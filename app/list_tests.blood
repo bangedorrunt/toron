@@ -280,10 +280,10 @@ test "a row shows the parts that you want, and that its captain is at a limit" {
     let m = some_threads(["One", "Two"])?
     assert m.says("lantern") && m.says("ada")
     m.on(.Put { spot: .Here, key: "parts", value: "model,age" })
-    let row = read_all(card(m, m.rooms[0], [0], .Done, ""))
+    let row = read_all(card(m, m.rooms[0], [0], .Done, "", std.Set.new<str>()))
     assert !row.contains("lantern") && !row.contains("ada") && row.contains(m.model_words("", core.bare(m.w().seats[1].model))) && row.contains("1 min") && row.contains("One")
     m.on(.Put { spot: .Here, key: "parts", value: "project,captain,machine,model,changes,age" })
-    let all = read_all(card(m, m.rooms[0], [0], .Done, ""))
+    let all = read_all(card(m, m.rooms[0], [0], .Done, "", std.Set.new<str>()))
     assert all.contains("lantern") && all.contains("ada") && all.contains("1 min") && all.contains("One")
     m.on(.Go(.Settings { tab: "general" }))
     assert m.says("What a row in the list shows")

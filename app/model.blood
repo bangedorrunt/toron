@@ -163,8 +163,6 @@ pub struct Model {
     pub rooms: Vec<Room> = []
     /// The file last opened in the changes panel, for find in one file.
     chose_change: str = ""
-    /// The keys of the chosen rows, worked out once for a drawing.
-    chosen_keys: Vec<str> = []
     /// What stands in for a project that is not there yet, or no more.
     nowhere: Room = Room { who: "", hub: "", id: 0, name: "", path: "", stand: .Coming }
     /// The build of toron that this page is from, where it was told.
@@ -1110,7 +1108,6 @@ pub fn Model.readies(mut m: Model) {
     m.settles()
     if m.at.clone() is .Thread { room, ask } && m.room(room) is .Some(i) { m.rooms[i].lays(ask) }
     m.hints = m.hinting()
-    m.chosen_keys = [row_key(p) for p in m.several]
     m.calls()
     m.announces()
 }
