@@ -25,7 +25,7 @@ const distance = (x, y, ax, ay, bx, by) => {
 export function painter(veil, pic, app, onDone = () => {}, opts = {}) {
   const width = pic.naturalWidth || pic.width || 800, height = pic.naturalHeight || pic.height || 600
   let scale = 1, stroke = 4, label_size = 20
-  let tool = 'draw', color = 0, marks = [], past = [], live = null, input = null
+  let tool = 'draw', color = 0, marks = [], past = [], live = null, live_id = null, input = null
   const canvas = Object.assign(document.createElement('canvas'), { className: 'paint', width, height })
   const ctx = canvas.getContext('2d')
   const bar = Object.assign(document.createElement('div'), { className: 'painting', role: 'toolbar', 'aria-label': 'Drawing tools' })
@@ -47,7 +47,10 @@ export function painter(veil, pic, app, onDone = () => {}, opts = {}) {
     b.dataset.color = String(i)
     groups.append(b)
   }
-  button('undo', 'Undo', undo)
+  let undone = 0
+  const undo_once = () => { const now = Date.now(); if (now - undone < 60) return; undone = now; undo() }
+  const undo_b = button('undo', 'Undo', undo_once)
+  undo_b.addEventListener('pointerup', undo_once)
   button('save', 'Save', save)
   const deliver = () => canvas.toBlob(blob => {
     if (!blob) return
@@ -135,10 +138,12 @@ export function painter(veil, pic, app, onDone = () => {}, opts = {}) {
     input.focus()
   }
   canvas.addEventListener('pointerdown', ev => {
+    if (live) return
     const [x, y] = point(ev)
     if (tool === 'erase') return erase(x, y)
     if (tool === 'text') return label([x, y])
     canvas.setPointerCapture?.(ev.pointerId)
+    live_id = ev.pointerId
     live = tool === 'draw' ? { kind: 'draw', color, points: [[x, y]] } : { kind: 'arrow', color, x0: x, y0: y, x1: x, y1: y }
     redraw()
   })
@@ -151,7 +156,16 @@ export function painter(veil, pic, app, onDone = () => {}, opts = {}) {
     }
     redraw()
   })
-  canvas.addEventListener('pointerup', () => { if (!live) return; past.push([...marks]); marks.push(live); live = null; redraw() })
+  const finish = ev => {
+    if (!live || (ev.pointerId !== undefined && live_id !== null && ev.pointerId !== live_id)) return
+    const last = marks[marks.length - 1]
+    if (!(live.kind === 'draw' && last?.kind === 'draw' && last.color === live.color && JSON.stringify(last.points) === JSON.stringify(live.points))) {
+      past.push([...marks]); marks.push(live); redraw()
+    }
+    live = null; live_id = null
+  }
+  canvas.addEventListener('pointerup', finish)
+  canvas.addEventListener('pointercancel', finish)
   function key(ev) {
     if (ev.key === 'Escape') { shut(); return true }
     if (ev.ctrlKey || ev.metaKey) {

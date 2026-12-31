@@ -264,7 +264,11 @@ export function says(root, app) {
     x_.focus({ focusVisible: false })
     // Enter while painting ends the waiting picture, whatever holds the focus.
     const enter_to_done = ev => {
-      if (paint && ev.key === 'Enter' && !ev.target?.closest?.('input')) { paint.done(); ev.preventDefault(); ev.stopPropagation() }
+      if (ev.key !== 'Enter' || ev.target?.closest?.('input')) return
+      const top = [...document.querySelectorAll('.big')].pop()
+      if (!top || !top.contains(ev.target)) return
+      const go = top.querySelector('.painting [data-paint=done]')
+      if (go) { go.click(); ev.preventDefault(); ev.stopPropagation() }
     }
     document.addEventListener('keydown', enter_to_done, true)
     veil.onkeydown = ev => {
