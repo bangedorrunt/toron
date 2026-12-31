@@ -483,6 +483,10 @@ test "messages are found by all of the words in them, whole ones first, and in q
         ("Read JSONSchema v2", "schema", WHOLE), ("Café’s door", "cafe", WHOLE), ("at 7cafe52b", "cafe", 0u64)
         // A phrase starts only where no letter stands right before it, even when its first word is punctuation.
         (" ’s- ofde’s```\n- de```\n.JSON.schemain", "- ofde’s```", WHOLE)
+        // Signs and CJK punctuation are word gaps; signs below U+2600 are not, and full-width letters fold.
+        ("。test", "test", WHOLE), ("「test」", "test", WHOLE), ("©test", "tes", BEGINS_WORD)
+        ("⌘test", "tes", BEGINS_WORD), ("Ａ Tes", "Tes a", WHOLE), ("# ⌘te👍#", "👍 ⌘te #", WHOLE)
+        ("7cafe2Ａ", "caf", BEGINS_WORD)
     ] {
         let got = 0u64
         if f.sought(what) is .Some(x) && f.fits(text, x) is .Some(y) { got = y.quality }

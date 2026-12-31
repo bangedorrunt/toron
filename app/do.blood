@@ -246,6 +246,7 @@ pub enum Msg {
     /// One line that an answer gave, run the same way; and a file that one named.
     RunLine { line: str }
     Ref { said: str }
+
     /// Open a file named in an answer in the editor the person chose.
     Edit { path: str }
     /// Put the bytes of a file of the project on the clipboard, in this browser.
@@ -254,6 +255,7 @@ pub enum Msg {
     DownloadFile { room: str, path: str }
     /// A polite line when something the browser cannot do was asked of it.
     SayWord { text: str }
+
     /// Ask for the names of the files of the project without opening a finder.
     FilesOf
     Remove { room: str }

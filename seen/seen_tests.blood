@@ -999,7 +999,7 @@ test "what is left of your subscriptions stands plainly on a desk and a phone" {
     let wrong: Vec<str> = []
     let shown = "document.querySelector('[aria-label=\"What is left of your subscriptions\"]')"
     let aligned = "const a = document.querySelector('.compose-banner').getBoundingClientRect(), c = document.querySelector('.compose .comp').getBoundingClientRect(); return Math.abs(a.left - c.left) < 2 && Math.abs(a.right - c.right) < 2"
-    let tick = "const n = document.querySelector('.took-limits .meter .pace'), p = n?.getBoundingClientRect(), at = p && document.elementFromPoint(p.left + p.width / 2, p.top + p.height / 2); return !!p && p.width >= 1 && p.height >= 3 && at?.classList.contains('pace')"
+    let tick = "const n = document.querySelector(\".took-limits .meter .pace\"), p = n?.getBoundingClientRect(), at = p && document.elementFromPoint(p.left + p.width / 2, p.top + p.height / 2), over = at && !at.classList.contains(\"pace\") ? (at.getAttribute(\"aria-label\") || at.className || at.tagName) : \"\"; if (!p) return \"no pace\"; if (p.width >= 1 && p.height >= 3 && at?.classList.contains(\"pace\")) return \"true\"; return \"pace \" + Math.round(p.left) + \",\" + Math.round(p.top) + \" \" + Math.round(p.width) + \"x\" + Math.round(p.height) + \" view \" + innerWidth + \"x\" + innerHeight + \" over \" + (over || \"nothing\") + \" out \" + (p.top < 0 || p.bottom > innerHeight)"
     let bar = "const m = document.querySelector('.took-limits .limits-bar .meter'), track = m?.querySelector('.track'), f = track?.querySelector('i'), t = document.querySelector('.took-limits .limits-bar .grow div')?.innerText ?? ''; const pct = +(t.match(/(\\d+)% (used|left)/)?.[1] ?? 0), w = track?.getBoundingClientRect().width ?? 0; return w >= 60 && Math.abs(f.getBoundingClientRect().width - w * pct / 100) <= 2"
 
     // On a desk the bars stand beside the thread, and "Look again" stands there too.
@@ -1176,6 +1176,7 @@ test "a quick Ctrl+C leaves this thread, a tap of mod+e switches without the lis
     b.waits("document.querySelector('.page .top .name').innerText !== ${std.json.encode(back_before)} && !document.querySelector('.switcher')")?
 } }
 
+
 test "a file chip's own menu copies by key, and Escape gives the focus back to the chip" { provide { std.sys.Host } {
     let b = Browser.filled(DESK.0, DESK.1, false)?
     defer { b.close() }
@@ -1257,6 +1258,7 @@ test "drawing on a picture keeps its pixels, follows the hand, and undo restores
     }
 } }
 
+
 test "a colon skill works by keys on a fresh page, and keeps the words around it" { provide { std.sys.Host } {
     let b = Browser.filled(DESK.0, DESK.1, false)?
     defer { b.close() }
@@ -1291,6 +1293,7 @@ test "a late answer for a colon skill changes the words while you type on" { pro
     b.waits("$field.value === 'Please Use the skill diagrams. now and more'")?
 } }
 
+
 test "a drawn picture waiting in the box takes its own place on Enter, keeping the other" { provide { std.sys.Host } {
     for (size, phone) in [(DESK, false), (PHONE, true)] {
         let b = Browser.filled(size.0, size.1, phone)?
@@ -1318,3 +1321,4 @@ test "a drawn picture waiting in the box takes its own place on Enter, keeping t
         assert if pixels == "0,128,128|0,128,128,0,0,255|239,68,68" { "ok" } else { "waiting $pixels" } == "ok"
     }
 } }
+
