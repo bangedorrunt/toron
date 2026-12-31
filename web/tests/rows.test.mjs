@@ -124,3 +124,11 @@ test('dragging marks the chip wrapper, so it stops taking the pointer, and clear
     assert.equal(w.holder.classes.has('dragging'), false)
   }
 })
+
+test('every icon a row chip names is in icons.js', () => {
+  const blood = fs.readFileSync(new URL('../../app/rows.blood', import.meta.url), 'utf8')
+  const icons = fs.readFileSync(new URL('../icons.js', import.meta.url), 'utf8')
+  const names = [...blood.matchAll(/\("([a-z]+)", "[^"]+", "([a-z-]+)"\)/g)].map(m => m[2])
+  assert.ok(names.length >= 8)
+  for (const name of names) assert.match(icons, new RegExp(`^\\s*['"]?${name}['"]?:\\s*'`, 'm'), name)
+})

@@ -3,10 +3,10 @@ namespace app
 
 const LANES: [(str, str); 4] = [("top", "Top"), ("middle", "Middle"), ("bottom", "Bottom"), ("hidden", "Hidden")]
 const ROW_ITEMS: [(str, str, str); 8] = [
-    ("title", "Thread title", "type"), ("project", "Project", "folder")
+    ("title", "Thread title", "file-text"), ("project", "Project", "folder")
     ("captain", "Captain", "user-round"), ("machine", "Machine", "laptop")
-    ("model", "Model", "cpu"), ("changes", "What it changed", "file-diff")
-    ("age", "When something last happened", "clock"), ("space", "Spacer", "move-horizontal")
+    ("model", "Model", "brain"), ("changes", "What it changed", "file-diff")
+    ("age", "When something last happened", "clock"), ("space", "Spacer", "sliders-horizontal")
 ]
 
 @derive(Eq)
