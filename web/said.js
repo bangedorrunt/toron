@@ -252,7 +252,7 @@ export function says(root, app) {
       const oldName = waiting ? label.replace(/^Large:\s*/, '') : showing.alt || showing.getAttribute?.('aria-label') || 'picture.png'
       paint = painter(veil, pic, app, () => { paint = null; draw_.hidden = false; for (const b of arrows()) b.hidden = false }, { waiting, name: oldName, done: () => { if (waiting) close() }, replace: blob => app.replace?.(clip, blob, oldName) })
     }
-    const close = () => { stop_paint(); veil.classList.add('out'); setTimeout(() => veil.remove(), 260); from.isConnected && from.focus({ preventScroll: true, focusVisible: false }) }
+    const close = () => { stop_paint(); document.removeEventListener('keydown', enter_to_done, true); veil.classList.add('out'); setTimeout(() => veil.remove(), 260); from.isConnected && from.focus({ preventScroll: true, focusVisible: false }) }
     const name = Object.assign(document.createElement('div'), { className: 'name' })
     const x_ = tool('x', 'Close', close)
     x_.classList.add('shut')
@@ -262,6 +262,11 @@ export function says(root, app) {
     show(0)
     document.body.append(veil)
     x_.focus({ focusVisible: false })
+    // Enter while painting ends the waiting picture, whatever holds the focus.
+    const enter_to_done = ev => {
+      if (paint && ev.key === 'Enter' && !ev.target?.closest?.('input')) { paint.done(); ev.preventDefault(); ev.stopPropagation() }
+    }
+    document.addEventListener('keydown', enter_to_done, true)
     veil.onkeydown = ev => {
       ev.stopPropagation()
       if (ev.key === 'Tab') { const n = [...veil.querySelectorAll('button, video')].filter(b => !b.hidden), i = n.indexOf(document.activeElement); n[(i + (ev.shiftKey ? n.length - 1 : 1)) % n.length].focus(); ev.preventDefault(); return }
