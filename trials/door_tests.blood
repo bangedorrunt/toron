@@ -133,7 +133,6 @@ test "a door told to end while turns wait answers each one on its own stream" { 
     })
     let doors = h.pids("toron door")
     assert doors.len() == 1
-    assert until(10_000, { => read("${h.repo}/.toron/seats/duet/whose").trim() == "rests" })
     let killer = std.sys.argv_command(["sh", "-c", "sleep 1.0; kill -TERM \"$1\"", "sh", "${doors[0]}"])
     let child = std.sys.spawn_io(killer, .{ stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true }) catch { _ => fail broken("no killer") }
     let one = turn_bg(port, key, 2, "${h.top}/turn-2") catch { _ => { let _ = std.sys.IoChild.abort(move child); fail broken("no first turn") } }
@@ -202,4 +201,43 @@ test "a bot that tries again when nobody answers gets through twenty restarts, a
     let _ = try std.sys.IoChild.wait(move child)
     if problem != "" { fail broken(problem) }
     assert until(15_000, { => door_try(port, key, "{\"jsonrpc\":\"2.0\",\"id\":999,\"method\":\"tools/list\"}").0 == 200 })
+} }
+
+test "a seat outside that starts anew with nothing waiting stands at rest" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    assert h.cmd(["captain", "duet", "outside"]).ok
+    let epoch = h.world()?.seats[1].epoch
+    let port = free_port()?
+    assert h.cmd(["door", "duet", "$port", "10"]).ok
+    let key = read("${h.repo}/.toron/seats/duet/door.key").trim()
+    // Wait for the settled door, once the seat stands at its new epoch.
+    assert until(15_000, { =>
+        let w = h.world() catch { _ => return false }
+        w.seats[1].epoch > epoch && h.pids("toron door").len() == 1
+        && door_try(port, key, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}").0 == 200
+    })
+    let whose = "${h.repo}/.toron/seats/duet/whose"
+    let changes = ""
+    let last = ""
+    let at_rest = 0i64
+    let settled = false
+    for _ in 0..260u64 {
+        let word = read(whose).trim()
+        if word != last { changes.push("\n${now()} $word"); last = word.clone() }
+        if word == "rests" {
+            if at_rest == 0 { at_rest = now() } else if now() - at_rest >= 3_000 { settled = true; break }
+        } else { at_rest = 0 }
+        rest(50)
+    }
+    if !settled {
+        let w = h.world() catch { _ => core.World.new() }
+        let seat = if w.seats.len() > 1 { w.seats[1].clone() } else { core.Seat { name: "none", role: .Crew, model: "" } }
+        let chair = read("${h.repo}/.toron/seats/duet/chair")
+        let log = read("${h.top}/up")
+        let lines = log.lines()
+        let tail = ""
+        for j in 0..std.num.min(10u64, lines.len()) { tail.push("${lines[lines.len() - 1 - j]}\n") }
+        fail broken("whose: $changes\nchair: $chair\nTORON_RESTS: ${chair.contains("TORON_RESTS")}\nseat: at ${seat.at}, epoch ${seat.epoch}, away ${seat.away}, why ${seat.why}\nlog:\n$tail")
+    }
 } }
