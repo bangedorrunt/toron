@@ -91,7 +91,16 @@ pub fn Browser.forgets(b: Browser) needs { std.sys.Stdio, std.sys.Net } fails { 
 /// With the example in it.
 pub fn Browser.filled(wide: u64, high: u64, phone: bool, dark: bool = true) -> Browser needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {
     let b = Browser.open(wide, high, phone, dark)?
-    let _ = b.js("document.getElementById('fill').click()")?
+    let _ = b.js("document.getElementById('fill')?.click()")?
+    for _ in 0..2u64 {
+        let got = false
+        for _ in 0..300 {
+            if b.is("document.querySelectorAll('.card').length > 3")? { got = true; break }
+            std.time.sleep(std.time.millis(100))
+        }
+        if got { std.time.sleep(std.time.millis(1200)); return b }
+        let _ = b.js("document.getElementById('fill')?.click()")?
+    }
     b.waits("document.querySelectorAll('.card').length > 3")?
     std.time.sleep(std.time.millis(1200))
     b
