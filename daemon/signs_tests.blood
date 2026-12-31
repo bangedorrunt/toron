@@ -30,3 +30,13 @@ test "what stands in an address comes out of it as it went in" {
     all.push("äöü 漢字 🦀 a+b&c=d%zz%")
     assert unpercent(percent(all)) == all && std.bytes.of_str(percent(all)).all({ b => b > ' ' && b < 127 && b != '&' && b != '=' && b != '+' })
 }
+
+test "Claude Code's three ways and GitHub's own way begin with their own words, and nothing else does" {
+    let .Some(ai) = way_in("claude") else { assert false; return }
+    let .Some(console) = way_in("claude console") else { assert false; return }
+    let .Some(sso) = way_in("claude sso") else { assert false; return }
+    assert ai.argv == ["claude", "auth", "login", "--claudeai"] && console.argv == ["claude", "auth", "login", "--console"] && sso.argv == ["claude", "auth", "login", "--sso"]
+    assert ai.hosts == ["claude.ai", "claude.com", "anthropic.com"] && console.hosts == ai.hosts && sso.hosts == ai.hosts && ai.pastes && console.pastes && sso.pastes
+    let .Some(gh) = way_in("github") else { assert false; return }
+    assert gh.argv.contains("--web") && !gh.pastes && way_in("elsewhere") is .None
+}
