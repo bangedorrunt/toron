@@ -323,3 +323,13 @@ test "a drawn picture sent while you look in another draft still replaces its cl
     assert files[0] == "![first.png](</example/files/1-first.png>)"
     assert files[1] == "![second.png](</example/files/1-second.png>)"
 }
+
+test "two files wait in the order they were pasted, even when the second upload ends first" {
+    let m = started("Say hello")?
+    m.on(.File { to: TALK, said: "a1 0 first.png" })
+    m.on(.File { to: TALK, said: "a2 0 second.png" })
+    m.on(.File { to: .New, said: "a2 there ![second.png](</h/files/2-second.png>)" })
+    assert m.files_to(TALK) == ["![second.png](</h/files/2-second.png>)"]
+    m.on(.File { to: .New, said: "a1 there ![first.png](</h/files/1-first.png>)" })
+    assert m.files_to(TALK) == ["![first.png](</h/files/1-first.png>)", "![second.png](</h/files/2-second.png>)"]
+}

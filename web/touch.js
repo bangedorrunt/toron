@@ -369,19 +369,16 @@ export function moves(root, app) {
   }
   addEventListener('pointerup', drop); addEventListener('pointercancel', drop)
   // A drag is no press, and beside an open row a press only closes it.
-  addEventListener('click', ev => { if (ev.isTrusted && !ev.target.closest?.('.big') && (moved || ev.target.closest?.('.swipe.slid .card'))) { ev.stopPropagation(); ev.preventDefault(); shut() } }, true)
+  addEventListener('click', ev => { if (ev.isTrusted && (moved || ev.target.closest?.('.swipe.slid .card'))) { ev.stopPropagation(); ev.preventDefault(); shut() } }, true)
 
-  // Ordinary presses are left to the browser. A touch whose click never came, or a button that moved
-  // away under a still pointer, gets its press sent here; a drag or a hand that moved still wins.
-  let went = null, stop_click = null
-  const take_click = () => { if (stop_click) removeEventListener('click', stop_click, true); stop_click = null }
-  // The ghost click of a press we sent ourselves can come long after; a click by key always passes.
-  const stop = ev => { if ((ev.detail ?? 0) === 0) return; take_click(); ev.stopPropagation(); ev.preventDefault() }
+  // Ordinary presses are left to the browser. Only when the page moved the button away under a still
+  // pointer do we send the press to the button it went down on; a drag or a hand that moved still wins.
+  let went = null
+  const stop = ev => { ev.stopPropagation(); ev.preventDefault() }
   addEventListener('pointerdown', ev => {
-    take_click()
     if (!ev.isPrimary || ev.button) return
     const b = ev.target.closest?.('button')
-    went = b && !b.disabled ? { b, id: ev.pointerId, x: ev.clientX, y: ev.clientY, touch: ev.pointerType === 'touch' } : null
+    went = b && !b.disabled ? { b, id: ev.pointerId, x: ev.clientX, y: ev.clientY } : null
   }, true)
   for (const e of ['pointercancel', 'blur']) addEventListener(e, () => { went = null })
   addEventListener('pointerup', ev => {
@@ -390,11 +387,10 @@ export function moves(root, app) {
     if (!w || w.id !== ev.pointerId || moved || !w.b.isConnected || w.b.disabled) return
     if (Math.abs(ev.clientX - w.x) + Math.abs(ev.clientY - w.y) > 12) return
     const over = document.elementFromPoint?.(ev.clientX, ev.clientY)
-    if (!w.touch && over && w.b.contains(over)) return
+    if (over && w.b.contains(over)) return
     w.b.click()
-    take_click()
-    stop_click = stop
-    addEventListener('click', stop, { capture: true })
+    addEventListener('click', stop, { capture: true, once: true })
+    setTimeout(() => removeEventListener('click', stop, true), 100)
   }, true)
 
   // ---- the parts of a thread row in settings move by dragging
