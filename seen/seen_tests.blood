@@ -1075,19 +1075,11 @@ test "four waiting words move with their picture, fold and unfold, and take back
         b.opens("Notes from the offline work")?
         let added = b.js("const world = async () => JSON.parse(await (await fetch('p/1/world')).text()); let prev = 7; const ids = []; for (const t of ['First wait', 'Second wait ![shot](data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20width=%2764%27%20height=%2764%27%3E%3Crect%20width=%2764%27%20height=%2764%27%20fill=%27%2338b6ff%27/%3E%3C/svg%3E)', 'Third wait', 'Fourth wait']) { const r = await fetch('p/1/tell', { method: 'POST', body: JSON.stringify({ Ask: { by: 0, epoch: 0, parent: null, to: 1, kind: { Reply: { choices: [] } }, text: t, after: [prev], plan: false } }) }); if (r.status !== 200) return 'REFUSED ' + r.status; prev = (await world()).asks.length - 1; ids.push(prev) } return ids.join(',')")?
         assert !added.contains("REFUSED") && added.split(",").len() == 4
-        // Wait until the button and the first two queued rows are drawn, so the press does not land
-        // before the rest of the four words arrive and move the button down.
-        b.waits("[...document.querySelectorAll('button')].some(e => e.innerText.includes('Show all 4 queued')) && document.querySelectorAll('.bubble.waits').length === 2")?
-        // The played captain answers while the queue is being read, and autofollow scrolls the thread
-        // when that answer lands; wait for it before aiming at the button.
-        b.waits("document.querySelector('.chat')?.innerText.includes('I have told whom it concerns')")?
-        std.time.sleep(std.time.millis(600))
-        // On a phone the list slides away while the thread opens; wait for the page to be calm before pressing.
-        let _ = b.calm("[...document.querySelectorAll('button')].find(e => e.innerText.includes('Show all 4 queued'))")?
-        // The thread follows its own new words, which can move this button between WebDriver's hit test
-        // and its pointerdown; press the button by its words directly so the press cannot miss.
-        let _ = b.js("[...document.querySelectorAll('button')].find(e => e.innerText.includes('Show all 4 queued')).click()")?
-        b.waits("document.querySelectorAll('.bubble.waits').length === 4")?
+        b.waits("[...document.querySelectorAll('.queue button')].some(e => e.innerText.includes('Show all 4 queued')) && document.querySelectorAll('.queue .bubble.waits').length === 2")?
+        // Waiting words stand above the message box, outside the thread that scrolls with the answer.
+        b.press("[...document.querySelectorAll('button')].find(e => e.innerText.includes('Show all 4 queued'))")?
+        b.waits("document.querySelectorAll('.queue .bubble.waits').length === 4")?
+        b.picture("queue")?
         // Tab to "Move up" on the last of four, press Enter three times: focus stays with the words.
         assert b.js("const all = [...document.querySelectorAll('button')].filter(e => e.getAttribute('aria-label') === 'Move up'); all[all.length - 1].focus(); return document.activeElement === all[all.length - 1]")? == "true"
         b.key_for("\u{E007}", 80)?
@@ -1102,8 +1094,8 @@ test "four waiting words move with their picture, fold and unfold, and take back
         assert b.js("return document.querySelector('[aria-posinset=\"1\"]')?.innerText.includes('Fourth wait')")? == "true"
         assert b.js("return document.querySelector('[aria-posinset=\"3\"]')?.innerText.includes('Second wait')")? == "true"
         // Taking back the first row takes the words that stand there now.
-        let _ = b.js("[...document.querySelectorAll('[aria-posinset=\"1\"] button')].find(e => e.innerText.trim() === 'Take it back').click()")?
-        b.waits("!document.querySelector('[aria-posinset=\"1\"]')?.innerText.includes('Fourth wait')")?
+        b.press("[...document.querySelectorAll('[aria-posinset=\"1\"] button')].find(e => e.innerText.trim() === 'Take it back')")?
+        b.waits("!document.querySelector('.queue [aria-posinset=\"1\"]')?.innerText.includes('Fourth wait')")?
         b.looks(if phone { "queue-phone" } else { "queue-desk" }, mut wrong)?
     }
     assert std.text.join(wrong, "\n") == ""
