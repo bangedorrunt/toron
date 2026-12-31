@@ -388,6 +388,7 @@ export function moves(root, app) {
     if (!chip || ev.button || ev.target.closest?.('[data-row-form], .chip-move')) return
     ev.preventDefault()
     const holder = chip.closest?.('.chip') ?? chip
+    chip.setPointerCapture?.(ev.pointerId)
     const mark = document.createElement('span')
     mark.className = 'row-insert'
     const over = new AbortController(), signal = over.signal
@@ -411,6 +412,7 @@ export function moves(root, app) {
       over.abort()
       holder.classList.remove('dragging')
       mark.remove()
+      globalThis.window?.did?.push('rowdrop ' + cancelled + ' ' + lane + ':' + at)
       if (!cancelled && lane) app.event('rowdrop', chip, lane + ':' + at)
     }
     const escape = ev => { if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); end(true) } }
@@ -418,6 +420,8 @@ export function moves(root, app) {
     addEventListener('pointerup', () => end(false), { signal })
     addEventListener('pointercancel', () => end(true), { signal })
     addEventListener('keydown', escape, { capture: true, signal })
+    addEventListener('dragstart', ev => ev.preventDefault(), { signal })
+    addEventListener('selectstart', ev => ev.preventDefault(), { signal })
   })
 
   // The first page stands there; only what comes later moves in.

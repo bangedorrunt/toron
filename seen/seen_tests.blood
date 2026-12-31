@@ -1443,7 +1443,7 @@ test "with untouched settings a thread row keeps main's markup and look" { provi
         }
         n += 1
     }
-    if !(n >= 5 && line <= 2 && height >= 110 && height <= 125 && size >= 14.0 && color != mute && child == "true") { std.test.fail_msg(got) }
+    if !(n >= 5 && line <= 2 && height >= 110 && height <= 125 && size >= 14.0 && mute != "" && color != mute && child == "true") { std.test.fail_msg(got) }
 } }
 
 test "a link to a thread in an answer shows its name and how it stands, and opens it" { provide { std.sys.Host } {
