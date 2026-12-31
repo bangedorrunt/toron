@@ -2,21 +2,18 @@
 // and shows it.
 addEventListener('install', () => skipWaiting())
 
-// Pages that were opened with what was kept get all their files from there, so that no two builds meet.
-const apart = new Set()
+// Only one build is ever in `toron`, so its files can be served from there whenever the net is gone.
 const kept = r => caches.match(r, { cacheName: 'toron' })
 async function home(ev) {
   const live = await fetch(ev.request, { signal: AbortSignal.timeout(4000) }).catch(() => null)
   if (live && live.status < 500) return live
-  const had = await kept('/')
-  if (had) apart.add(ev.resultingClientId)
-  return had ?? live ?? Response.error()
+  return await kept('/') ?? live ?? Response.error()
 }
 addEventListener('fetch', ev => {
   const { request } = ev, at = new URL(request.url)
   if (request.method !== 'GET' || at.origin !== location.origin || at.search) return
   if (request.mode === 'navigate') { if (at.pathname === '/') ev.respondWith(home(ev)) }
-  else if (apart.has(ev.clientId) && /^\/\w+\.\w+$/.test(at.pathname)) ev.respondWith(kept(request).then(had => had ?? fetch(request)))
+  else if (/^\/\w+\.\w+$/.test(at.pathname)) ev.respondWith(kept(request).then(had => had ?? fetch(request)))
 })
 
 addEventListener('push', ev => ev.waitUntil((async () => {
