@@ -698,7 +698,7 @@ test "marks show how they will read while you type, plain words do not" {
     assert !read_all(view(m)).contains("<p>just words")
     assert view(m).all_of("preview md").is_empty()
     m.on(.Draft { to: .New, text: "with `code`" })
-    assert m.says("<code>code</code>") && view(m).all_of("preview md").len() == 1
+    assert m.says("<code dir=\"ltr\">code</code>") && view(m).all_of("preview md").len() == 1
     // The switch in the writing settings takes the preview away and brings it back.
     m.on(.Go(.Settings { tab: "write" }))
     let .Some(sw) = stands_there(view(m), { e => e.attr("aria-label") == .Some("Show how it will read".clone()) }) else { assert false }
@@ -712,7 +712,7 @@ test "marks show how they will read while you type, plain words do not" {
     let .Some(sw) = stands_there(view(m), { e => e.attr("aria-label") == .Some("Show how it will read".clone()) }) else { assert false }
     for (_, msg) in sw.on { if msg is .Put { .. } { m.on(msg.clone()) } }
     m.on(.New)
-    assert view(m).all_of("preview md").len() == 1 && m.says("<code>code</code>")
+    assert view(m).all_of("preview md").len() == 1 && m.says("<code dir=\"ltr\">code</code>")
 }
 
 test "a phone is let in by a code that runs out" {
