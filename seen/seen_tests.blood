@@ -1255,6 +1255,22 @@ test "a colon skill works by keys on a fresh page, and keeps the words around it
     b.types(":diagrams ")?
     b.waits("$field.value === 'Please Use the skill diagrams. Use the skill diagrams. now'")?
     // Names that are not skills, or colons in times and addresses, stay words.
-    b.types("\u{E013}:nope 10:30 http://x ")?
-    assert b.js("return document.querySelector('.comp textarea').value")? == "Please Use the skill diagrams. Use the skill diagrams. now:nope 10:30 http://x "
+    b.types("\u{E010} :nope 10:30 http://x ")?
+    assert b.js("return document.querySelector('.comp textarea').value")? == "Please Use the skill diagrams. Use the skill diagrams. now :nope 10:30 http://x "
+} }
+
+test "a late answer for a colon skill changes the words while you type on" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    b.opens("Limit public search")?
+    let hold = "window.held = []; const real = window.fetch; window.fetch = (...a) => String(a[0]).includes('/code') ? new Promise(g => window.held.push(() => g(new Response('.claude/skills/diagrams/SKILL.md\\n')))) : real(...a)"
+    let _ = b.js(hold)?
+    let field = "document.querySelector('.comp textarea')"
+    b.press(field)?
+    b.types("Please :diagrams now ")?
+    b.waits("window.held.length > 0 && $field.value === 'Please :diagrams now '")?
+    let _ = b.js("for (const go of window.held.splice(0)) go()")?
+    b.waits("$field.value === 'Please Use the skill diagrams. now '")?
+    b.types("and more")?
+    b.waits("$field.value === 'Please Use the skill diagrams. now and more'")?
 } }

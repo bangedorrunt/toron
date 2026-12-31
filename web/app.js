@@ -223,7 +223,7 @@ export function listen(root, app) {
     const dollar = el.tagName === 'TEXTAREA' && /^\p{L}$/u.test(ev.data ?? '') && /(^|\s)\$\p{L}$/u.test(before)
     if (dollar) app.event('dollar', el, ev.data, caret)
     // Typing `:` and a letter asks for the skills, so `:name ` works even with no finder opened.
-    if (el.tagName === 'TEXTAREA' && /:(?:[\w-]*)$/u.test(before)) app.event('files', el, '')
+    if (el.tagName === 'TEXTAREA' && /(?:^|\s):[\w-]$/u.test(before)) app.event('files', el, '')
     const skill = el.tagName === 'TEXTAREA' && ev.data === ' ' && /(?:^|\s):([\w-]+)$/.exec(before.slice(0, -1))
     if (skill) app.event('skill', el, skill[1], caret - 1)
   })
