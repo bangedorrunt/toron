@@ -123,6 +123,25 @@ test "Space lifts only the chip it is pressed on, and leaving settings ends the 
     assert m.row_lift == ""
 }
 
+test "the arrows move a lifted chip inside its lane" {
+    let m = some_threads(["One"])?
+    m.on(.Go(.Settings { tab: "general" }))
+    m.on(.Put { spot: .Here, key: "parts", value: "top:age,project|middle:title|bottom:captain,machine,model,changes|hidden:" })
+    m.on(.RowSpace { key: "project" })
+    assert m.row_lift == "project"
+    let left = m.key("ArrowLeft") ?? return
+    match left {
+        .RowMove { key: k, lane: l, at: a } => { assert "$k $l $a" == "project top 0" }
+        _ => { assert false }
+    }
+    m.on(left)
+    let right = m.key("ArrowRight") ?? return
+    match right {
+        .RowMove { key: k, lane: l, at: a } => { assert "$k $l $a" == "project top 1" }
+        _ => { assert false }
+    }
+}
+
 fn row_markup(n: Node) -> str {
     match n {
         .Text(s) => s.clone()

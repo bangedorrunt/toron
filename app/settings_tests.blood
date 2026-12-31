@@ -66,3 +66,10 @@ test "settings search keys belong to settings and Escape empties before going ba
     assert m.key("ArrowDown") == .None && m.key("Enter") == .None
     assert m.key("Escape") == .Some(.Back)
 }
+
+test "a shortcut held by two commands warns which other one has it" {
+    let m = some_said([("Do it", "Done")])?
+    m.on(.Go(.Settings { tab: "keys" }))
+    m.on(.Put { spot: .Here, key: "key/new", value: "mod+k" })
+    assert read_all(view(m)).contains("Also: Search, or say what to do.")
+}
