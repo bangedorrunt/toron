@@ -1,5 +1,4 @@
 seen.a drawn picture waiting in the box takes its own place on Enter, keeping the other
-seen.a link to a thread in an answer shows its name and how it stands, and opens it
 seen.drawing on a picture keeps its pixels, follows the hand, and undo restores them
 seen.four waiting words move with their picture, fold and unfold, and take back the right one
 seen.the parts of a thread row move by drag and by keys, and by menu on a phone
