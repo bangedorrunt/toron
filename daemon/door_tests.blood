@@ -70,16 +70,16 @@ test "a right key before the door is told to end, when its seat has gone on, hea
     }
 }
 
-/// A made-up seat daemon whose `/work` and `/turn/start` both answer empty, with a count of calls.
-priv layer EmptyStart(hits: std.sync.Shared<std.sync.Mutex<u64>>): http.Exchange {
+/// A made-up seat daemon whose `/work` and `/turn/start` answer what we give it, with a count of starts.
+priv layer EmptyStart(hits: std.sync.Shared<std.sync.Mutex<u64>>, words: std.sync.Shared<std.sync.Mutex<str>>): http.Exchange {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {}
     fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         if (std.text.from_utf8_slice(req.path()) ?? "") == "/turn/start" { let _ = hits.with_mutex({ mut n => n += 1 }) }
-        .Reply(http.Response.text(200, ""))
+        .Reply(http.Response.text(200, words.with_mutex({ mut w => w.clone() })))
     }
 }
 
-priv fn serve_empty(info: std.sync.Shared<std.sync.Mutex<Option<(u16, http.ServerHandle)>>>, hits: std.sync.Shared<std.sync.Mutex<u64>>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks, http.Exchange, http.WorkerLane, http.SseHub, http.Ticker, http.PipeLane } fails { std.sys.IoError } {
+priv fn serve_empty(info: std.sync.Shared<std.sync.Mutex<Option<(u16, http.ServerHandle)>>>, hits: std.sync.Shared<std.sync.Mutex<u64>>, words: std.sync.Shared<std.sync.Mutex<str>>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks, http.Exchange, http.WorkerLane, http.SseHub, http.Ticker, http.PipeLane } fails { std.sys.IoError } {
     let (server, handle) = http.BoundServer.bind(.{ port: 0u16 })?
     defer handle.release()
     let _ = info.with_mutex({ mut v =>
@@ -99,6 +99,8 @@ test "a seat standing at there with nothing waiting ends the turn and waits for 
     provide { std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
         let hits = std.sync.Shared.new_mutex(0u64)
         defer hits.release_mutex()
+        let words = std.sync.Shared.new_mutex("")
+        defer words.release_mutex()
         let info = std.sync.Shared.new_mutex(Option<(u16, http.ServerHandle)>.None)
         defer info.release_mutex_with({ move v => match v { .Some((_, h)) => h.release(), Option.None => {} } })
         let w = Works { repo: "$dir/repo", house: "$dir/house", name: "duet" }
@@ -107,8 +109,8 @@ test "a seat standing at there with nothing waiting ends the turn and waits for 
             w.stands("there")
         }
         scope {
-            provide { EmptyStart(hits), http.WorkerLane.None, http.SseHub.None, http.Ticker.None, http.PipeLane.None } {
-                let carrier = fork { let _: Option<()> = try { serve_empty(info, hits)? } }
+            provide { EmptyStart(hits, words), http.WorkerLane.None, http.SseHub.None, http.Ticker.None, http.PipeLane.None } {
+                let carrier = fork { let _: Option<()> = try { serve_empty(info, hits, words)? } }
                 let port = 0u16
                 for _ in 0..100u64 {
                     let got = info.with_mutex({ mut v => match v { .Some((p, _)) => p, Option.None => 0u16 } })
@@ -135,4 +137,115 @@ priv fn ask_empty_turn(port: u16, w: Works, info: std.sync.Shared<std.sync.Mutex
     let outcome = turn(w, c, "1", waiting, http.RequestMeta { request_id: 1 }, handle)
     let _ = waiting.into_inner()
     (outcome, w.stand())
+}
+
+
+priv fn shared_handle(box: std.sync.Shared<std.sync.Mutex<http.ServerHandle>>) -> http.ServerHandle {
+    box.with_mutex({ mut h => h.share() })
+}
+
+priv fn wait_port(info: std.sync.Shared<std.sync.Mutex<Option<(u16, http.ServerHandle)>>>) -> u16 needs { std.sys.Clock } {
+    for _ in 0..100u64 {
+        let got = info.with_mutex({ mut v => match v { .Some((p, _)) => p, Option.None => 0u16 } })
+        if got != 0 { return got }
+        std.time.sleep(std.time.millis(20))
+    }
+    0u16
+}
+
+/// Sends one `/mcp` call straight into the provided exchange, the way the reactor does.
+priv fn mcp_handle(meta: http.RequestMeta, body: str, mut out: std.bytes.Bytes) -> http.Outcome needs { http.Exchange } {
+    let rx = std.bytes.Bytes.new()
+    rx.push_str("POST /mcp HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer bot-key\r\nContent-Length: ${body.len()}\r\n\r\n$body")
+    let scan = 0u64
+    let wire = match http.next_request(rx.view_of(), mut scan, rx.len()) {
+        http.Parsed.Whole { req } => req,
+        _ => { assert false; return http.Outcome.Reply(http.Response.status(400)) }
+    }
+    let req = http.Request.from_wire(wire, move rx)
+    req.route_id = 1
+    http.Exchange.handle(meta, mut req, http.CompletedBody.Buffered)
+}
+
+test "a streamed turn whose seat says nothing ends the turn and waits, and normal results are not errors" {
+    let td = provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("toron-door-pull")?
+        t
+    }
+    defer provide { std.sys.Host } { std.r#test.TempDir.close_quiet(move td) }
+    let dir = provide { std.sys.Host } { std.r#test.TempDir.path(td) }
+    provide { std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let hits = std.sync.Shared.new_mutex(0u64)
+        defer hits.release_mutex()
+        let words = std.sync.Shared.new_mutex("")
+        defer words.release_mutex()
+        let info = std.sync.Shared.new_mutex(Option<(u16, http.ServerHandle)>.None)
+        defer info.release_mutex_with({ move v => match v { .Some((_, h)) => h.release(), Option.None => {} } })
+        let (door, gate) = http.BoundServer.bind(.{ port: 0u16 })?
+        defer door.close()
+        let gate_box = std.sync.Shared.new_mutex(gate.share())
+        defer gate_box.release_mutex_with({ move h => h.release() })
+        gate.release()
+        scope {
+            provide { EmptyStart(hits, words), http.WorkerLane.None, http.SseHub.None, http.Ticker.None, http.PipeLane.None } {
+                let carrier = fork { let _: Option<()> = try { serve_empty(info, hits, words)? } }
+                let port = wait_port(info)
+                assert port != 0
+                let c = Caller { port, key: "seat-key" }
+                let w = Works { repo: "$dir/repo", house: "$dir/house", name: "duet" }
+                provide { std.sys.SystemFs } {
+                    let _ = try std.sys.Fs.make_dir_all("$dir/house/seats/duet")
+                    w.stands("over")
+                }
+                let shared = gate_box.with_mutex({ mut h => h.share() })
+                defer shared.release()
+                let body = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"turn\",\"arguments\":{}}}"
+                provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.Tty.Live, std.sys.Unix.Live, std.sys.Random.Live, std.sys.TlsRoots.Empty, std.sys.Dns.Memory } {
+                    provide { SeatAlive = SeatAlive.Live, http.Exchange = Gate(w, c, "bot-key", 100, shared) } {
+                        // A waiting call enters Gate's pull list.
+                        let meta = http.RequestMeta { request_id: 17 }
+                        let o = mcp_handle(meta, body, mut std.bytes.Bytes.new())
+                        match o {
+                            .Pull { .. } => {}
+                            .Reply(r) => { std.test.fail_msg("HANDLE REPLY ${r.status} ${std.text.from_utf8_lossy(r.body.as_bytes())}") }
+                            _ => { std.test.fail_msg("HANDLE OTHER") }
+                        }
+                        // A normal result from the waiting call is not marked as an error.
+                        words.with_mutex({ mut v => let _ = std.mem.replace(mut v, "hello") })
+                        w.stands("there")
+                        let out = std.bytes.Bytes.new()
+                        let step = http.Exchange.pull(meta, http.FlightId.new(17), mut out)
+                        let plain = out.to_str() ?? ""
+                        assert step is .Done && plain.contains("hello") && plain.contains("\"isError\":false")
+                        // The finished stream is taken out of the waiting list.
+                        let out_again = std.bytes.Bytes.new()
+                        let _ = http.Exchange.pull(meta, http.FlightId.new(17), mut out_again)
+                        assert (out_again.to_str() ?? "").contains("this turn was lost")
+                        // An empty start ends the turn and keeps waiting instead of answering empty words.
+                        words.with_mutex({ mut v => let _ = std.mem.replace(mut v, "") })
+                        w.stands("over")
+                        let meta2 = http.RequestMeta { request_id: 18 }
+                        assert mcp_handle(meta2, body, mut std.bytes.Bytes.new()) is .Pull { .. }
+                        w.stands("there")
+                        let out2 = std.bytes.Bytes.new()
+                        let step2 = http.Exchange.pull(meta2, http.FlightId.new(18), mut out2)
+                        assert step2 is .Wait && (out2.to_str() ?? "") == "" && w.stand() == "over"
+                        // A direct turn's normal result is not an error either.
+                        words.with_mutex({ mut v => let _ = std.mem.replace(mut v, "again") })
+                        w.stands("there")
+                        let meta3 = http.RequestMeta { request_id: 19 }
+                        match mcp_handle(meta3, body, mut std.bytes.Bytes.new()) {
+                            .Reply(res) => {
+                                let said = std.text.from_utf8_lossy(res.body.as_bytes())
+                                assert said.contains("again") && said.contains("\"isError\":false")
+                            }
+                            _ => { assert false }
+                        }
+                    }
+                }
+                info.with_mutex({ mut v => match v { .Some((_, h)) => h.shutdown(), Option.None => {} } })
+                let _ = carrier.join()
+            }
+        }
+    }
 }
