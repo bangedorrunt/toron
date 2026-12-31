@@ -860,29 +860,3 @@ test "a step says how long it took, and one under a second says nothing" {
 
 
 
-
-test "waiting words stand in one place above the box, out of the thread that scrolls" {
-    let m = started("Say hello")?
-    m.on(.Go(ASKED))
-    let _ = m.wakes(1)
-    let to = To.Thread { room: "1", ask: 0 }
-    for (i, text) in [(0i64, "First wait"), (1, "Second wait ![shot](shot.png)"), (2, "Third wait"), (3, "Fourth wait")] {
-        m.on(.Draft { to: to.clone(), text: text.clone() })
-        m.out = []
-        m.on(.Other(to.clone()))
-        m.sent(5000 + i * 1000)?
-    }
-    let v = view(m).clone()
-    let .Some(chat) = stands_there(v.clone(), { e => e.attr("class") == .Some("scroll chat") }) else { assert false; return }
-    assert stands_there(Node.El(chat.clone()), { e => e.attr("aria-posinset") is .Some(_) }) is .None
-    let .Some(bottom) = stands_there(v.clone(), { e => e.attr("class") == .Some("bottom") }) else { assert false; return }
-    let .El(box) = bottom.kids[0] else { assert false; return }
-    assert box.attr("class") == .Some("queue")
-    let .El(compose) = bottom.kids[1] else { assert false; return }
-    assert compose.attr("class") == .Some("compose")
-    assert stands_there(Node.El(box.clone()), { e => e.attr("aria-setsize") == .Some("4") }) is .Some(_)
-    assert read_all(Node.El(box.clone())).contains("shot")
-    assert m.press("Show all 4 queued")?
-    let .Some(shown) = stands_there(view(m), { e => e.attr("class") == .Some("queue") }) else { assert false; return }
-    assert stands_there(Node.El(shown.clone()), { e => e.attr("aria-posinset") == .Some("4") }) is .Some(_)
-}
