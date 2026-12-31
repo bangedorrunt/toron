@@ -94,23 +94,19 @@ test('a hand scrolling up during a slide stops following until it reaches the en
   } finally { s.done() }
 })
 
-test('a hand that scrolls away with wheel, touch or key lets go, and asking for the end follows again', () => {
-  for (const kind of ['wheel', 'touchmove', 'key']) {
+test('typing or wheeling outside the thread during a slide does not stop following', () => {
+  for (const kind of ['key', 'wheel']) {
     const s = scene()
     try {
       s.frame()
       globalThis.performance = { now: () => 20_000 }
       s.frame(() => { s.chat.scrollHeight += 93 })
-      s.chat.scrollTop = s.end() - 20
+      assert.ok(s.calls.some(c => c.behavior === 'smooth'))
       if (kind === 'key') s.global('keydown')
-      else s.fire(kind)
+      else s.fire('wheel', { closest: () => null })
       const calls = s.calls.length
       s.frame(() => { s.chat.scrollHeight += 93 })
-      assert.equal(s.calls.length, calls, '$kind lets go of the end')
-      // The down arrow asks for the end.
-      s.app.follow()
-      s.frame(() => { s.chat.scrollHeight += 93 })
-      assert.ok(s.calls.length > calls, 'asking for the end follows again')
+      assert.ok(s.calls.length > calls, 'the next line is still followed after $kind')
     } finally { s.done() }
   }
 })
