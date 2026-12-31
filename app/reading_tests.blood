@@ -819,3 +819,24 @@ test "a step says Thinking for reasoning, nothing for a failed one, and a verb w
     m.readies()
     assert m.step_call == "Edited app/do.blood"
 }
+
+test "a landing shows in the thread whose work it was, and not in another" {
+    let m = started("Say hello")?
+    let epoch = m.wakes(1)
+    m.on(.Go(ASKED))
+    // Work in the first thread, and a second thread with its own work.
+    m.log("1", 3100, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Work { check: "grep -q . words.txt", review: false }, text: "Work one", after: [0] })
+    m.log("1", 3200, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "Second thread", after: [] })
+    let other = m.w().asks.len() - 1
+    m.log("1", 3240, .Answer { by: 1, epoch, ask: 0, ok: true, text: "Hello" })
+    m.log("1", 3250, .ToolEnd { seat: 1, epoch })
+    m.log("1", 3300, .Send { by: 1, epoch, asks: [1], patch: "" })
+    m.log("1", 3400, .Gate([0]))
+    m.log("1", 3500, .Landed { commit: "abc", done: [1] })
+    m.readies()
+    assert read_all(view(m)).contains("It is on main.")
+    m.log("1", 3600, .Answer { by: 1, epoch, ask: other, ok: true, text: "Other done" })
+    m.on(.Go(.Thread { room: "1", ask: other }))
+    m.readies()
+    assert !read_all(view(m)).contains("It is on main.")
+}
