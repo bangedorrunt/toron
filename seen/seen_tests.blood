@@ -1326,7 +1326,7 @@ test "the parts of a thread row move by drag and by keys, and by menu on a phone
         let _ = b.js("document.querySelector('[data-row-chip]')?.focus()")?
     }
     let _ = b.calm("document.querySelector('.row-edit')")?
-    b.types(" \u{E017} ")?
+    b.types(" \u{E015} ")?
     b.waits("document.querySelector('[data-row-lane=middle] .chip.lifted') === null && [...document.querySelectorAll('[data-row-lane=middle] [data-row-chip]')].length > 1")?
 
     let p = Browser.filled(PHONE.0, PHONE.1, true)?

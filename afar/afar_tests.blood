@@ -380,7 +380,7 @@ test "a row layout is still there after a reload" { provide { std.sys.Host } {
     let focus = s.b.js("const n = [...document.querySelectorAll('[data-row-lane=top] [data-row-chip]')].find(e => e.innerText.includes('Project')); if (n) { n.focus(); return 'yes' }; return 'no'")?
     assert focus == "yes"
     let _ = s.b.calm("document.querySelector('.row-edit')")?
-    s.b.types(" \u{E017} ")?
+    s.b.types(" \u{E015} ")?
     s.b.waits("[...document.querySelectorAll('[data-row-lane=middle] [data-row-chip]')].some(e => e.innerText.includes('Project'))")?
     let _ = s.b.js("location.reload()")?
     s.b.waits("document.querySelector('.side .card .top-of')")?
