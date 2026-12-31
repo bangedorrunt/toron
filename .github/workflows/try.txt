@@ -1,2 +1,1 @@
 seen.a drawn picture waiting in the box takes its own place on Enter, keeping the other
-seen.the parts of a thread row move by drag and by keys, and by menu on a phone
