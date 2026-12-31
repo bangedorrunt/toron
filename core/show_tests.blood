@@ -181,3 +181,25 @@ test "a weak decision with no places tried says nothing" {
     assert w.says(.Routine(.Decided(.Weak { weak: Weak { ask: 0, tried: 0, free: [] } }))) == ""
     assert w.says(.Routine(.Decided(.Weak { weak: Weak { ask: 0, tried: 2, free: [Hole { file: "a.rs", line: 1 }] } }))).contains("passes without 1 of the 2 places tried")
 }
+
+test "a seat that waits or is off with a reason says why in its stand" {
+    let w = base()
+    w.seats[1].at = .Capped { opens: 0 }
+    w.seats[1].why = "usage limit"
+    assert w.stands(1) == "waits: usage limit"
+    w.seats[2].at = .Off
+    w.seats[2].why = "no process"
+    assert w.stands(2) == "restoring: no process"
+    w.seats[2].away = true
+    assert w.stands(2) == "offline: no process"
+}
+
+test "a seat whose panes change says where the model takes effect" {
+    let w = base()
+    w.seats[1].at = .Busy
+    w.seats[1].panes = "files"
+    w.seats[1].shown = ""
+    assert w.stands(1) == "working; from the end of this turn on  in files"
+    w.seats[1].shown = "files"
+    assert w.stands(1) == "working"
+}

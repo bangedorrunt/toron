@@ -17,7 +17,7 @@ test "the door lets the bot make so many calls a day, and no more" {
 }
 
 test "the door's tools are toron's own and the two it adds" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
         let all = std.json.decode<Vec<McpTool>>(DOOR_TOOLS) ?? []
         assert all.len() == 2 && all[0].name == "turn" && all[1].name == "rest"
         assert all[0].inputSchema.encode().contains("\"object\"")
@@ -25,7 +25,7 @@ test "the door's tools are toron's own and the two it adds" {
 }
 
 test "a right key at an ending door hears that the seat starts anew, and a wrong key still gets 401" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
         let (server, handle) = http.BoundServer.bind(.{ port: 0u16 })?
         defer server.close()
         defer handle.release()
@@ -51,7 +51,7 @@ priv layer GoneSeat: SeatAlive needs { std.sys.Net } {
 }
 
 test "a right key before the door is told to end, when its seat has gone on, hears that it starts anew" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
         let (server, handle) = http.BoundServer.bind(.{ port: 0u16 })?
         defer server.close()
         defer handle.release()
@@ -68,4 +68,71 @@ test "a right key before the door is told to end, when its seat has gone on, hea
             assert good.status == 503 && good.body_text()? == DOOR_ENDING
         }
     }
+}
+
+/// A made-up seat daemon whose `/work` and `/turn/start` both answer empty, with a count of calls.
+priv layer EmptyStart(hits: std.sync.Shared<std.sync.Mutex<u64>>): http.Exchange {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {}
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if (std.text.from_utf8_slice(req.path()) ?? "") == "/turn/start" { let _ = hits.with_mutex({ mut n => n += 1 }) }
+        .Reply(http.Response.text(200, ""))
+    }
+}
+
+priv fn serve_empty(info: std.sync.Shared<std.sync.Mutex<Option<(u16, http.ServerHandle)>>>, hits: std.sync.Shared<std.sync.Mutex<u64>>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks, http.Exchange, http.WorkerLane, http.SseHub, http.Ticker, http.PipeLane } fails { std.sys.IoError } {
+    let (server, handle) = http.BoundServer.bind(.{ port: 0u16 })?
+    defer handle.release()
+    let _ = info.with_mutex({ mut v =>
+        let was = std.mem.replace(mut v, .Some((server.port(), handle.share())))
+        match was { .Some((_, h)) => h.release(), Option.None => {} }
+    })
+    let _: Option<()> = try { server.run()? }
+}
+
+test "a seat standing at there with nothing waiting ends the turn and waits for news once" {
+    let td = provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("toron-door-empty")?
+        t
+    }
+    defer provide { std.sys.Host } { std.r#test.TempDir.close_quiet(move td) }
+    let dir = provide { std.sys.Host } { std.r#test.TempDir.path(td) }
+    provide { std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let hits = std.sync.Shared.new_mutex(0u64)
+        defer hits.release_mutex()
+        let info = std.sync.Shared.new_mutex(Option<(u16, http.ServerHandle)>.None)
+        defer info.release_mutex_with({ move v => match v { .Some((_, h)) => h.release(), Option.None => {} } })
+        let w = Works { repo: "$dir/repo", house: "$dir/house", name: "duet" }
+        provide { std.sys.SystemFs } {
+            let _ = try std.sys.Fs.make_dir_all("$dir/house/seats/duet")
+            w.stands("there")
+        }
+        scope {
+            provide { EmptyStart(hits), http.WorkerLane.None, http.SseHub.None, http.Ticker.None, http.PipeLane.None } {
+                let carrier = fork { let _: Option<()> = try { serve_empty(info, hits)? } }
+                let port = 0u16
+                for _ in 0..100u64 {
+                    let got = info.with_mutex({ mut v => match v { .Some((p, _)) => p, Option.None => 0u16 } })
+                    if got != 0 { port = got; break }
+                    std.time.sleep(std.time.millis(20))
+                }
+                assert port != 0
+                let (outcome, stand) = provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.Tty.Live, std.sys.Unix.Live, std.sys.Random.Live, std.sys.TlsRoots.Empty, std.sys.Dns.Memory } { ask_empty_turn(port, w, info) }
+                info.with_mutex({ mut v => match v { .Some((_, h)) => h.shutdown(), Option.None => {} } })
+                let _ = carrier.join()
+                assert outcome is .Pull { .. }
+                assert stand == "over"
+                assert hits.with_mutex({ mut n => n }) == 1
+            }
+        }
+    }
+}
+
+priv fn ask_empty_turn(port: u16, w: Works, info: std.sync.Shared<std.sync.Mutex<Option<(u16, http.ServerHandle)>>>) -> (http.Outcome, str) needs { std.sys.Host } {
+    let handle = info.with_mutex({ mut v => match v { .Some((_, h)) => Option.Some(h.share()), Option.None => Option.None } }) ?? return (.Pull { head: http.ResponseHead.ok(), flight: http.FlightId.new(0) }, "no server")
+    defer handle.release()
+    let c = Caller { port, key: "seat-key" }
+    let waiting = std.sync.Mutex.new([])
+    let outcome = turn(w, c, "1", waiting, http.RequestMeta { request_id: 1 }, handle)
+    let _ = waiting.into_inner()
+    (outcome, w.stand())
 }

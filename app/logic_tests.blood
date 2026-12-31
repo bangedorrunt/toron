@@ -52,3 +52,46 @@ test "stepping back from what came back last lands on the line before it, never 
     assert stepped(all.clone(), .None, "", -1i64) == .Some(2)
     assert stepped([], .None, "", -1i64) is .None
 }
+
+test "the later menu is empty with nothing chosen and offers times once something is" {
+    let m = started("Say hello")?
+    m.on(.Go(.Home { room: "", seat: 0 }))
+    assert later_menu(m).is_empty()
+    m.on(.Go(.Thread { room: "1", ask: 0 }))
+    assert later_menu(m).len() > 1
+}
+
+test "a model's cache prices say they are read prices, while token prices do not" {
+    let m = eaten()?
+    m.on(.Fold("took claude opus"))
+    let said = read_all(view(m))
+    assert said.contains("as read") && said.contains("Your own price for a million tokens")
+}
+
+test "a step shows what it changed only when it finished well, not when it failed" {
+    let patch = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1 +1 @@\n-a\n+b\n"
+    let m = started("Make it fast")?
+    let _ = m.wakes(1)
+    m.on(.Go(ASKED))
+    m.now = 4000
+    let _ = m.wants()
+    m.rooms[0].world.programs.push(core.Program { asks: [0], patch: patch.clone() })
+    m.rooms[0].see(m.now)
+    m.hear("p/1/said/1", core.Said { kind: "for", id: "0" })
+    m.hear("p/1/said/1", core.Said { at: 3200, id: "t1", kind: "tool", name: "bash", given: "{\"file\":\"a.rs\"}", text: "", ms: 2500 })
+    m.on(.Fold("did 1/0"))
+    m.readies()
+    assert read_all(view(m)).contains("What changed in a.rs")
+    let n = started("Make it fast")?
+    let _ = n.wakes(1)
+    n.on(.Go(ASKED))
+    n.now = 4000
+    let _ = n.wants()
+    n.rooms[0].world.programs.push(core.Program { asks: [0], patch: patch.clone() })
+    n.rooms[0].see(n.now)
+    n.hear("p/1/said/1", core.Said { kind: "for", id: "0" })
+    n.hear("p/1/said/1", core.Said { at: 3200, id: "t1", kind: "tool", name: "bash", given: "{\"file\":\"a.rs\"}", text: "", ms: 2500, bad: true })
+    n.on(.Fold("did 1/0"))
+    n.readies()
+    assert !read_all(view(n)).contains("What changed in a.rs")
+}

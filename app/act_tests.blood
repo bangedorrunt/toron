@@ -101,3 +101,17 @@ test "an agent's words in three pieces stand once, whole, and in one place" {
     assert read_all(three).contains("one thing") && read_all(three).contains("two things") && read_all(three).contains("And then I am done.")
     assert keyed_words(two, "First I look") == keyed_words(three, "First I look")
 }
+
+test "a held paragraph settles at the idle time, not before it" {
+    let m = busy()?
+    m.writes_on("m1", "The first one.\n")
+    m.writes_on("m1", "\nThe second")
+    assert !m.says("The second")
+    m.now += 700
+    m.readies()
+    assert !m.says("The second") && !m.waits_out(m.now) && m.waits_out(m.now + 100)
+    // At exactly the idle time it settles, and is no longer waiting.
+    m.now += 100
+    m.readies()
+    assert m.says("The second") && !m.waits_out(m.now)
+}

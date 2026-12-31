@@ -34,6 +34,7 @@ export function moves(root, app) {
   // ---- around a change of the page
   let field // Where you were typing before something was laid over it.
   let came = 0 // When this thread came up: what still loads then moves nothing, it just is there.
+  let sliding = false // A smooth follow is on its way to the end.
   app.before = () => {
     const rows = new Map([...$$('.swipe')].map(n => [n, n.getBoundingClientRect().top]))
     const comp = $('.page .comp')?.getBoundingClientRect()
@@ -49,10 +50,11 @@ export function moves(root, app) {
       if (now && now !== chat && app.back?.(now)) { /* where you were in it */ }
       else if (now && now !== chat && root.dataset.land === 'mine') { const say = [...now.querySelectorAll('.say')].pop(); if (say) now.scrollTop = say.offsetTop - 80 }
       // Whoever stands near the end goes along with what comes, and stays where they are while nothing does.
-      // A hand aiming at a button keeps the page still: a smooth follow must not slide the button away under it.
+      // With a hand resting on a button at the end, new words are followed in this same frame so the
+      // button does not slip away under the finger; away from the end nothing is scrolled.
       else if (now && (now !== chat || low && now.scrollHeight !== high)) {
-        if (aiming) now.scrollTo({ top: now.scrollTop, behavior: 'instant' })
-        else now.scrollTo({ top: now.scrollHeight, behavior: performance.now() - came > 1500 && !move.calm() ? 'smooth' : 'auto' })
+        if (aiming) { if (low && now.scrollHeight !== high) { now.scrollTop = now.scrollHeight; sliding = false } }
+        else { sliding = performance.now() - came > 1500 && !move.calm(); now.scrollTo({ top: now.scrollHeight, behavior: sliding ? 'smooth' : 'auto' }) }
       }
       const over = $('.veil')
       if (over && !veil) { field = at; if (!move.keys()) at?.blur?.() }
@@ -270,10 +272,19 @@ export function moves(root, app) {
   // ---- drag: pages go back to the right, sheets go down, a thread slides aside to show what can be
   // done with it. Each can be caught while it still moves, and speed counts as much as distance.
   let drag = null, moved = false, stays = 0, held = false, aiming = false
-  // A pointer over a button stops the thread from sliding until the press is over.
+  // A smooth slide is over when it arrives, or as soon as a hand scrolls on its own.
+  root.addEventListener('scroll', ev => {
+    const p = ev.target
+    if (p === $('.chat') && p.scrollHeight - p.scrollTop - p.clientHeight < 8) sliding = false
+  }, true)
+  root.addEventListener('scrollend', ev => { if (ev.target === $('.chat')) sliding = false }, true)
+  for (const e of ['wheel', 'touchmove']) root.addEventListener(e, () => { sliding = false }, { passive: true, capture: true })
+  addEventListener('keydown', () => { sliding = false }, { passive: true })
+  // When a hand comes onto a button during a smooth follow, that slide ends at its goal at once.
   root.addEventListener('pointermove', ev => {
-    aiming = !!ev.target.closest?.('button')
-    if (aiming) $('.chat')?.scrollTo({ top: $('.chat').scrollTop, behavior: 'instant' })
+    const over = !!ev.target.closest?.('button'), chat = $('.chat')
+    if (over && !aiming && chat && sliding) { chat.scrollTop = chat.scrollHeight; sliding = false }
+    aiming = over
   }, { passive: true })
   const unaim = () => { aiming = false }
   for (const e of ['pointerup', 'pointercancel', 'blur']) addEventListener(e, unaim)
