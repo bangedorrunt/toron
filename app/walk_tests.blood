@@ -1,0 +1,342 @@
+/// A walk over the whole page by chance: every step is a press, a key, a word, an answer or news,
+/// and the laws of the page have to hold after each one. `WALKS=N` runs about N steps.
+namespace app
+
+const WALK_KEYS: [str; 18] = ["Escape", "Enter", " ", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Tab", "F6", "shift+F6", "/", "mod+f", "mod+k", "mod+e", "Backspace", "1", "2", "Home"]
+const WALK_WORDS: [str; 9] = ["a", "hello", "queue", "src/a.rs", "2", "no", "yes", "lamp", "today"]
+const WALK_PLACES: [Place; 23] = [
+    Place.Home { room: "", seat: 0 }, Place.Settings { tab: "general", room: "" }
+    Place.Settings { tab: "look", room: "" }, Place.Settings { tab: "write", room: "" }
+    Place.Settings { tab: "changes", room: "" }, Place.Settings { tab: "keys", room: "" }
+    Place.Settings { tab: "agents", room: "" }, Place.Settings { tab: "fresh", room: "" }
+    Place.Settings { tab: "work", room: "" }, Place.Settings { tab: "projects", room: "" }
+    Place.Settings { tab: "machines", room: "" }, Place.Settings { tab: "health", room: "" }
+    Place.Settings { tab: "phone", room: "" }, Place.Settings { tab: "usage", room: "" }
+    Place.Settings { tab: "about", room: "" }, Place.Agents("1")
+    Place.Routines("1"), Place.Routine { room: "1", id: .Some(0) }, Place.Landed { room: "1", id: "" }
+    Place.Thread { room: "1", ask: 0 }, Place.Thread { room: "2", ask: 0 }
+    Place.Thread { room: "3", ask: 0 }, Place.File { room: "1", path: "README.md", line: 0 }
+]
+const WALK_STEPS: u64 = 20
+
+struct Wait { pub out: Out, pub said: play.Said, pub at: u64 }
+struct Walk { m: Model = Model {}, p: play.Play = play.Play {}, now: i64 = 1_798_200_000_000, log: Vec<str> = [], draft: str = "", sent: bool = false, waits: Vec<Wait> = [], step_no: u64 = 0, routes: Vec<str> = [], typed: u64 = 0, maxfields: u64 = 0, seen: Vec<str> = [], presses: Vec<str> = [], keys: Vec<str> = [], well: u64 = 0, badly: u64 = 0, pages: Vec<str> = [] }
+
+fn walk_identity(e: El) -> str {
+    let name = e.attr("aria-label") ?? e.attr("title") ?? e.attr("data-name") ?? e.attr("data-row-lane") ?? walk_words(.El(e.clone())).trim()
+    "${e.tag} ${e.attr("class") ?? ""} $name"
+}
+
+fn walk_merge(cover: u64, w: Walk) {
+    let .Some(seen) = std.hot.try_box_take<WalkCover>(cover) else { return }
+    for p in w.pages { if !seen.pages.contains(p.clone()) { seen.pages.push(p.clone()) } }
+    for b in w.presses { if !seen.buttons.contains(b.clone()) { seen.buttons.push(b.clone()) } }
+    for k in w.keys { if !seen.keys.contains(k.clone()) { seen.keys.push(k.clone()) } }
+    seen.well += w.well
+    seen.badly += w.badly
+    seen.typed += w.typed
+    seen.maxfields = std.num.max(seen.maxfields, w.maxfields)
+    seen.sent += if w.draft == "" && w.typed > 0 { 1u64 } else { 0 }
+    std.hot.box_put<WalkCover>(cover, move seen)
+}
+
+fn walk_els(n: Node) -> Vec<El> {
+    let out: Vec<El> = []
+    match n {
+        .Text(_) => {}
+        .El(e) => {
+            out.push(e.clone())
+            for k in e.kids { for x in move walk_els(k) { out.push(x) } }
+        }
+    }
+    out
+}
+
+fn walk_words(n: Node) -> str {
+    match n {
+        .Text(s) => s.clone()
+        .El(e) => { let s = ""; for k in e.kids { s.push(walk_words(k)) }; s }
+    }
+}
+
+/// Every brother has a key of its own, so a redraw knows which is which.
+fn keys_apart(n: Node) -> bool {
+    match n {
+        .Text(_) => true
+        .El(e) => {
+            let seen: Vec<str> = []
+            for k in e.kids {
+                if k is .El(c) {
+                    let key = c.key.clone()
+                    if key != "" { if seen.contains(key.clone()) { return false }; seen.push(key) }
+                    if !keys_apart(k) { return false }
+                } else if !keys_apart(k) { return false }
+            }
+            true
+        }
+    }
+}
+
+/// Every button and field says what it is.
+fn named_els(n: Node) -> bool {
+    for e in walk_els(n) {
+        if ["button", "input", "textarea", "select"].any({ x => x == e.tag }) {
+            let name = e.attr("aria-label") ?? e.attr("title") ?? e.attr("placeholder") ?? ""
+            if name.trim() == "" && walk_words(.El(e.clone())).trim() == "" { return false }
+        }
+    }
+    true
+}
+
+fn open_windows(m: Model) -> u64 {
+    (if m.menu is .Some(_) { 1u64 } else { 0 }) + (if m.dialog is .Some(_) { 1 } else { 0 }) + (if m.find is .Some(_) { 1 } else { 0 })
+}
+
+fn draft_held(m: Model, v: Node, text: str) -> bool {
+    if text == "" { return true }
+    if m.kept.drafts.any({ d => d.text == text.clone() }) || m.kept.aside.any({ a => a.text == text.clone() }) || m.kept.out.any({ o => o.text == text.clone() }) { return true }
+    for e in walk_els(v) {
+        if e.tag == "textarea" && (e.attr("value") ?? "") == text {
+            for (name, msg) in e.on.clone() { if name == "input" && msg is .Draft { .. } { return true } }
+        }
+    }
+    false
+}
+
+/// The routes of the two servers, as in trials/routes_tests.blood.
+fn walk_routes() -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for file in ["daemon/serve.blood", "daemon/hub.blood"] {
+        for l in (std.sys.Fs.read_text(file) ?? "").split("\n") {
+            let at = (try std.text.find(l, "b.add(")).ok() ?? continue
+            let q = (try std.text.find_from(l, "\"/", at + 6)).ok() ?? continue
+            let end = (try std.text.find_from(l, "\"", q + 1)).ok() ?? continue
+            out.push(l[q + 1..end].clone())
+        }
+    }
+    out
+}
+
+fn walk_fits(path: str, route: str) -> bool {
+    let a = [s.clone() for s in path.split("/") if s != ""]
+    let b = [s.clone() for s in route.split("/") if s != ""]
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if a[i] != b[i] && !(b[i].starts_with("{") || a[i].starts_with("{")) { return false } }
+    true
+}
+
+/// Somebody is there for the path, whatever project or machine it names.
+fn walk_has_route(path: str, routes: Vec<str>) -> bool {
+    let clean = path.split("?")[0].clone()
+    let parts = [s.clone() for s in clean.split("/") if s != ""]
+    for start in 0..parts.len() {
+        let tail = "/${std.text.join(parts[start..].to_vec(), "/")}"
+        if routes.any({ r => walk_fits(tail, r.clone()) }) { return true }
+    }
+    false
+}
+
+fn walk_lead(move name: str, move model: str) -> core.In {
+    .Lead { seat: .None, post: core.Post { name, model, words: "", crew: [core.Hands { on: "opencode:x", most: 2 }, core.Hands { on: "pi", most: 1 }], panes: "rex", first: false, stand: "" } }
+}
+
+fn walk_ask(move text: str) -> core.In {
+    .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text, after: [], plan: false }
+}
+
+/// News from the played example, a line at a time as the feed gives it.
+fn Walk.feed(mut w: Walk) {
+    for l in w.p.feed().split("\n") { if l.trim() != "" { let _ = w.m.feed(l) } }
+}
+
+fn Walk.tells(mut w: Walk, room: str, x: core.In) -> bool { w.p.ask("$room/tell", std.json.encode(x)).ok }
+
+/// The example with projects, machines, threads and things running, as in the page a hand opens.
+fn walk_filled(mut t: std.Tape) -> Walk needs { std.sys.Fs } {
+    let p = play.Play { now: 1_798_200_000_000 }
+    let _ = p.ask("mark", std.json.encode(core.Mark { key: "set/used_limits", value: "=yes" }))
+    for name in ["lantern", "quay", "tidepool"] { let _ = p.ask("wish", std.json.encode(core.Wish.New { name: name.clone(), github: false })) }
+    let _ = p.ask("reach/studio", "")
+    let _ = p.ask("reach/attic", "")
+    let _ = p.ask("m/studio/wish", std.json.encode(core.Wish.New { name: "harbor", github: false }))
+    let w = Walk { p, now: 1_798_200_000_000, routes: walk_routes() }
+    let w = w
+    let _ = w.tells("p/1", walk_lead("ada", "claude:opus"))
+    let _ = w.tells("p/2", walk_lead("june", "opencode:x"))
+    let _ = w.tells("p/3", walk_lead("otto", "claude:opus"))
+    let _ = w.tells("m/studio/p/1", walk_lead("ivy", "pi"))
+    let _ = w.tells("p/1", walk_ask("Queue edits made offline"))
+    let _ = w.tells("p/2", walk_ask("Limit public search"))
+    let _ = w.tells("p/3", walk_ask("Move the nightly job"))
+    for _ in 0..12 { w.now += 500; let _ = w.p.tick(w.now) }
+    w.feed()
+    w.m.now = w.now
+    w.m.log("1", w.now, .Routine(.Set { id: .None, set: core.Routine { name: "Look", words: "See what broke", when: "every 1", to: 1, next: w.now + 10_000, same: true } }))
+    let starts = [Place.Home { room: "", seat: 0 }, .Settings { tab: "general", room: "" }, .Settings { tab: "look", room: "" }, .Settings { tab: "keys", room: "" }, .Settings { tab: "usage", room: "" }, .Landed { room: "1", id: "" }]
+    w.m.on(.Go(starts[t.pick(starts.len())].clone()))
+    w
+}
+
+/// Take the new requests once, ask the example once for each, and hold the answer until a step uses it.
+fn Walk.collect(mut w: Walk) {
+    let asked: Vec<str> = [x.out.path.clone() for x in w.waits]
+    for o in w.m.out.clone() {
+        if asked.contains(o.path.clone()) { continue }
+        let said = w.p.ask(o.path.split("?")[0].clone(), o.body ?? "")
+        w.waits.push(Wait { out: o.clone(), said, at: w.step_no })
+    }
+    w.m.out = []
+}
+
+fn Walk.answer(mut w: Walk, mut t: std.Tape, well: bool) {
+    if w.waits.is_empty() { return }
+    let i = t.pick(w.waits.len())
+    let wait = w.waits.remove(i) ?? return
+    // An older wait that is still unanswered is a late answer; the latest one is answered at once.
+    w.log.push("answer ${wait.out.path} ${if well { "well" } else { "badly" }}")
+    if well { w.well += 1 } else { w.badly += 1 }
+    if well { w.m.reply(wait.out.id, wait.said.ok, wait.said.text) } else { w.m.reply(wait.out.id, false, "not here") }
+}
+
+/// One step by chance; returns the law that broke, or "" when all hold.
+fn Walk.step(mut w: Walk, mut t: std.Tape) -> str {
+    w.step_no += 1
+    let kind = t.pick(10)
+    w.sent = false
+    let pressable: Vec<El> = []
+    let fields: Vec<El> = []
+    if kind <= 6 {
+        let v = view(w.m)
+        let els = walk_els(v)
+        for e in els.clone() {
+            if !e.on.is_empty() { pressable.push(e.clone()) }
+            for (name, msg) in e.on.clone() { if name == "input" && msg is .Draft { .. } { fields.push(e.clone()) } }
+        }
+    }
+    w.maxfields = std.num.max(w.maxfields, fields.len())
+    if kind == 5 {
+        let key = WALK_KEYS[t.pick(WALK_KEYS.len())].clone()
+        w.log.push("key $key")
+        w.keys.push(key.clone())
+        if w.m.key(key.clone()) is .Some(msg) { w.m.on(msg) }
+    } else if kind <= 4 && !pressable.is_empty() {
+        let fresh = [e.clone() for e in pressable.clone() if !w.seen.contains(walk_identity(e))]
+        let pool = if !fresh.is_empty() && t.pick(10) != 0 { fresh } else { pressable.clone() }
+        let e = pool[t.pick(pool.len())].clone()
+        let (event, msg) = e.on[t.pick(e.on.len())].clone()
+        let value = if event == "rowdrop" { "middle:1" } else { WALK_WORDS[t.pick(WALK_WORDS.len())].clone() }
+        let msg = if ["input", "change", "key", "click", "wide", "rowdrop", "drop", "marked", "aside", "sends", "open", "spoken", "linked", "file", "ref", "run", "quote", "place"].any({ x => x == event.clone() }) { msg.saying(value) } else { msg.clone() }
+        let about = walk_identity(e)
+        w.log.push("press $event ${e.tag} $about")
+        if e.tag == "button" { w.seen.push(about.clone()); w.presses.push(about.clone()) }
+        // Only a request that carries what you wrote, putting it by, or the field emptied by typing takes words.
+        w.sent = if msg is .Discard { true } else { false }
+        if event == "input" && msg is .Draft { text: written, .. } && written == "" { w.sent = true }
+        w.m.on(msg)
+    } else if kind == 6 && !fields.is_empty() {
+
+        let e = fields[t.pick(fields.len())].clone()
+        let word = WALK_WORDS[t.pick(WALK_WORDS.len())].clone()
+        let value = "${e.attr("value") ?? ""}$word"
+        w.log.push("type $word into ${e.tag} ${e.attr("aria-label") ?? ""}")
+        w.draft = value.clone()
+        w.typed += 1
+        let msg = e.on[0].1.clone().saying(value)
+        w.m.on(msg)
+    } else if kind == 7 {
+        w.answer(mut t, true)
+    } else if kind == 8 {
+        w.answer(mut t, false)
+    } else {
+        let other = t.pick(5)
+        if other == 0 {
+            w.now += 500 + t.pick(10).to_i64() * 500
+            let _ = w.p.tick(w.now)
+            w.feed()
+            w.log.push("news at ${w.now}")
+        } else if other == 1 {
+            w.m.now += 1000 + t.pick(10).to_i64() * 1000
+            w.now = w.m.now
+            w.log.push("time goes on")
+        } else if other == 2 {
+            let open = open_windows(w.m)
+            for _ in 0..open {
+                let msg = w.m.key("Escape") ?? {
+                    let esc: Vec<Msg> = []
+                    for e in walk_els(view(w.m)) { for (name, m) in e.on.clone() { if name == "Escape" { esc.push(m.clone()) } } }
+                    if esc.is_empty() { .Stay } else { esc[0].clone() }
+                }
+                w.m.on(msg)
+            }
+            w.log.push("Escape out of $open")
+            if open_windows(w.m) != 0 { t.show("walks", std.text.join(w.log, "\n")); return "Escape does not close" }
+        } else {
+            let place = WALK_PLACES[t.pick(WALK_PLACES.len())].clone()
+            w.log.push("go to ${std.json.encode(place)}")
+            w.m.on(.Go(place))
+        }
+    }
+    let new_out = w.m.out.clone()
+    w.collect()
+    // What was written stays unless a request carried it, it was put by, or typing emptied the field.
+    if w.m.kept.out.any({ o => o.text == w.draft.clone() }) { w.sent = true }
+    if w.m.kept.aside.any({ a => a.text == w.draft.clone() }) { w.sent = true }
+    if w.sent { w.draft = "" }
+    let v = view(w.m)
+    let note = std.text.join(w.log, "\n")
+    if w.draft != "" && !w.sent && !draft_held(w.m, v.clone(), w.draft.clone()) { t.show("walks", "$note\nlaw: what you wrote is gone"); return "draft" }
+    if !keys_apart(v.clone()) { t.show("walks", "$note\nlaw: keys are not apart"); return "keys" }
+    if !named_els(v) { t.show("walks", "$note\nlaw: a button or field has no name"); return "name" }
+    if open_windows(w.m) > 1 { t.show("walks", "$note\nlaw: ${open_windows(w.m)} windows open"); return "windows" }
+    for o in new_out { if !walk_has_route(o.path.clone(), w.routes.clone()) { t.show("walks", "$note\nlaw: no route answers ${o.path}"); return "route" } }
+    w.pages.push(std.json.encode(w.m.at))
+    if w.step_no % 5 == 0 { w.m.readies() }
+    ""
+}
+
+struct WalkCover { pages: Vec<str> = [], buttons: Vec<str> = [], keys: Vec<str> = [], well: u64 = 0, badly: u64 = 0, typed: u64 = 0, sent: u64 = 0, maxfields: u64 = 0, went: u64 = 0 }
+
+test "a walk over the whole page by chance keeps the laws after every step" { provide { std.sys.Host } {
+    let walks = std.text.parse_u64(std.sys.Env.var("WALKS") ?? "1200") ?? 300u64
+    let trials = std.num.max(1u64, (walks + WALK_STEPS - 1) / WALK_STEPS)
+    let cover = std.hot.box_new<WalkCover>(WalkCover {})
+    verify.property(verify.TrialOptions { name: "walk over the whole page", trials, shrink_replays: 400 }, { mut t =>
+        let w = walk_filled(mut t)
+        for _ in 0..WALK_STEPS {
+            let broke = w.step(mut t)
+            if broke != "" { return false }
+        }
+        walk_merge(cover, w)
+        true
+    })
+    let .Some(seen) = std.hot.try_box_take<WalkCover>(cover) else { return }
+    // Every page of the app and every page of the settings is walked by a usual run.
+    let missing = ""
+    for kind in ["Home", "Thread", "Fresh", "Captain", "Agents", "Routines", "Settled", "Routine", "Recipe", "File", "Landed", "Settings"] {
+        if !seen.pages.any({ p => p.contains("\"$kind\"") }) { missing.push("$kind,") }
+    }
+    for kind in ["Home", "Thread", "Fresh", "Captain", "Agents", "Routines", "Settled", "Routine", "Recipe", "File", "Landed", "Settings"] {
+        assert seen.pages.any({ p => p.contains("\"$kind\"") })
+    }
+    for tab in ["general", "look", "write", "changes", "keys", "agents", "fresh", "work", "projects", "machines", "health", "phone", "usage", "about", "away"] {
+        assert seen.pages.any({ p => p.contains("\"tab\":\"$tab\"") })
+    }
+    for key in WALK_KEYS { assert seen.keys.contains(key.clone()) }
+    assert seen.well > 0 && seen.badly > 0
+    assert seen.buttons.len() >= 150
+    std.hot.box_put<WalkCover>(cover, move seen)
+} }
+
+test "a menu shuts the finder, so two windows are never open" {
+    let m = some_said([("Do it", "Done")])?
+    m.on(.Go(.Home { room: "1", seat: 0 }))
+    m.on(.Go(.Thread { room: "1", ask: 0 }))
+    press_word(mut m, "Back to what you looked at before")
+    press_word(mut m, "Search")
+    press_word(mut m, "Forth again")
+    assert m.find is .Some(_)
+    m.on(.Menu(.List))
+    assert m.menu is .Some(.List) && m.find is .None && open_windows(m) == 1
+}
+
+

@@ -846,7 +846,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             m.line = .None
             m.did(Undone { what: "It goes with your next words", until: 0 })
         }
-        .Menu(what) => { if what != .Later { m.row = .None }; if what is .Aside { m.by = 0 }; m.menu = if m.menu == .Some(what) { .None } else { .Some(what) } }
+        .Menu(what) => { if what != .Later { m.row = .None }; if what is .Aside { m.by = 0 }; if m.menu != .Some(what) { m.find = .None }; m.menu = if m.menu == .Some(what) { .None } else { .Some(what) } }
         .Row(place) => { m.rest = .None; m.row = .Some(place); m.menu = .Some(.Thread) }
         .Over(place) => if m.menu is .None { m.rest = place }
         .TakeBack => m.takes_back()
