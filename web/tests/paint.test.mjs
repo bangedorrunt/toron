@@ -6,24 +6,38 @@ const source = fs.readFileSync(new URL('../paint.js', import.meta.url), 'utf8')
 const { painter, COLORS, TOOLS } = new Function(source.replace(/^export /gm, '') + '\nreturn { painter, COLORS, TOOLS }')()
 
 function scene() {
-  const added = [], downloaded = [], listeners = {}, buttons = []
+  const calls = [], added = [], downloaded = [], buttons = [], inputs = []
+  const ctx = {
+    clearRect() { calls.push(['clear']) },
+    drawImage(...a) { calls.push(['drawImage', ...a]) },
+    beginPath() { calls.push(['begin']) },
+    moveTo(x, y) { calls.push(['move', x, y]) },
+    lineTo(x, y) { calls.push(['line', x, y]) },
+    stroke() { calls.push(['stroke']) },
+    closePath() {}, fill() { calls.push(['fill']) },
+    fillText(t, x, y) { calls.push(['text', t, x, y]) },
+    set strokeStyle(v) {}, set fillStyle(v) {},
+    set lineWidth(v) { calls.push(['width', v]) }, set lineCap(v) {}, set lineJoin(v) {},
+    set font(v) { calls.push(['font', v]) },
+  }
   globalThis.document = {
-    documentElement: {}, body: { append() {} },
+    documentElement: {}, body: { append(a) { downloaded.push(a) } },
     createElement(tag) {
       const el = {
-        tag, className: '', dataset: {}, style: {}, kids: [], hidden: false, attrs: {},
+        tag, className: '', dataset: {}, style: {}, kids: [], hidden: false, attrs: {}, value: '',
         setAttribute(k, v) { this.attrs[k] = v },
-        append(...xs) { this.kids.push(...xs) },
-        querySelectorAll(sel) { return this.kids.filter(k => k.matches?.(sel) !== false && (sel === '[data-paint]' ? k.dataset.paint !== undefined : k.dataset.color !== undefined)) },
-        remove() { this.gone = true },
+        append(...xs) { this.kids.push(...xs); for (const k of xs) k.parent = this }, remove() { this.gone = true },
+        querySelectorAll(sel) { const all = []; const walk = n => { for (const k of n.kids ?? []) { if (sel === '[data-paint]' && k.dataset?.paint !== undefined) all.push(k); if (sel === '[data-color]' && k.dataset?.color !== undefined) all.push(k); walk(k) } }; walk(this); return all },
         addEventListener(k, f) { (this.listeners ??= {})[k] = f },
-        getContext: () => ({ clearRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}, closePath() {}, fill() {}, fillText() {}, set strokeStyle(v) {}, set fillStyle(v) {}, set lineWidth(v) {}, set lineCap(v) {}, set lineJoin(v) {}, set font(v) {} }),
+        getContext: () => ctx,
         toBlob(go) { go({ type: 'image/png' }) },
-        click() { downloaded.push(this.href) },
+        click() { downloaded.push(this) },
         getBoundingClientRect: () => ({ left: 0, top: 0, width: 200, height: 100 }),
         setPointerCapture() {},
+        focus() {},
       }
       buttons.push(el)
+      if (tag === 'input') inputs.push(el)
       return el
     },
   }
@@ -31,39 +45,76 @@ function scene() {
   globalThis.URL.createObjectURL = () => 'blob:painted'
   globalThis.File = class { constructor(parts, name, opts) { this.name = name; this.type = opts.type } }
   const veil = { classList: { add() {}, remove() {} }, append() {} }
-  const pic = { naturalWidth: 200, naturalHeight: 100 }
-  const app = { add: files => added.push(files[0].name) }
-  const p = painter(veil, pic, app)
-  return { p, buttons, added, downloaded }
+  const pic = { naturalWidth: 400, naturalHeight: 200, getBoundingClientRect: () => ({ width: 200, height: 100 }) }
+  let done = 0
+  const p = painter(veil, pic, { add: files => added.push(files[0].name) }, () => done++)
+  return { p, ctx, calls, buttons, inputs, added, downloaded, done: () => done }
 }
 
-test('pen, arrow, text, eraser, six colors and undo by key work on the canvas', () => {
+test('the canvas paints the picture first, at the size of the marks on screen', () => {
   const w = scene()
-  assert.equal(COLORS.length, 6) && assert.deepEqual(TOOLS, ['draw', 'arrow', 'text', 'erase'])
-  const canvas = w.buttons.find(b => b.tag === 'canvas')
-  const [toolButtons, dyes] = [w.buttons.filter(b => b.dataset.paint && TOOLS.includes(b.dataset.paint)), w.buttons.filter(b => b.dataset.color !== undefined)]
-  assert.equal(toolButtons.length, 4) && assert.equal(dyes.length, 6)
-  dyes[2].listeners.click()
-  assert.equal(w.p.color(), 2)
-  toolButtons[1].listeners.click()
-  assert.equal(w.p.tool(), 'arrow')
-  canvas.listeners.pointerdown({ clientX: 10, clientY: 10, pointerId: 1 })
-  canvas.listeners.pointermove({ clientX: 40, clientY: 20, pointerId: 1 })
-  canvas.listeners.pointerup({ pointerId: 1 })
-  assert.equal(w.p.marks().length, 1) && assert.equal(w.p.marks()[0].kind, 'arrow') && assert.equal(w.p.marks()[0].color, 2)
-  const undo = w.buttons.find(b => b.dataset.paint === 'undo')
-  assert.equal(w.p.key({ key: 'z', ctrlKey: true, preventDefault() {} }), true)
-  assert.equal(w.p.marks().length, 0)
-  undo.listeners.click()
+  assert.deepEqual(TOOLS.map(t => t[1]), ['Draw freehand (D)', 'Arrow (A)', 'Text (T)', 'Erase (E)'])
+  assert.deepEqual(COLORS.map(c => c[1]), ['Accent', 'Red', 'Amber', 'Green', 'White', 'Black'])
+  assert.deepEqual(w.calls[0], ['clear'])
+  assert.deepEqual(w.calls[1].slice(2), [0, 0, 400, 200])
+  assert.equal(w.calls[1][0], 'drawImage')
+  w.p.key({ key: 'd', preventDefault() {} })
+  w.buttons.find(b => b.dataset.color === '1').listeners.click()
+  assert.equal(w.p.color(), 1)
+  const group = w.buttons.find(b => b.role === 'radiogroup')
+  assert.equal(group.kids.length, 6)
 })
 
-test('Save downloads a PNG and Add to chat hands a PNG to the composer', () => {
+test('the pen follows every point of the hand, and Undo takes it back', () => {
   const w = scene()
   const canvas = w.buttons.find(b => b.tag === 'canvas')
-  canvas.listeners.pointerdown({ clientX: 5, clientY: 5, pointerId: 1 })
+  canvas.listeners.pointerdown({ clientX: 10, clientY: 10, pointerId: 1 })
+  canvas.listeners.pointermove({ clientX: 60, clientY: 60, pointerId: 1, getCoalescedEvents: () => [
+    { clientX: 25, clientY: 40 }, { clientX: 40, clientY: 25 }, { clientX: 60, clientY: 60 },
+  ] })
   canvas.listeners.pointerup({ pointerId: 1 })
+  assert.equal(w.p.marks().length, 1)
+  assert.equal(w.p.marks()[0].kind, 'draw')
+  assert.deepEqual(w.p.marks()[0].points, [[20, 20], [50, 80], [80, 50], [120, 120]])
+  assert.equal(w.calls.filter(c => c[0] === 'line').length >= 3, true)
+  assert.equal(w.p.key({ key: 'z', ctrlKey: true, preventDefault() {} }), true)
+  assert.equal(w.p.marks().length, 0)
+  assert.equal(w.calls.filter(c => c[0] === 'drawImage').length > 0, true)
+})
+
+test('text uses a field at the place, Escape cancels without closing, Enter sets it', () => {
+  const w = scene()
+  w.buttons.find(b => b.dataset.paint === 'text').listeners.click()
+  const canvas = w.buttons.find(b => b.tag === 'canvas')
+  canvas.listeners.pointerdown({ clientX: 20, clientY: 20, pointerId: 1 })
+  assert.equal(w.inputs.length, 1)
+  w.inputs[0].value = 'No'
+  w.inputs[0].listeners.keydown({ key: 'Escape', preventDefault() {}, stopPropagation() {} })
+  assert.equal(w.p.marks().length, 0) && assert.equal(w.done(), 0)
+  canvas.listeners.pointerdown({ clientX: 20, clientY: 20, pointerId: 1 })
+  w.inputs[1].value = 'Yes'
+  w.inputs[1].listeners.keydown({ key: 'Enter', preventDefault() {}, stopPropagation() {} })
+  assert.equal(w.p.marks().length, 1) && assert.equal(w.p.marks()[0].text, 'Yes')
+  assert.equal(w.done(), 0)
+})
+
+test('erase takes the upper mark touched, and Save and Add to chat carry the picture', () => {
+  const w = scene()
+  const canvas = w.buttons.find(b => b.tag === 'canvas')
+  for (const [color, y] of [[0, 20], [1, 22]]) {
+    w.buttons.find(b => b.dataset.color === String(color)).listeners.click()
+    canvas.listeners.pointerdown({ clientX: 10, clientY: y, pointerId: 1 })
+    canvas.listeners.pointermove({ clientX: 60, clientY: y, pointerId: 1 })
+    canvas.listeners.pointerup({ pointerId: 1 })
+  }
+  assert.equal(w.p.marks().length, 2)
+  w.buttons.find(b => b.dataset.paint === 'erase').listeners.click()
+  canvas.listeners.pointerdown({ clientX: 30, clientY: 21, pointerId: 1 })
+  assert.equal(w.p.marks().length, 1) && assert.equal(w.p.marks()[0].color, 0)
   w.buttons.find(b => b.dataset.paint === 'save').listeners.click()
-  assert.deepEqual(w.downloaded, ['blob:painted'])
   w.buttons.find(b => b.dataset.paint === 'add').listeners.click()
   assert.deepEqual(w.added, ['painted.png'])
+  assert.equal(w.done(), 1)
+  // Every saved blob was drawn over the picture, not an empty canvas.
+  assert.equal(w.calls.filter(c => c[0] === 'drawImage').length, w.calls.filter(c => c[0] === 'clear').length)
 })

@@ -1193,3 +1193,50 @@ test "a file chip's own menu copies by key, and Escape gives the focus back to t
     b.types("\u{E00C}")?
     b.waits("!document.querySelector('.float') && document.activeElement?.getAttribute?.('data-file') === 'src/http.rs:3'")?
 } }
+
+priv fn place(left: i64, top: i64, wide: i64, high: i64, fx: f64, fy: f64) -> str {
+    "${left + (wide.to_f64() * fx).round().to_i64()} ${top + (high.to_f64() * fy).round().to_i64()}"
+}
+/// Reads three pixels of the last uploaded PNG: background, curve, and the straight line between its ends.
+priv const PIXELS: str = "return await (async () => { const b = window.blobs.at(-1), img = new Image(), url = URL.createObjectURL(b); await new Promise(g => { img.onload = g; img.src = url }); const c = Object.assign(document.createElement('canvas'), { width: img.width, height: img.height }), x = c.getContext('2d'); x.drawImage(img, 0, 0); const at = (fx, fy) => [...x.getImageData(Math.round(img.width * fx), Math.round(img.height * fy), 1, 1).data].slice(0, 3).join(); return [at(0.1, 0.8), at(0.5, 0.8), at(0.5, 0.3)].join('|') })()"
+
+test "drawing on a picture keeps its pixels, follows the hand, and undo restores them" { provide { std.sys.Host } {
+    for (size, phone) in [(DESK, false), (PHONE, true)] {
+        let b = Browser.filled(size.0, size.1, phone)?
+        defer { b.close() }
+        b.opens("Limit public search")?
+        let png = "const c = Object.assign(document.createElement('canvas'), { width: 400, height: 200 }), x = c.getContext('2d'); x.fillStyle = '#008080'; x.fillRect(0, 0, 400, 200); const p = document.querySelector('.md p'); p.innerHTML += '<button class=pic data-do=large aria-label=Large><img width=400 height=200 alt=teal src=' + c.toDataURL('image/png') + '></button>'"
+        let _ = b.js(png)?
+        b.press("[...document.querySelectorAll('.md .pic')].pop()")?
+        let draw = "document.querySelector('.big [title=\"Draw\"]')"
+        b.waits("$draw && !$draw.hidden")?
+        b.press(draw)?
+        b.waits("document.querySelector('.big .paint')")?
+        b.press("document.querySelector('.big .painting [title=\"Red\"]')")?
+        let rect = b.js("const r = document.querySelector('.big .paint').getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)].join()")?.split(",")
+        let got = rounds(std.text.join(rect, ","), 4)?
+        let (left, top, wide, high) = (got[0], got[1], got[2], got[3])
+        let points = [place(left, top, wide, high, 0.1, 0.3), place(left, top, wide, high, 0.3, 0.55), place(left, top, wide, high, 0.5, 0.8), place(left, top, wide, high, 0.7, 0.55), place(left, top, wide, high, 0.9, 0.3)]
+        let first = points[0].split(" ")
+        let steps: Vec<str> = ["{\"type\":\"pointerMove\",\"duration\":0,\"x\":$first[0],\"y\":$first[1]}", "{\"type\":\"pointerDown\",\"duration\":0}"]
+        for pt in points[1..] {
+            let xy = pt.split(" ")
+            steps.push("{\"type\":\"pointerMove\",\"duration\":25,\"x\":${xy[0]},\"y\":${xy[1]}}")
+        }
+        steps.push("{\"type\":\"pointerUp\",\"duration\":0}")
+        let _ = b.acts(steps)?
+        let _ = b.js("window.blobs = []; const send = XMLHttpRequest.prototype.send; XMLHttpRequest.prototype.send = function(body) { if (body instanceof Blob) window.blobs.push(body); return send.apply(this, arguments) }")?
+        b.press("document.querySelector('.big .painting [data-paint=add]')")?
+        b.waits("window.blobs.length === 1")?
+        let pixels = b.js(PIXELS)?
+        assert if pixels == "0,128,128|239,68,68|0,128,128" { "ok" } else { "pixels $pixels" } == "ok"
+        // Undo takes the curve away and the picture's own pixel is back.
+        b.press(draw)?
+        b.waits("document.querySelector('.big .paint')")?
+        b.press("document.querySelector('.big .painting [data-paint=undo]')")?
+        b.press("document.querySelector('.big .painting [data-paint=add]')")?
+        b.waits("window.blobs.length === 2")?
+        let after = b.js("return await (async () => { const b = window.blobs.at(-1), img = new Image(), url = URL.createObjectURL(b); await new Promise(g => { img.onload = g; img.src = url }); const c = Object.assign(document.createElement('canvas'), { width: img.width, height: img.height }), x = c.getContext('2d'); x.drawImage(img, 0, 0); return [...x.getImageData(Math.round(img.width * 0.5), Math.round(img.height * 0.8), 1, 1).data].slice(0, 3).join() })()")?
+        assert if after == "0,128,128" { "ok" } else { "after undo $after" } == "ok"
+    }
+} }

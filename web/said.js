@@ -231,22 +231,25 @@ export function says(root, app) {
       pic.onerror = () => { name.textContent = 'This picture does not open.' }
       name.textContent = [all[at].alt || all[at].title || all[at].getAttribute('aria-label'), all.length > 1 && `${at + 1} of ${all.length}`].filter(Boolean).join(', ')
       veil.setAttribute('aria-label', name.textContent || 'Picture')
-      paint?.shut(); paint = pic.tagName === 'IMG' ? painter(veil, pic, app) : null
-      place()
+      stop_paint(); draw_.hidden = pic.tagName !== 'IMG'; place()
     }
     let paint = null
-    const close = () => { paint?.shut(); veil.classList.add('out'); setTimeout(() => veil.remove(), 260); from.isConnected && from.focus({ preventScroll: true, focusVisible: false }) }
+    const stop_paint = () => { paint?.shut(); paint = null; draw_.hidden = false }
+    const start_paint = () => { if (pic.tagName !== 'IMG' || paint) return; draw_.hidden = true; paint = painter(veil, pic, app, () => { paint = null; draw_.hidden = false }) }
+    const close = () => { stop_paint(); veil.classList.add('out'); setTimeout(() => veil.remove(), 260); from.isConnected && from.focus({ preventScroll: true, focusVisible: false }) }
     const name = Object.assign(document.createElement('div'), { className: 'name' })
     const x_ = tool('x', 'Close', close)
     x_.classList.add('shut')
-    veil.append(name, x_)
+    const draw_ = tool('pencil', 'Draw', start_paint)
+    veil.append(name, x_, draw_)
     if (all.length > 1) veil.append(Object.assign(tool('chevron-left', 'The one before', () => show(-1)), { className: 'tool g before' }), Object.assign(tool('chevron-right', 'The next one', () => show(1)), { className: 'tool g after' }))
     show(0)
     document.body.append(veil)
     x_.focus({ focusVisible: false })
     veil.onkeydown = ev => {
       ev.stopPropagation()
-      if (paint?.key(ev)) return
+      if (paint) { if (paint.key(ev)) ev.preventDefault(); return }
+      if (!ev.ctrlKey && !ev.metaKey && !ev.altKey && ev.key.toLowerCase() === 'd') { start_paint(); ev.preventDefault(); return }
       if (ev.key === 'Escape') close()
       else if (zoom > 1 && ev.key.startsWith('Arrow')) { x += { ArrowLeft: 80, ArrowRight: -80 }[ev.key] ?? 0; y += { ArrowUp: 80, ArrowDown: -80 }[ev.key] ?? 0; place() }
       else if (ev.key === 'ArrowLeft') show(-1)
@@ -257,12 +260,12 @@ export function says(root, app) {
       else return
       ev.preventDefault()
     }
-    veil.addEventListener('wheel', ev => { if (pic.tagName === 'VIDEO') return; ev.preventDefault(); near(zoom * Math.exp(-ev.deltaY / 300), ev.clientX, ev.clientY) }, { passive: false })
-    veil.ondblclick = ev => { if (pic.contains(ev.target) && pic.tagName !== 'VIDEO') near(zoom > 1 ? 1 : 2.5, ev.clientX, ev.clientY) }
+    veil.addEventListener('wheel', ev => { if (paint || pic.tagName === 'VIDEO') return; ev.preventDefault(); near(zoom * Math.exp(-ev.deltaY / 300), ev.clientX, ev.clientY) }, { passive: false })
+    veil.ondblclick = ev => { if (!paint && pic.contains(ev.target) && pic.tagName !== 'VIDEO') near(zoom > 1 ? 1 : 2.5, ev.clientX, ev.clientY) }
     // Two fingers make it larger, one moves it, or goes to the next one while it is not.
     const down = new Map()
     let gap = 0, moved = 0, sum = 0
-    veil.onpointerdown = ev => { if (ev.target.closest('button, video')) return; down.set(ev.pointerId, ev); veil.setPointerCapture(ev.pointerId); if (down.size === 1) { moved = 0; sum = 0 } }
+    veil.onpointerdown = ev => { if (paint || ev.target.closest('button, video, input, canvas')) return; down.set(ev.pointerId, ev); veil.setPointerCapture(ev.pointerId); if (down.size === 1) { moved = 0; sum = 0 } }
     veil.onpointermove = ev => {
       const was = down.get(ev.pointerId)
       if (!was) return
