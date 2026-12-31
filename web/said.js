@@ -97,7 +97,7 @@ export function says(root, app) {
   // Before the app: what stands inside of an answer it knows nothing of.
   root.addEventListener('click', ev => {
     const b = ev.target.closest?.('[data-do], [data-file], [data-thread]')
-    if (!b?.closest('.md') && !(b.dataset.do === 'large' && b.closest('.clip'))) return
+    if (!b?.closest('.md') && !(b?.dataset.do === 'large' && b.closest('.clip'))) return
     ev.preventDefault(); ev.stopImmediatePropagation()
     if (b.dataset.do) does[b.dataset.do]?.(b)
     else if (b.dataset.file) app.event('ref', null, b.dataset.file)
@@ -240,12 +240,17 @@ export function says(root, app) {
       if (pic.tagName !== 'IMG' || paint) return
       near(1)
       draw_.hidden = true
+      draw_.blur?.()
+      veil.tabIndex = -1
+      veil.focus({ preventScroll: true })
       for (const b of arrows()) b.hidden = true
-      const clip = from.closest?.('.clip-pic') ?? from
+      // Take the clip of the picture that is shown now, not the one first pressed.
+      const showing = all[at]
+      const clip = showing.closest?.('.clip-pic') ?? from
       const waiting = !!clip.dataset.clip
       const label = clip.getAttribute?.('aria-label') ?? ''
-      const oldName = waiting ? label.replace(/^Large:\s*/, '') : all[at].alt || all[at].getAttribute?.('aria-label') || 'picture.png'
-      paint = painter(veil, pic, app, () => { paint = null; draw_.hidden = false; for (const b of arrows()) b.hidden = false }, { waiting, name: oldName, replace: blob => app.replace?.(clip, blob, oldName) })
+      const oldName = waiting ? label.replace(/^Large:\s*/, '') : showing.alt || showing.getAttribute?.('aria-label') || 'picture.png'
+      paint = painter(veil, pic, app, () => { paint = null; draw_.hidden = false; for (const b of arrows()) b.hidden = false }, { waiting, name: oldName, done: () => { if (waiting) close() }, replace: blob => app.replace?.(clip, blob, oldName) })
     }
     const close = () => { stop_paint(); veil.classList.add('out'); setTimeout(() => veil.remove(), 260); from.isConnected && from.focus({ preventScroll: true, focusVisible: false }) }
     const name = Object.assign(document.createElement('div'), { className: 'name' })

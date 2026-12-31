@@ -256,13 +256,53 @@ test "one level more or less thinking by a key, from its own choice on, and neve
 test "a picture that waits under the field opens large by its name, and a drawn one takes its place" {
     let m = started("Take a look")?
     let to: To = .Thread { room: "1", ask: 0 }
-    m.on(.File { to: to.clone(), said: "1 there !p/1/files/first.png" })
-    m.on(.File { to: to.clone(), said: "2 there !p/1/files/second.jpg" })
+    // These are the three words the page sends: the start on the field, then progress and the answer with no field.
+    m.on(.File { to: to.clone(), said: "a 0 ![first.png](</example/files/1-first.png>)" })
+    m.on(.File { to: to.clone(), said: "b 0 ![second.jpg](</example/files/1-second.jpg>)" })
+    m.on(.File { to: .New, said: "a there ![first.png](</example/files/1-first.png>)" })
+    m.on(.File { to: .New, said: "b there ![second.jpg](</example/files/1-second.jpg>)" })
     let clips = view(m).all_of("clip-pic")
     assert clips.len() == 2
-    assert clips[0].attr("aria-label") == .Some("Large: first.png".clone()) && clips[0].attr("data-do") == .Some("large".clone())
-    assert clips[1].attr("data-clip-i") == .Some("1".clone())
-    m.on(.FileAt { to: to.clone(), i: 1, said: "3 there 1 !p/1/files/second.png" })
+    assert clips[0].attr("aria-label") == .Some("Large: first.png".clone())
+    assert clips[0].attr("data-do") == .Some("large".clone())
+    assert clips[1].attr("aria-label") == .Some("Large: second.jpg".clone())
+    // The second picture is drawn: the place is marked with / after the progress, on the first event.
+    m.on(.File { to: to.clone(), said: "c 0 /1 second.png" })
+    m.on(.File { to: .New, said: "c 50 second.png" })
+    m.on(.File { to: .New, said: "c there ![second.png](</example/files/1-second.png>)" })
     let files = m.kept.drafts[0].files
-    assert files.len() == 2 && files[0] == "!p/1/files/first.png" && files[1] == "!p/1/files/second.png"
+    assert files.len() == 2
+    assert files[0] == "![first.png](</example/files/1-first.png>)"
+    assert files[1] == "![second.png](</example/files/1-second.png>)"
+}
+
+test "files whose names begin with digits and hold spaces arrive whole and are added" {
+    let m = started("Take a look")?
+    m.on(.File { to: .New, said: "a 0 0 a.png" })
+    m.on(.File { to: .New, said: "a there [0 a.png](</example/files/1-0 a.png>)" })
+    m.on(.File { to: .New, said: "b 0 12 plan of house.png" })
+    m.on(.File { to: .New, said: "b there [12 plan of house.png](</example/files/1-12 plan of house.png>)" })
+    let files = m.kept.drafts[0].files
+    assert files.len() == 2
+    assert files[0] == "[0 a.png](</example/files/1-0 a.png>)"
+    assert files[1] == "[12 plan of house.png](</example/files/1-12 plan of house.png>)"
+}
+
+test "a drawn picture follows the one it replaces when the waiting clips changed on the way" {
+    let m = started("Take a look")?
+    let to: To = .Thread { room: "1", ask: 0 }
+    m.on(.File { to: to.clone(), said: "a 0 ![first.png](</example/files/1-first.png>)" })
+    m.on(.File { to: to.clone(), said: "b 0 ![second.jpg](</example/files/1-second.jpg>)" })
+    m.on(.File { to: .New, said: "a there ![first.png](</example/files/1-first.png>)" })
+    m.on(.File { to: .New, said: "b there ![second.jpg](</example/files/1-second.jpg>)" })
+    // Drawing starts on the second, and while it is on its way the first is taken out and a third is added.
+    m.on(.File { to: to.clone(), said: "c 0 /1 second.jpg" })
+    m.on(.Unclip { to: to.clone(), i: 0 })
+    m.on(.File { to: to.clone(), said: "d 0 ![third.png](</example/files/1-third.png>)" })
+    m.on(.File { to: .New, said: "d there ![third.png](</example/files/1-third.png>)" })
+    m.on(.File { to: .New, said: "c there ![second.png](</example/files/1-second.png>)" })
+    let files = m.kept.drafts[0].files
+    assert files.len() == 2
+    assert files[0] == "![second.png](</example/files/1-second.png>)"
+    assert files[1] == "![third.png](</example/files/1-third.png>)"
 }

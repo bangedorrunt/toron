@@ -37,3 +37,14 @@ test "what does not come up is given up on, and tried again later" {
         assert watched(1000, 1000, 320) == "start;no;start;no;"
     }
 }
+
+test "every file of the page is served, so no new script is left out" { provide { std.sys.Host } {
+    let missed: Vec<str> = []
+    for e in std.sys.Fs.list("web") ?? [] {
+        let name = e.name.clone()
+        if name != "try.js" && (name.ends_with(".js") || name.ends_with(".css") || name.ends_with(".wasm") || name == "index.html" || name == "app.webmanifest" || name == "icon.svg" || name == "icon.png") {
+            if file("web", name).status != 200 { missed.push(name) }
+        }
+    }
+    assert missed == []
+} }

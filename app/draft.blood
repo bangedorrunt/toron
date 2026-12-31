@@ -11,7 +11,7 @@ pub struct Draft { pub to: To, pub text: str, pub files: Vec<str> = [] }
 pub struct Aside { pub at: i64, pub text: str, pub files: Vec<str> = [] }
 
 /// A file on its way, `part` of a hundred of it.
-pub struct Coming { id: str, to: To, name: str, part: u64 }
+pub struct Coming { id: str, to: To, name: str, part: u64, replaces: Option<str> = .None }
 
 /// So much is kept of what you put by.
 priv const ASIDES: u64 = 100
@@ -36,20 +36,44 @@ fn Model.blank(m: Model, to: To) -> bool { m.draft(to).trim() == "" && m.files_t
 
 // Files
 
-/// What the page says of a file: `ID PART NAME` on its way, `ID there WORDS`, `ID out` when you stopped it, or `ID gone`
-/// when it was not taken: then what was to go with it stays here.
+/// What the page says of a file: `ID PART [/[PLACE]] NAME` on its way, `ID there WORDS`, `ID out` when you stopped it,
+/// or `ID gone` when it was not taken: then what was to go with it stays here.
+/// A place starts with `/`, which no file name can begin with, and is only on the first event. It is held by the
+/// words of the picture it replaces, so one taken out or one added on the way cannot move the drawn picture.
 fn Model.file_comes(mut m: Model, to: To, said: str) {
     let p = said.split(" ")
     if p.len() < 2 { return }
     let id = p[0].clone()
-    let rest = std.text.join([x.clone() for x in p[2..]], " ")
     let part: Option<u64> = try std.text.parse_u64(p[1])
+    let marked = p.len() >= 4 && p[2].starts_with("/")
+    let from = if marked { 3u64 } else { 2u64 }
+    let rest = std.text.join([x.clone() for x in p[from..]], " ")
     // It goes where it was given to, also when you look elsewhere by now.
     let there = to.clone()
-    for c in m.fetching { if c.id == id { there = c.to.clone() } }
+    let replaces: Option<str> = .None
+    for c in m.fetching { if c.id == id { there = c.to.clone(); replaces = c.replaces.clone() } }
     m.fetching.retain({ c => c.id != id })
-    if part is .Some(part) { m.fetching.push(Coming { id, to: there, name: rest, part }); return }
-    if p[1] == "there" && rest != "" { let files = m.files_to(there); if !files.contains(rest) { files.push(rest) }; m.writes(there, m.draft(there), files) }
+    if part is .Some(part) {
+        if marked && replaces is .None {
+            let slot: Option<u64> = try std.text.parse_u64(p[2][1..])
+            if slot is .Some(i) { let files = m.files_to(to.clone()); if i < files.len() { replaces = .Some(files[i].clone()) } }
+        }
+        m.fetching.push(Coming { id, to: there, name: rest, part, replaces }); return
+    }
+    if p[1] == "there" && rest != "" {
+        let files = m.files_to(there.clone())
+        let next = files.clone()
+        match replaces {
+            .Some(was) => {
+                let at = 0u64
+                let found = false
+                for i in 0..next.len() { if next[i] == was { at = i; found = true } }
+                if found { next[at] = rest } else { next.push(rest) }
+            }
+            .None => if !next.contains(rest.clone()) { next.push(rest) }
+        }
+        m.writes(there, m.draft(there), next)
+    }
     if p[1] == "gone" && m.later is .Some(l) && l.0 == there { m.later = .None }
     let .Some((to, turn)) = m.later.clone() else { return }
     if !m.fetching.any({ c => c.to == to }) { m.later = .None; m.send_words(to, turn) }
@@ -74,9 +98,9 @@ fn Model.clips(m: Model, to: To, base: str) -> Vec<Node> {
         let pieces = raw.split("/")
         let called = pieces[pieces.len() - 1].clone()
         let look = if files[i].starts_with("!") {
-            el("button", "pic clip-pic", [el("img", "", []).with("src", "$base/files/$called").with("alt", "")]).with("aria-label", "Large: $called").with("data-do", "large").with("data-clip", files[i].clone()).with("data-clip-i", "$i")
+            el("button", "pic clip-pic", [el("img", "", []).with("src", "$base/files/$called").with("alt", name.clone())]).with("aria-label", "Large: $name").with("data-do", "large").with("data-clip", files[i].clone())
         } else { icon("file") }
-        out.push(el("div", "clip", [look, words("span", "cut", called.clone()), tool("x", "Without $called", .Unclip { to: to.clone(), i })]).with("data-clip", files[i].clone()).keyed("clip ${files[i]}"))
+        out.push(el("div", "clip", [look, words("span", "cut", name.clone()), tool("x", "Without $called", .Unclip { to: to.clone(), i })]).with("data-clip", files[i].clone()).keyed("clip ${files[i]}"))
     }
     for c in m.fetching {
         if c.to != to { continue }

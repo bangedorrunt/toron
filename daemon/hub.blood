@@ -995,7 +995,7 @@ priv fn app_file(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str, name:
 fn file(web: str, name: str, build: str = "") -> http.Response needs { std.sys.Fs } {
     let kind = match name {
         "index.html" => "text/html; charset=utf-8"
-        "app.js" | "touch.js" | "read.js" | "write.js" | "said.js" | "like.js" | "had.js" | "icons.js" | "sw.js" => "text/javascript; charset=utf-8"
+        "app.js" | "touch.js" | "read.js" | "write.js" | "said.js" | "paint.js" | "like.js" | "had.js" | "icons.js" | "sw.js" => "text/javascript; charset=utf-8"
         "app.webmanifest" => "application/manifest+json"
         "icon.svg" => "image/svg+xml"
         "icon.png" => "image/png"

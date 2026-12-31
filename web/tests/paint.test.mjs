@@ -163,9 +163,11 @@ test('Done on a picture waiting in the box takes its place, with its own name as
   globalThis.File = class { constructor(parts, name) { this.name = name } }
   const veil = { kids: [], classList: { add() {}, remove() {} }, append(...xs) { this.kids.push(...xs) }, getBoundingClientRect: () => ({ left: 0, top: 0 }) }
   const pic = { naturalWidth: 400, naturalHeight: 200, getBoundingClientRect: () => ({ width: 200, height: 100 }) }
-  painter(veil, pic, { add: files => added.push(files[0].name) }, () => {}, { waiting: true, name: 'photo.heic', replace: blob => replaced.push(blob.type) })
+  let closed = 0
+  painter(veil, pic, { add: files => added.push(files[0].name) }, () => {}, { waiting: true, name: 'photo.heic', done: () => closed++, replace: blob => replaced.push(blob.type) })
   const done = veil.kids.flatMap(k => k.kids ?? []).find(b => b.dataset.paint === 'done')
   done.listeners.click()
   assert.deepEqual(replaced, ['image/png'])
   assert.deepEqual(added, [])
+  assert.equal(closed, 1)
 })
