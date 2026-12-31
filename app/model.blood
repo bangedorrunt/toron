@@ -825,19 +825,26 @@ fn Model.send(mut m: Model, path: str, body: Option<str>, move about: About) {
     m.next += 1
 }
 
+/// The address to say to, with the hash of the waiting words the page saw behind a query.
+priv fn tell_path(m: Model, room: str, words: str) -> str {
+    let path: str = "${m.room_of(room).base()}/tell"
+    if words == "" { path.clone() } else { "$path?words=$words" }
+}
+
 fn Model.tell(mut m: Model, room: str, x: core.In) { m.send("${m.room_of(room).base()}/tell", .Some(std.json.encode(x)), .Any) }
 /// The same, carrying which waiting words the page saw, so the daemon can refuse if they moved.
-fn Model.tell_words(mut m: Model, room: str, x: core.In, words: str) { m.send("${m.room_of(room).base()}/tell${if words == "" { "" } else { "?words=$words" }}", .Some(std.json.encode(x)), .Any) }
+fn Model.tell_words(mut m: Model, room: str, x: core.In, words: str) { m.send(tell_path(m, room, words), .Some(std.json.encode(x)), .Any) }
 /// All of it happens or nothing.
 fn Model.tell_all(mut m: Model, room: str, xs: Vec<core.In>) { m.send("${m.room_of(room).base()}/tell", .Some(std.json.encode(xs)), .Any) }
-fn Model.tell_all_words(mut m: Model, room: str, xs: Vec<core.In>, words: str) { m.send("${m.room_of(room).base()}/tell${if words == "" { "" } else { "?words=$words" }}", .Some(std.json.encode(xs)), .Any) }
+fn Model.tell_all_words(mut m: Model, room: str, xs: Vec<core.In>, words: str) { m.send(tell_path(m, room, words), .Some(std.json.encode(xs)), .Any) }
 
 /// The same with words that must not get lost.
 fn Model.say(mut m: Model, room: str, x: core.In, to: To, text: str) { m.say_words(room, x, to, text, "") }
 fn Model.say_words(mut m: Model, room: str, x: core.In, to: To, text: str, words: str) {
     let body = std.json.encode(x)
+    let path = tell_path(m, room, words)
     // Two windows that say something at the same moment say different things, or it is the same word twice.
-    m.kept.out.push(Sent { once: "${m.now}-${m.next}-${core.short_hash(std.bytes.of_str(body))}", path: "${m.room_of(room).base()}/tell${if words == "" { "" } else { "?words=$words" }}", body, to: to.clone(), text: text.clone(), at: m.now })
+    m.kept.out.push(Sent { once: "${m.now}-${m.next}-${core.short_hash(std.bytes.of_str(body))}", path: path.clone(), body, to: to.clone(), text: text.clone(), at: m.now })
     m.sends()
 }
 
