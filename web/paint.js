@@ -29,11 +29,30 @@ export function painter(veil, pic, app, onDone = () => {}, opts = {}) {
   const canvas = Object.assign(document.createElement('canvas'), { className: 'paint', width, height })
   const ctx = canvas.getContext('2d')
   const bar = Object.assign(document.createElement('div'), { className: 'painting', role: 'toolbar', 'aria-label': 'Drawing tools' })
+  let down = null
   const button = (name, label, go, role = '') => {
     const b = Object.assign(document.createElement('button'), { className: role === 'radio' ? 'dye' : 'tool', title: label, ariaLabel: label, textContent: label })
     b.dataset.paint = name
     if (role) b.setAttribute('role', role)
-    b.addEventListener('click', go)
+    // A touch tap's click is not always delivered; a press that slid onto another button is no tap.
+    let done = false
+    b.addEventListener('pointerdown', ev => { down = { b, id: ev.pointerId, x: ev.clientX, y: ev.clientY }; done = false })
+    b.addEventListener('pointerup', ev => {
+      const d = down
+      down = null
+      if (!d || d.b !== b || d.id !== ev.pointerId) return
+      if (Math.abs((ev.clientX ?? d.x) - d.x) + Math.abs((ev.clientY ?? d.y) - d.y) > 12) return
+      if (done) return
+      done = true
+      go()
+    })
+    b.addEventListener('click', ev => {
+      down = null
+      // The click a pointer tap brings has a count; a key press has none and always acts.
+      if (done && (ev?.detail ?? 0) > 0) { done = false; return }
+      done = false
+      go()
+    })
     bar.append(b)
     return b
   }
@@ -157,7 +176,6 @@ export function painter(veil, pic, app, onDone = () => {}, opts = {}) {
   })
   const finish = ev => {
     ev.stopPropagation()
-    if (ev.pointerId !== undefined && canvas.hasPointerCapture?.(ev.pointerId)) canvas.releasePointerCapture?.(ev.pointerId)
     if (!live || (ev.pointerId !== undefined && live_id !== null && ev.pointerId !== live_id)) return
     const last = marks[marks.length - 1]
     if (!(live.kind === 'draw' && last?.kind === 'draw' && last.color === live.color && JSON.stringify(last.points) === JSON.stringify(live.points))) {
