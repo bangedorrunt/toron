@@ -152,6 +152,20 @@ fn Model.chooses(mut m: Model, place: Place, range: bool) {
 }
 priv fn place_in(rows: Vec<Place>, one: Option<Place>) -> Option<u64> { if one is .Some(p) { for i in 0..rows.len() { if rows[i] == p { return .Some(i) } } }; .None }
 
+/// One press takes, or lets go of, every thread visible in the list.
+fn Model.chooses_all(mut m: Model) {
+    let visible = m.row_places()
+    let every = !visible.is_empty() && visible.all({ p => m.several.contains(p) })
+    if every {
+        m.several.retain({ p => !visible.contains(p) })
+    } else {
+        for p in visible { if !m.several.contains(p) { m.several.push(p.clone()) } }
+        m.choosing = true
+    }
+    m.ranged = []
+    m.anchor = .None
+}
+
 fn Model.unchooses(mut m: Model) { m.several = []; m.ranged = []; m.anchor = .None; m.choosing = false }
 
 /// What can be done to many threads at once.
@@ -194,6 +208,8 @@ priv fn chosen_bar(m: Model) -> Node {
         kids.push(tool("circle-stop", "Stop", .Many(.Stop)))
         kids.push(tool("archive", "Put away", .Many(.Away(true))))
     }
+    let every = !m.row_places().is_empty() && m.row_places().all({ p => m.several.contains(p) })
+    kids.push(btn(if every { "Deselect all" } else { "Select all" }, "sm ghost", .ChooseAll))
     kids.push(tool("x", "Choose none", .Unchoose))
     el("div", "chosen", kids).with("role", "toolbar").with("aria-label", "What to do with them").keyed("chosen")
 }

@@ -692,3 +692,20 @@ test "pressing a row of the recent list is the same as Enter on it" {
     press.on(click.1.clone())
     assert std.json.encode(enter.at) == std.json.encode(press.at) && press.recent_at is .None && !press.recent_shown
 }
+
+test "one press in the phone bar selects or deselects every visible thread" {
+    let m = some_threads(["One", "Two", "Three", "Four"])?
+    m.on(.Choosing)
+    assert m.says("Press the ones you mean")
+    assert m.press("Select all")?
+    assert m.several.len() == 4 && m.says("4 chosen") && m.says("Deselect all")
+    assert m.press("Deselect all")?
+    assert m.several.is_empty() && m.choosing && m.says("Press the ones you mean")
+    // One already chosen, then all, then none of them.
+    m.on(.Choose { place: at(2), range: false })
+    assert m.several == [at(2)]
+    assert m.press("Select all")?
+    assert m.several.len() == 4
+    assert m.press("Deselect all")?
+    assert m.several.is_empty()
+}

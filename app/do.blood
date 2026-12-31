@@ -83,6 +83,8 @@ pub enum Msg {
     Uncap { room: str, seats: Vec<u64> }
     /// Move one waiting message of yours right after another, or before all that wait.
     Reorder { room: str, ask: u64, after: Vec<u64>, words: str = "" }
+    /// Select or deselect every visible thread at once.
+    ChooseAll
     /// Hold this one seat past its limit, without changing the project's setting.
     CapSeat { room: str, seats: Vec<u64>, until: i64, why: str }
     /// Sends one away that has nothing to do.
@@ -829,6 +831,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Choose { place, range } => { if m.row is .Some(_) { m.choosing = true }; m.menu = .None; m.row = .None; m.rest = .None; m.chooses(place, range) }
         .Choosing => { m.menu = .None; m.choosing = true }
         .Unchoose => { m.recent_at = .None; m.recent_shown = false; m.unchooses() }
+        .ChooseAll => m.chooses_all()
         .Many(does) if does is .Away(true) && m.yes("sure_away") && !m.sure => m.ask(.Sure { title: "Put ${count(m.several.len(), "thread", "threads")} away?", about: "They go under Put away in the list, where you can bring them back.", yes: "Put away", does: .Many(does) }, "", false)
         .Many(does) => m.does_all(does)
         .Drag { place, by } => m.drags(place, by)
