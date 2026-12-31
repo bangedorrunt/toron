@@ -18,7 +18,9 @@ test "the door keeps owner routes for the owner, refuses a stale session's tools
     provide { Door(h, Panes { kind: .Hidden, session: "test" }, 7717, "/bin/toron"), http.WorkerLane.None, http.SseHub.None, http.PipeLane.None } {
         // `/replies` and `/as/...` are owner routes: a seat's key cannot reach them.
         assert http.call_exchange(http.TestReq.post("/replies").bearer(seat.clone()).body_text("{}")).status == 404
-        assert http.call_exchange(http.TestReq.post("/as/bo/1").bearer(seat.clone()).body_text("{}")).status == 404
+        let as_seat = http.call_exchange(http.TestReq.post("/as/bo/1").bearer(seat.clone()).body_text("{}")).status
+        let as_owner = http.call_exchange(http.TestReq.post("/as/bo/1").bearer(owner.clone()).body_text("{}")).status
+        assert as_seat == 404 && as_owner != as_seat
         assert http.call_exchange(http.TestReq.post("/replies").bearer(owner.clone()).body_text("{}")).status != 404
         // A session whose epoch was taken gets 401 on `/tools`; the current one is heard.
         assert http.call_exchange(http.TestReq.post("/tools").bearer(stale.clone())).status == 401
