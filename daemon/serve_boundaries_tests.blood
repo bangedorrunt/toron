@@ -30,3 +30,14 @@ test "the door keeps owner routes for the owner, refuses a stale session's tools
         assert http.call_exchange(http.TestReq.post("/tell?words=$hash").bearer(owner.clone()).body_text(std.json.encode(drop))).status == 200
     }
 }}
+
+test "a server asked for any port takes the one it used last when it is free" { provide { std.sys.Host } {
+    let dir = "/tmp/toron-bind-last"
+    let _ = try { std.sys.Fs.make_dir_all(dir)? } catch { _ => {} }
+    defer { let _ = try std.sys.Fs.remove_tree(dir) }
+    let want = 7831u64
+    let _ = try { std.sys.Fs.write_atomic("$dir/door", std.bytes.of_str("$want key"))? } catch { _ => {} }
+    let (server, handle, port) = bind(dir, 0)?
+    defer { let _ = server.close(); handle.release() }
+    assert port.to_u64() == want
+} }
