@@ -260,6 +260,9 @@ export function moves(root, app) {
   const lift = () => setTimeout(() => $$('.down').forEach(n => n.classList.remove('down')), 60)
   for (const e of ['pointerup', 'pointercancel', 'blur']) addEventListener(e, lift)
 
+  // Native dragging of text or buttons cancels the pointer stream our own drags follow.
+  root.addEventListener('dragstart', ev => ev.preventDefault())
+
   // ---- drag: pages go back to the right, sheets go down, a thread slides aside to show what can be
   // done with it. Each can be caught while it still moves, and speed counts as much as distance.
   let drag = null, moved = false, stays = 0, held = false
@@ -304,7 +307,11 @@ export function moves(root, app) {
     row: {
       start: d => { shut(d.row); d.wide = d.row.querySelectorAll('.acts button').length * 60 + 6; d.from = shift(d.el)[0] || 0; d.row.classList.remove('snap') },
       move(d, n) { const x = n > 0 ? soft(n, 40) : n < -d.wide ? -d.wide + soft(n + d.wide, 50) : n; d.el.style.translate = x + 'px 0'; d.row.style.setProperty('--shown', Math.min(1, Math.max(0, -x / d.wide))) },
-      end(d, n, speed) { open(d.row, speed < -.3 || (n < -d.wide / 2 && speed < .3) ? d.wide : 0) },
+      end(d, n, speed) {
+        const full = d.row.querySelector('.acts button')
+        if (full && n < -(d.wide + 44)) { open(d.row, 0); return press(full) }
+        open(d.row, speed < -.3 || (n < -d.wide / 2 && speed < .3) ? d.wide : 0)
+      },
     },
   }
   root.addEventListener('pointerdown', ev => {
@@ -380,11 +387,13 @@ export function moves(root, app) {
     const chip = ev.target.closest?.('[data-row-chip]')
     if (!chip || ev.button || ev.target.closest?.('[data-row-form], .chip-move')) return
     ev.preventDefault()
+    const holder = chip.closest?.('.chip') ?? chip
+    chip.setPointerCapture?.(ev.pointerId)
     const mark = document.createElement('span')
     mark.className = 'row-insert'
     const over = new AbortController(), signal = over.signal
     let lane = null, at = 0
-    chip.classList.add('dragging')
+    holder.classList.add('dragging')
     const move = m => {
       const to = document.elementFromPoint(m.clientX, m.clientY)?.closest?.('[data-row-lane]')
       mark.remove()
@@ -401,7 +410,7 @@ export function moves(root, app) {
     }
     const end = (cancelled = false) => {
       over.abort()
-      chip.classList.remove('dragging')
+      holder.classList.remove('dragging')
       mark.remove()
       if (!cancelled && lane) app.event('rowdrop', chip, lane + ':' + at)
     }
@@ -410,6 +419,8 @@ export function moves(root, app) {
     addEventListener('pointerup', () => end(false), { signal })
     addEventListener('pointercancel', () => end(true), { signal })
     addEventListener('keydown', escape, { capture: true, signal })
+    addEventListener('dragstart', ev => ev.preventDefault(), { signal })
+    addEventListener('selectstart', ev => ev.preventDefault(), { signal })
   })
 
   // The first page stands there; only what comes later moves in.

@@ -335,3 +335,30 @@ test "the page may hold one seat past its limit, and a guest who may only read m
         assert !(h.world.seats[1].at is .Capped { .. }) && h.world.opens(1) == 0
     }
 }
+
+/// A disk that refuses to sync, the way a full disk refuses to take a commit.
+priv layer NoSync(): std.sys.Fs needs { std.sys.Fs } {
+    fn sync(fd: std.os.Fd, how: std.os.SyncMode) fails { std.sys.IoError } {
+        fail std.sys.io(.Denied, "no room on the disk")
+    }
+    ..
+}
+
+test "a word counts only once its line is on the disk, and deciding touches nothing outside" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        let x = core.In.Ask { by: core.YOU, epoch: 0, parent: .None, to: .None, kind: .Reply { choices: [] }, text: "well?", after: [] }
+        let h = House.open("/commit", "/repo", "x", 1)?
+        provide { std.sys.Fs = NoSync() } {
+            assert (try h.tell_once(2, [x.clone()], "once")) is .Err(.Log(_))
+        }
+        // Nothing was announced and the name stays free while the line is not on the disk.
+        assert !h.heard_once("once") && h.failed && h.hands.told is .None
+        // Once there is room again, a fresh start reads no half line and takes the word.
+        House.close(move h)
+        let h2 = House.open("/commit", "/repo", "x", 2)?
+        defer House.close(move h2)
+        let before = h2.world.asks.len()
+        h2.tell_once(3, [x.clone()], "once")?
+        assert h2.heard_once("once") && h2.world.asks.len() == before
+    }
+}

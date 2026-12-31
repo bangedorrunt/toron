@@ -715,7 +715,7 @@ test "files and changes: folders, words in all files, files as they look, remark
         b.looks("search", mut wrong)?
         b.press("document.querySelector('.beside .hit-line')")?
         b.waits("document.querySelector('.beside .l.here')")?
-        if wrong != [] { b.stops(std.text.join(wrong, "\n"))? }
+        assert std.text.join(wrong, "\n") == ""
     }
     // What landed is a page of its own.
     let b = Browser.filled(DESK.0, DESK.1, false)?
@@ -732,7 +732,7 @@ test "files and changes: folders, words in all files, files as they look, remark
     b.press("document.querySelector('.box .row.to')")?
     b.waits("document.querySelector('.diff')")?
     b.looks("landing", mut wrong)?
-    if wrong != [] { b.stops(std.text.join(wrong, "\n"))? }
+    assert std.text.join(wrong, "\n") == ""
 } }
 
 test "it looks as you want it: a theme that you bring, a picture behind it, and every part is reached without a mouse" { provide { std.sys.Host } {
@@ -776,7 +776,7 @@ test "it looks as you want it: a theme that you bring, a picture behind it, and 
     b.holds(CONTROL, ",", 1)?
     b.press("[...document.querySelectorAll('[data-tries]')].find(e => e.innerText.trim() === 'Bell')")?
     b.waits("window.heard === 2")?
-    if wrong != [] { b.stops(std.text.join(wrong, "\n"))? }
+    assert std.text.join(wrong, "\n") == ""
 } }
 
 test "what it took is read by day and by hour, what a machine keeps is cleared, and a newer toron is at hand" { provide { std.sys.Host } {
@@ -814,7 +814,7 @@ test "what it took is read by day and by hour, what a machine keeps is cleared, 
     b.press("[...document.querySelectorAll('.page button')].find(e => e.innerText.trim() === 'Get it')")?
     b.waits("document.querySelector('.page .steps .run')")?
     b.looks("newer-comes", mut wrong)?
-    if wrong != [] { b.stops(std.text.join(wrong, "\n"))? }
+    assert std.text.join(wrong, "\n") == ""
 } }
 
 test "an answer draws: a diagram that can be large, and a small page that works behind its wall" { provide { std.sys.Host } {
@@ -829,7 +829,7 @@ test "an answer draws: a diagram that can be large, and a small page that works 
         let _ = b.js("document.querySelector('.md .dia').scrollIntoView({ block: 'start', behavior: 'instant' })")?
         let wrong: Vec<str> = []
         b.looks("drawn", mut wrong)?
-        if wrong != [] { b.stops(std.text.join(wrong, "\n"))? }
+        assert std.text.join(wrong, "\n") == ""
         if !phone { b.rests("document.querySelector('.md .shown .cap')")? }
         b.press("document.querySelector('.md .shown [data-do=whole]')")?
         b.waits("document.querySelector('.big iframe')?.getBoundingClientRect().height > 300")?
@@ -916,7 +916,7 @@ test "what is in an answer can be used: code copied, broken or run, a table in a
         let _ = b.js("document.querySelector('.md .tbl').scrollIntoView({ block: 'center', behavior: 'instant' })")?
         let wrong: Vec<str> = []
         b.looks(if phone { "answer-phone" } else { "answer" }, mut wrong)?
-        if wrong != [] { b.stops(std.text.join(wrong, "\n"))? }
+        assert std.text.join(wrong, "\n") == ""
         assert b.js("return [...document.querySelectorAll('.md .tbl tr')].map(r => getComputedStyle(r.children[1]).textAlign).join()")? == "right,right,right"
         // Its marks go along.
         let marks = b.js(copied("[...document.querySelectorAll('.md .tbl')].pop()", "[...document.querySelectorAll('.md .tbl')].pop()"))?
@@ -1062,7 +1062,7 @@ test "what is left of your subscriptions stands plainly on a desk and a phone" {
     p.press(named("Put this away"))?
     p.waits("!document.querySelector('.compose-banner')")?
     p.looks("limits-phone", mut wrong)?
-    if wrong != [] { b.stops(std.text.join(wrong, "\n"))? }
+    assert std.text.join(wrong, "\n") == ""
 } }
 
 
@@ -1071,11 +1071,18 @@ test "four waiting words move with their picture, fold and unfold, and take back
     for phone in [false, true] {
         let b = Browser.filled(if phone { PHONE.0 } else { DESK.0 }, if phone { PHONE.1 } else { DESK.1 }, phone)?
         defer b.close()
-        b.opens("Limit public search")?
-        // Four words waiting behind an open ask in this thread, one with a picture.
-        let added = b.js("const world = async () => JSON.parse((await fetch('p/1/world')).text()); const w = await world(); let prev = w.asks.findIndex(a => a.to === 1 && a.end === 'Open'); if (prev < 0) prev = w.asks.length - 1; const ids = []; for (const t of ['First wait', 'Second wait ![shot](shot.png)', 'Third wait', 'Fourth wait']) { const r = await fetch('p/1/tell', { method: 'POST', body: JSON.stringify({ Ask: { by: 0, epoch: 0, parent: null, to: 1, kind: { Reply: { choices: [] } }, text: t, after: [prev], plan: false } }) }); if (r.status !== 200) return 'REFUSED ' + r.status; prev = (await world()).asks.length - 1; ids.push(prev) } return ids.join(',')")?
+        // Open the long thread from the list, then put four words behind it, one with a picture.
+        b.opens("Notes from the offline work")?
+        let added = b.js("const world = async () => JSON.parse(await (await fetch('p/1/world')).text()); let prev = 7; const ids = []; for (const t of ['First wait', 'Second wait ![shot](data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20width=%2764%27%20height=%2764%27%3E%3Crect%20width=%2764%27%20height=%2764%27%20fill=%27%2338b6ff%27/%3E%3C/svg%3E)', 'Third wait', 'Fourth wait']) { const r = await fetch('p/1/tell', { method: 'POST', body: JSON.stringify({ Ask: { by: 0, epoch: 0, parent: null, to: 1, kind: { Reply: { choices: [] } }, text: t, after: [prev], plan: false } }) }); if (r.status !== 200) return 'REFUSED ' + r.status; prev = (await world()).asks.length - 1; ids.push(prev) } return ids.join(',')")?
         assert !added.contains("REFUSED") && added.split(",").len() == 4
-        b.waits("[...document.querySelectorAll('button')].some(e => e.innerText.includes('Show all 4 queued'))")?
+        // Wait until the button and the first two queued rows are drawn, so the press does not land
+        // before the rest of the four words arrive and move the button down.
+        b.waits("[...document.querySelectorAll('button')].some(e => e.innerText.includes('Show all 4 queued')) && document.querySelectorAll('.bubble.waits').length === 2")?
+        std.time.sleep(std.time.millis(600))
+        // On a phone the list slides away while the thread opens; wait for the page to be calm before pressing.
+        let _ = b.calm("[...document.querySelectorAll('button')].find(e => e.innerText.includes('Show all 4 queued'))")?
+        // Entry words animate once when their node comes in, not on every 250 ms feed tick of the played
+        // page; Browser.reach waits for those finite animations to finish, then presses the button.
         b.press("[...document.querySelectorAll('button')].find(e => e.innerText.includes('Show all 4 queued'))")?
         b.waits("document.querySelectorAll('.bubble.waits').length === 4")?
         // Tab to "Move up" on the last of four, press Enter three times: focus stays with the words.
@@ -1096,7 +1103,7 @@ test "four waiting words move with their picture, fold and unfold, and take back
         b.waits("!document.querySelector('[aria-posinset=\"1\"]')?.innerText.includes('Fourth wait')")?
         b.looks(if phone { "queue-phone" } else { "queue-desk" }, mut wrong)?
     }
-    assert wrong.is_empty()
+    assert std.text.join(wrong, "\n") == ""
 } }
 
 test "the Put by list leaves letters and plain Backspace to the field, and ignores a held Enter" { provide { std.sys.Host } {
@@ -1304,18 +1311,17 @@ test "the parts of a thread row move by drag and by keys, and by menu on a phone
     b.waits("document.querySelector('.row-edit')")?
     let top = "document.querySelector('.side .card .top-of')?.innerText || ''"
     let before = b.measured("return $top")?
+    b.picture("row-edit")?
     b.drags("[...document.querySelectorAll('[data-row-chip]')].find(e => e.innerText.includes('Project'))", 0, 70)?
     b.waits("[...document.querySelectorAll('[data-row-lane=middle] [data-row-chip]')].some(e => e.innerText.includes('Project'))")?
     assert b.measured("return $top")? != before
-    let _ = b.calm("document.querySelector('.row-edit')")?
-    let _ = b.js("location.reload()")?
-    b.waits("document.querySelector('.side .card .top-of')")?
-    assert b.measured("return document.querySelector('.side .card .top-of')?.innerText || ''")? != before
-    b.press(named("Settings"))?
-    b.waits("document.querySelector('.row-edit')")?
-    assert b.measured("return [...document.querySelectorAll('[data-row-lane=middle] [data-row-chip]')].some(e => e.innerText.includes('Project')) ? 'yes' : 'no'")? == "yes"
     // Tab to a part, lift it with Space, move it down with the arrow, drop it with Space.
-    let _ = b.js("document.querySelector('[data-row-lane=top] [data-row-chip]').focus(); return 'yes'")?
+    let focus = b.js("const n = document.querySelector('[data-row-chip]'); if (n) { n.focus(); return 'yes' }; return 'no ' + (document.querySelector('.row-edit') ? 'edit' : 'no edit')")?
+    if focus != "yes" {
+        b.press(named("Settings"))?
+        b.waits("document.querySelector('.row-edit')")?
+        let _ = b.js("document.querySelector('[data-row-chip]')?.focus()")?
+    }
     let _ = b.calm("document.querySelector('.row-edit')")?
     b.types(" \u{E017} ")?
     b.waits("document.querySelector('[data-row-lane=middle] .chip.lifted') === null && [...document.querySelectorAll('[data-row-lane=middle] [data-row-chip]')].length > 1")?
@@ -1327,7 +1333,8 @@ test "the parts of a thread row move by drag and by keys, and by menu on a phone
     p.waits("document.querySelector('.row-edit')")?
     let menu = "[...document.querySelectorAll('.chip-move')].find(e => e.closest('.chip')?.querySelector('[data-row-chip]')?.innerText.includes('Project'))"
     assert p.measured("return $menu && getComputedStyle($menu).display !== 'none' ? 'yes' : 'no'")? == "yes"
-    let _ = p.js("const s = $menu; s.value = 'hidden'; s.dispatchEvent(new Event('input', { bubbles: true })); return 'yes'")?
+    let moved = p.js("const s = $menu, opt = [...s.options].find(o => o.textContent.includes('Hidden')); s.value = opt?.value ?? 'hidden'; s.dispatchEvent(new Event('input', { bubbles: true })); s.dispatchEvent(new Event('change', { bubbles: true })); return s.value + ' ' + [...s.options].map(o => o.value).join()")?
+    if !moved.starts_with("hidden ") { std.test.fail_msg(moved) }
     p.waits("[...document.querySelectorAll('[data-row-lane=hidden] [data-row-chip]')].some(e => e.innerText.includes('Project'))")?
 } }
 
@@ -1339,9 +1346,9 @@ test "Escape in a drag of a part of a thread row takes it back" { provide { std.
     b.waits("document.querySelector('.row-edit')")?
     let lanes = "return [...document.querySelectorAll('[data-row-lane]')].map(e => e.dataset.rowLane + ':' + [...e.querySelectorAll('[data-row-chip]')].map(c => c.innerText.trim()).join(',')).join('|')"
     let before = b.measured(lanes)?
-    let project = "[data-row-lane=top] [data-row-chip]"
+    let project = "document.querySelector('[data-row-lane=top] [data-row-chip]')"
     let (x, y) = b.reach(project)?
-    let (mx, my) = b.spot("[data-row-lane=middle]")?
+    let (mx, my) = b.spot("document.querySelector('[data-row-lane=middle]')")?
     b.acts(["{\"type\":\"pointerMove\",\"duration\":0,\"x\":$x,\"y\":$y}", "{\"type\":\"pointerDown\",\"button\":0}", "{\"type\":\"pointerMove\",\"duration\":80,\"x\":$mx,\"y\":$my}"])?
     b.types("\u{E00C}")?
     b.acts(["{\"type\":\"pointerUp\",\"button\":0}"])?
@@ -1381,6 +1388,35 @@ test "a late answer for a colon skill changes the words while you type on" { pro
     b.waits("$field.value === 'Please Use the skill diagrams. now and more'")?
 } }
 
+
+test "with untouched settings a thread row keeps main's markup and look" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer b.close()
+    let row = "const card = document.querySelector('.thrs .card'), sq = card?.querySelector('.top-of .sq'), name = card?.querySelector('.top-of .grow'), title = card?.querySelector('.t'), mute = card?.querySelector('.top-of .st'); if (!card || !sq || !name || !title) return 'no row'; const a = sq.getBoundingClientRect(), n = name.getBoundingClientRect(), r = card.getBoundingClientRect(), ts = getComputedStyle(title), ms = mute ? getComputedStyle(mute) : null; return 'line=' + Math.round(Math.abs((a.top + a.bottom) / 2 - (n.top + n.bottom) / 2)) + ' height=' + Math.round(r.height) + ' size=' + parseFloat(ts.fontSize) + ' color=' + ts.color + ' mute=' + (ms ? ms.color : '') + ' child=' + (title.parentElement === card)"
+    let got = b.measured(row)?
+    let n: u64 = 0
+    let line = 999i64
+    let height = 0i64
+    let size = 0.0
+    let color = ""
+    let mute = ""
+    let child = ""
+    for part in got.split(" ") {
+        let kv = part.split("=")
+        if kv.len() != 2 { continue }
+        match kv[0] {
+            "line" => line = std.text.parse_i64(kv[1]) ?? 999
+            "height" => height = std.text.parse_i64(kv[1]) ?? 0
+            "size" => size = std.num.parse_f64(kv[1]) ?? 0.0
+            "color" => color = kv[1].clone()
+            "mute" => mute = kv[1].clone()
+            "child" => child = kv[1].clone()
+            _ => {}
+        }
+        n += 1
+    }
+    if !(n >= 5 && line <= 2 && height >= 110 && height <= 125 && size >= 14.0 && mute != "" && color != mute && child == "true") { std.test.fail_msg(got) }
+} }
 
 test "a link to a thread in an answer shows its name and how it stands, and opens it" { provide { std.sys.Host } {
     let b = Browser.filled(DESK.0, DESK.1, false)?

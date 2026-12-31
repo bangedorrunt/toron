@@ -438,6 +438,8 @@ pub fn Msg.saying(move msg: Msg, value: str) -> Msg {
         .Type { .. } => .Type { text: value.clone() }
         .Pause { field, .. } => .Pause { field, value: value.clone() }
         .Drag { place, .. } => .Drag { place, by: std.text.parse_i64(value) ?? 0 }
+        .RowDrop { key, .. } => .RowDrop { key, drop: value.clone() }
+        .RowAct { key, .. } => .RowAct { key, what: value.clone() }
         .Open { .. } => .Open { text: value.clone() }
         .Offer { i, field, .. } => .Offer { i, field, value: value.clone() }
         .Plot { field, .. } => .Plot { field, value: value.clone() }
@@ -1102,7 +1104,13 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             m.hears = .None
             if key != "Escape" { m.on(.Put { spot: .Here, key: "key/$id", value: key }) }
         }
-        .Put { spot, key, value } => match spot {
+        .Put { spot, key, value } => {
+            let (key, value) = if key == "swipe_full" || key == "swipe_second" {
+                ("swipes", swipe_change(m.pref("swipes"), if key == "swipe_full" { "full" } else { "second" }, value.clone()))
+            } else {
+                (key.clone(), value.clone())
+            }
+            match spot {
             .Here => {
                 m.kept.set.retain({ s => s.key != key })
                 if key == "plan" { m.plan = value == "yes" }
@@ -1116,6 +1124,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
                 while secret_in(text) is .Some(secret) { text = m.kept_out(room, text, secret) }
                 let r = m.room_of(room).to_owned()
                 m.put(r.hub, r.id, key, .Some(text))
+            }
             }
         }
         .Unset { spot, key } => match spot {

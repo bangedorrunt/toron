@@ -357,3 +357,29 @@ test "a capped second captain's interrupted turn says Stopped" {
     assert m.status_call == "Stopped"
 
 }
+
+test "last words that land with a cap are read before Stopped" {
+    let m = started("Say hello")?
+    let epoch = m.wakes(1)
+    m.on(.Go(ASKED))
+    m.on(.Put { spot: .Here, key: "announce", value: "everything" })
+    m.now = 4000
+    let _ = m.wants()
+    m.hear("p/1/said/1", core.Said { kind: "for", id: "0" })
+    m.readies()
+    m.log("1", 4050, .Answer { by: 1, epoch, ask: 0, ok: true, text: "First" })
+    m.now = 4050; m.readies()
+    m.log("1", 4100, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(2), kind: .Reply { choices: [] }, text: "Bo", after: [0] })
+    m.log("1", 4150, .Called(2))
+    let ep2 = m.w().seats[2].epoch
+    m.log("1", 4200, .TurnStart { seat: 2, epoch: ep2 })
+    m.log("1", 4250, .ToolEnd { seat: 2, epoch: ep2 })
+    m.now = 4200; m.readies()
+    assert m.status_call == "Working"
+    let _ = m.wants()
+    m.hear("p/1/said/2", core.Said { at: 4290, id: "last", kind: "text", text: "Last words" })
+    m.hear("p/1/said/2", core.Said { at: 4295, id: "done", kind: "tool", name: "bash", given: "ls" })
+    m.log("1", 4300, .Cap { seat: 2, epoch: ep2, until: core.HELD, why: "limit" })
+    m.now = 4300; m.readies()
+    assert m.message_call == "bo: Last words. Stopped"
+}

@@ -1,6 +1,6 @@
 // What stood on the page when toron was last there, and the files it is made of: with these it opens while toron is
 // away, and at once when it is there. Both stay in this browser, and go when this device is put out.
-const FILES = ['/', 'app.css', 'app.js', 'touch.js', 'read.js', 'write.js', 'said.js', 'like.js', 'had.js', 'icons.js', 'app.wasm', 'app.webmanifest', 'icon.svg', 'icon.png']
+const FILES = ['/', 'app.css', 'app.js', 'touch.js', 'read.js', 'write.js', 'said.js', 'paint.js', 'like.js', 'had.js', 'icons.js', 'app.wasm', 'app.webmanifest', 'icon.svg', 'icon.png']
 
 const base = () => new Promise((go, no) => {
   const r = indexedDB.open('toron', 1)

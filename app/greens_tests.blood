@@ -129,3 +129,23 @@ test "only one pane answer is owed for words you typed at an agent's pane" {
     m.hear("p/1/said/1", core.Said { kind: "for", id: "0" })
     assert m.says("First words back") && !m.says("Second words back")
 }
+
+test "an empty key says none, and pinned machines stay once even when named twice" {
+    assert read_all(el("span", "", key_words(""))).trim() == "none"
+    assert !read_all(el("span", "", key_words("mod+k"))).contains("none")
+    let m = eaten()?
+    m.out = []
+    assert m.feed("attic/0 ${std.json.encode(state(["attic"]))}")
+    assert m.feed("den/0 ${std.json.encode(state(["den"]))}")
+    m.on(.Put { spot: .Every, key: "machine_pin", value: "attic,attic" })
+    assert "${m.took_machines()}" == "[, attic, den]"
+}
+
+test "a runs menu with no harness on its rail offers no Its own choice" {
+    let m = some_said([("Do", "Done")])?
+    m.hubs[0].lists = []
+    m.rail = ""
+    m.form = .None
+    m.hubs[0].have = .Some(Ready { harnesses: [], panes: [], github: false })
+    assert !read_all(runs_menu(m, Slot.Form("model"))).contains("Its own choice")
+}

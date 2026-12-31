@@ -24,6 +24,8 @@ pub enum Kind {
     Many { all: Vec<(str, str)> }
     /// The lanes and forms of a thread row in the list.
     Rows
+    /// What a full swipe and the second button do on a phone.
+    Swipe
     Words { hint: str }
     Long { hint: str }
     /// A harness, its model and how hard that thinks; `none` is what it says without one.
@@ -34,6 +36,32 @@ pub enum Kind {
 
 pub struct Pref { page: str, reach: Reach, key: str, name: str, about: str, kind: Kind }
 
+/// What a phone can put behind a thread row, in the order the settings show them.
+pub const SWIPES: [(str, str); 5] = [("settle", "Settle"), ("pin", "Pin"), ("copy", "Copy thread"), ("unread", "Mark unread"), ("snooze", "Snooze")]
+pub const SWIPES_DEFAULT: str = "settle:snooze"
+
+/// The actions a full swipe and the second button run, by their names.
+pub fn swipes_of(value: str) -> (str, str) {
+    let parts = value.split(":")
+    if parts.len() != 2 || !SWIPES.any({ x => x.0 == parts[0] }) || !SWIPES.any({ x => x.0 == parts[1] }) || parts[0] == parts[1] { return ("settle", "snooze") }
+    (parts[0].clone(), parts[1].clone())
+}
+
+/// Sets one of the two, keeping them apart: setting the full swipe to what the second did swaps them.
+pub fn swipe_change(was: str, slot: str, action: str) -> str {
+    let (full, second) = swipes_of(was)
+    if !SWIPES.any({ x => x.0 == action }) { return "$full:$second" }
+    if slot == "full" {
+        if action == full { return "$full:$second" }
+        let next_second = if action == second { full.clone() } else { second.clone() }
+        "$action:$next_second"
+    } else if action == full || action == second {
+        "$full:$second"
+    } else {
+        "$full:$action"
+    }
+}
+
 const DYES: [(str, str); 7] = [("blue", "Blue"), ("violet", "Violet"), ("pink", "Pink"), ("red", "Red"), ("orange", "Orange"), ("green", "Green"), ("grey", "Grey")]
 
 /// What holds until you say otherwise.
@@ -41,7 +69,7 @@ fn preset(key: str) -> str {
     if key == "parts" { return row_encode(row_default()) }
     match key {
         "look" => "auto", "theme" => "toron", "accent" => "blue", "glass" => "frosted", "contrast" => "no", "font" => "system", "ui" => "100", "size" => "15", "code_size" => "12", "width" => "normal", "motion" => "full", "rows" => "full", "effort" => "both"
-        "later" => "after 60,after 180,today 18:00,tomorrow 09:00,monday 09:00", "facts" => "machine,captain,crew,changes,mail,panes,servers,memory,time", "side" => "288", "bare" => "no", "tell" => "needs", "sound" => "off", "announce" => "status", "hours" => "auto", "night" => "", "dim" => "80", "order" => "needs", "land" => "end", "sure_away" => "no", "sure_stop" => "no", "sure_undo" => "yes", "editor" => "none"
+        "swipes" => SWIPES_DEFAULT, "later" => "after 60,after 180,today 18:00,tomorrow 09:00,monday 09:00", "facts" => "machine,captain,crew,changes,mail,panes,servers,memory,time", "side" => "288", "bare" => "no", "tell" => "needs", "sound" => "off", "announce" => "status", "hours" => "auto", "night" => "", "dim" => "80", "order" => "needs", "land" => "end", "sure_away" => "no", "sure_stop" => "no", "sure_undo" => "yes", "editor" => "none"
         "enter" => "enter", "busy" => "now", "plan" => "no", "preview" => "yes", "code_wrap" => "no", "math" => "no", "writes" => "parts", "steps" => "folded", "thoughts" => "yes", "aloud" => "no", "speed" => "1"
         "diff" => "one", "diff_colors" => "green", "diff_wrap" => "no", "white" => "no", "files_open" => "yes", "tests_out" => "no", "comes_up" => "no"
         "first" => "no", "tidy" => "0", "resume" => "yes", "newer" => "yes", "clear" => "no", "less" => "no", "awake" => "no", "run" => "any", "pin" => "no", "proof" => "yes", "used_limits" => "no", "resize_pictures" => "yes"
@@ -59,6 +87,7 @@ fn prefs() -> Vec<Pref> {
         a("general", .Here, "hours", "Hours", "", .Pick { all: [("auto", "As this machine"), ("12", "12 hours"), ("24", "24 hours")] })
         a("general", .Here, "order", "Order of threads", "What comes first in the list", .Pick { all: [("needs", "What needs me"), ("new", "The newest"), ("project", "By project"), ("mine", "My own")] })
         a("general", .Here, "parts", "What a row in the list shows", "Beside the name of a thread and how it stands", .Rows)
+        a("phone", .Here, "swipes", "Swipe actions", "A full swipe runs the first button. Snooze opens a time picker", .Swipe)
         a("general", .Here, "facts", "What stands beside a thread", "On a wide screen, while nothing else is open there", .Many { all: [(k.clone(), v.clone()) for (k, v) in FACTS] })
         a("general", .Here, "later", "When a thread you put off comes back", "The times in its menu, the soonest first. A weekday is the next one after today", .Later)
         a("general", .Here, "land", "Open a thread at", "Where it stands when you come to it", .Pick { all: [("end", "Its end"), ("mine", "My last words")] })
@@ -261,6 +290,18 @@ priv fn control(m: Model, p: Pref, spot: Spot, now: str) -> Node {
             let kids: Vec<Node> = []
             for (value, what) in all { kids.push(words("button", if value == now { "tab on" } else { "tab" }, what).with("aria-pressed", if value == now { "true" } else { "false" }).when("click", .Put { spot: spot.clone(), key: p.key.clone(), value: value.clone() })) }
             el("span", "slide pills", kids).with("role", "group").with("aria-label", p.name)
+        }
+        .Swipe => {
+            let (full, second) = swipes_of(now.clone())
+            let second_all = SWIPES.to_vec().filter({ x => x.0 != full })
+            let kids: Vec<Node> = [
+                words("div", "lab", "Full swipe")
+                listed("Full swipe", full.clone(), SWIPES.to_vec(), .Put { spot: spot.clone(), key: "swipe_full", value: "" })
+                words("div", "lab", "Second button")
+                listed("Second button", second.clone(), second_all, .Put { spot: spot.clone(), key: "swipe_second", value: "" })
+            ]
+            if now != SWIPES_DEFAULT { kids.push(btn("Reset swipe actions", "sm ghost", .Unset { spot: spot.clone(), key: "swipes" })) }
+            el("div", "swipes", kids).with("role", "group").with("aria-label", p.name.clone())
         }
         .Number { low, high, by, unit } => {
             let n = std.text.parse_u64(now) ?? low
