@@ -133,6 +133,7 @@ test "a door told to end while turns wait answers each one on its own stream" { 
     })
     let doors = h.pids("toron door")
     assert doors.len() == 1
+    assert until(10_000, { => read("${h.repo}/.toron/seats/duet/whose").trim() == "rests" })
     let killer = std.sys.argv_command(["sh", "-c", "sleep 1.0; kill -TERM \"$1\"", "sh", "${doors[0]}"])
     let child = std.sys.spawn_io(killer, .{ stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true }) catch { _ => fail broken("no killer") }
     let one = turn_bg(port, key, 2, "${h.top}/turn-2") catch { _ => { let _ = std.sys.IoChild.abort(move child); fail broken("no first turn") } }
