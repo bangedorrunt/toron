@@ -661,3 +661,48 @@ test "words that wait and are said anew in as many letters show as they are now"
     m.readies()
     assert m.w().asks[1].text == "Make it tan" && m.says("Make it tan") && !m.says("Make it red")
 }
+
+test "waiting messages can be moved up or down, and their files and pictures go with the words" {
+    let m = started("Say hello")?
+    m.on(.Go(ASKED))
+    let _ = m.wakes(1)
+    let to = To.Thread { room: "1", ask: 0 }
+    for (i, text) in [(0i64, "First wait plan.md"), (1, "Second wait ![shot](shot.png)"), (2, "Third wait")] {
+        m.on(.Draft { to: to.clone(), text: text.clone() })
+        m.out = []
+        m.on(.Other(to.clone()))
+        m.sent(5000 + i * 1000)?
+    }
+    assert [m.w().asks[1].text.clone(), m.w().asks[2].text.clone(), m.w().asks[3].text.clone()] == ["First wait plan.md", "Second wait ![shot](shot.png)", "Third wait"]
+    // t3code's two buttons and its screen-reader words.
+    assert stands_there(view(m), { e => e.tag == "button" && read_all(.El(e.clone())).trim() == "Move up" }) is .Some(_)
+    assert stands_there(view(m), { e => e.tag == "button" && read_all(.El(e.clone())).trim() == "Move down" }) is .Some(_)
+    assert stands_there(view(m), { e => e.attr("aria-label") == .Some("Queued message 1 of 3, not sent") && e.attr("aria-posinset") == .Some("1") && e.attr("aria-setsize") == .Some("3") }) is .Some(_)
+    // Move the second one up: its picture travels with it.
+    assert press_in(view(m), "ask 2", "Move up", mut m)
+    m.sent(9000)?
+    assert [m.w().asks[1].text.clone(), m.w().asks[2].text.clone(), m.w().asks[3].text.clone()] == ["Second wait ![shot](shot.png)", "First wait plan.md", "Third wait"]
+    assert m.says("Waiting message moved")
+    assert stands_there(view(m), { e => e.attr("aria-label") == .Some("Queued message 1 of 3, not sent") && read_all(.El(e.clone())).contains("Second wait") }) is .Some(_)
+    // Move the last one up twice: the file goes with its words, and nothing is said twice.
+    assert press_in(view(m), "ask 3", "Move up", mut m)
+    m.sent(9100)?
+    assert press_in(view(m), "ask 3", "Move up", mut m)
+    m.sent(9200)?
+    assert [m.w().asks[1].text.clone(), m.w().asks[2].text.clone(), m.w().asks[3].text.clone()] == ["Second wait ![shot](shot.png)", "First wait plan.md", "Third wait"]
+    // Move down is the same move from the other end.
+    assert press_in(view(m), "ask 1", "Move down", mut m)
+    m.sent(9300)?
+    assert [m.w().asks[1].text.clone(), m.w().asks[2].text.clone(), m.w().asks[3].text.clone()] == ["First wait plan.md", "Second wait ![shot](shot.png)", "Third wait"]
+}
+
+/// Press `label` on the row named `data-name`.
+priv fn press_in(n: Node, name: str, label: str, mut m: Model) -> bool {
+    let row = stands_there(n, { e => e.attr("data-name") == .Some(name.clone()) }) ?? return false
+    for k in row.kids {
+        if stands_there(k, { x => x.tag == "button" && read_all(.El(x.clone())).trim() == label.clone() }) is .Some(b) {
+            for (_, msg) in b.on { m.on(msg.clone()); return true }
+        }
+    }
+    false
+}

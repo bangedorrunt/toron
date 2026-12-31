@@ -185,6 +185,14 @@ priv fn Small.moves(m: Small, w: World) -> Vec<In> {
         if pool.len() > 1 { out.push(.Take { seat: s, asks: move pool }) }
     }
     for a in 0..w.asks.len() {
+        out.push(.Ask { by: YOU, epoch: 0, parent: .Some(a), to: .None, kind: .Note, text: "", after: [] })
+        for b in 0..w.asks.len() {
+            if a != b && w.asks[a].parent is .None && w.asks[b].parent is .None && w.asks[a].after.len() == 1 && w.asks[b].after.len() == 1 && !w.may_start(a) && !w.may_start(b) && w.asks[a].to == w.asks[b].to {
+                out.push(.Ask { by: YOU, epoch: 0, parent: .Some(a), to: .None, kind: .Note, text: "", after: [b] })
+            }
+        }
+    }
+    for a in 0..w.asks.len() {
         out.push(.Late(a))
         if w.asks[a].to == .Some(YOU) {
             out.push(.Answer { by: YOU, epoch: 0, ask: a, ok: true, text: "you" })
@@ -1223,4 +1231,131 @@ test "a seat held past its limit still knows when the limit opened" {
     assert w.seats[1].until == 9000 && w.opens(1) == 9000
     does(mut w, .Uncap(1))
     assert w.opens(1) == 0
+}
+
+test "waiting words of yours change order without losing or saying anything twice" {
+    let w = World.new()
+    does(mut w, .Lead { seat: .None, post: Post { name: "ada", model: "a:big", crew: [Hands { on: "a:small", most: 2 }] } })
+    does(mut w, .Ask { by: YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "start", after: [] })
+    for (n, text) in [(0u64, "one"), (1, "two"), (2, "three")] {
+        let prev = if n == 0 { 0u64 } else { n }
+        does(mut w, .Ask { by: YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: text.clone(), after: [prev] })
+    }
+    assert w.may_start(0) && !w.may_start(1) && !w.may_start(2) && !w.may_start(3)
+    // A note of yours without words under a waiting one moves its words right after `after`.
+    assert w.step(.Ask { by: YOU, epoch: 0, parent: .Some(3), to: .None, kind: .Note, text: "", after: [1] }) == .None
+    assert [w.asks[1].text.clone(), w.asks[2].text.clone(), w.asks[3].text.clone()] == ["one", "three", "two"]
+    // Two pages press at once: the daemon takes them one after the other, and every word stays once.
+    does(mut w, .Ask { by: YOU, epoch: 0, parent: .Some(2), to: .None, kind: .Note, text: "", after: [3] })
+    assert [w.asks[1].text.clone(), w.asks[2].text.clone(), w.asks[3].text.clone()] == ["one", "two", "three"]
+    does(mut w, .Ask { by: YOU, epoch: 0, parent: .Some(3), to: .None, kind: .Note, text: "", after: [] })
+    assert [w.asks[1].text.clone(), w.asks[2].text.clone(), w.asks[3].text.clone()] == ["three", "one", "two"]
+    assert w.broken() is .None
+    assert w.step(.Ask { by: YOU, epoch: 0, parent: .Some(0), to: .None, kind: .Note, text: "", after: [1] }) == .Some(.NotNow)
+    assert w.step(.Ask { by: YOU, epoch: 0, parent: .Some(9), to: .None, kind: .Note, text: "", after: [1] }) == .Some(.Unknown)
+    assert w.step(.Ask { by: YOU, epoch: 0, parent: .Some(2), to: .None, kind: .Note, text: "", after: [2] }) == .Some(.BadOrder)
+    does(mut w, .Answer { by: YOU, epoch: 0, ask: 0, ok: true, text: "done" })
+    assert w.may_start(1) && w.step(.Ask { by: YOU, epoch: 0, parent: .Some(1), to: .None, kind: .Note, text: "", after: [2] }) == .Some(.NotNow)
+    // The hold for a plan goes with the words, not with the slot they stood in.
+    let h = two_threads(3)
+    h.asks[4].held = true
+    does(mut h, .Ask { by: YOU, epoch: 0, parent: .Some(2), to: .None, kind: .Note, text: "", after: [4] })
+    assert [h.asks[2].held, h.asks[4].held, h.asks[6].held] == [true, false, false]
+    assert h.broken() is .None
+}
+
+/// One line of every kind of event that main writes, kept as text so that the next shape change has to read them all.
+test "every line of a log that main wrote is still read" {
+    let lines = [
+        "{\"at\":1,\"x\":{\"Join\":{\"name\":\"ada\",\"role\":\"Captain\",\"model\":\"x:\"}},\"once\":\"\",\"also\":[]}"
+        "{\"at\":1,\"x\":{\"Lead\":{\"seat\":null,\"post\":{\"name\":\"ada\",\"model\":\"x:\",\"words\":\"\",\"crew\":[],\"panes\":\"\",\"stand\":\"\",\"first\":false}}},\"once\":\"\",\"also\":[]}"
+        "{\"at\":1,\"x\":{\"Hire\":{\"of\":1,\"name\":\"bo\"}},\"once\":\"\",\"also\":[]}"
+        "{\"at\":1,\"x\":{\"Take\":{\"seat\":1,\"asks\":[0]}},\"once\":\"\",\"also\":[]}"
+        "{\"at\":1,\"x\":{\"Called\":{\"seat\":1}},\"once\":\"\",\"also\":[]}"
+        "{\"at\":1,\"x\":{\"TurnStart\":{\"seat\":1,\"epoch\":1}},\"once\":\"\",\"also\":[]}"
+        "{\"at\":1,\"x\":{\"TurnEnd\":{\"seat\":1,\"epoch\":1}},\"once\":\"\",\"also\":[]}"
+        "{\"at\":1,\"x\":{\"ToolEnd\":{\"seat\":1,\"epoch\":1}},\"once\":\"\",\"also\":[]}"
+        "{\"at\":1,\"x\":{\"Listen\":{\"seat\":1,\"epoch\":1,\"on\":true}},\"once\":\"\",\"also\":[]}"
+        "{\"at\":1,\"x\":{\"Exit\":{\"seat\":1,\"epoch\":1,\"why\":\"\",\"quit\":false}},\"once\":\"\",\"also\":[]}"
+        "{\"at\":1,\"x\":{\"Off\":{\"seat\":1,\"epoch\":1,\"why\":\"\"}},\"once\":\"\",\"also\":[]}"
+        "{\"at\":1,\"x\":{\"Dismiss\":{\"seat\":1,\"how\":\"Away\",\"by\":null}},\"once\":\"\",\"also\":[]}"
+        "{\"at\":1,\"x\":{\"Cap\":{\"seat\":1,\"epoch\":1,\"until\":900000,\"why\":\"limit\"}},\"once\":\"\",\"also\":[]}"
+        "{\"at\":1,\"x\":{\"Uncap\":{\"seat\":1}},\"once\":\"\",\"also\":[]}"
+        "{\"at\":1,\"x\":{\"Release\":{\"seat\":1}},\"once\":\"\",\"also\":[]}"
+        "{\"at\":1,\"x\":{\"Ask\":{\"by\":0,\"epoch\":0,\"parent\":null,\"to\":1,\"kind\":{\"Reply\":{\"choices\":[],\"there\":0}},\"text\":\"hello\",\"after\":[],\"plan\":false}},\"once\":\"\",\"also\":[]}"
+        "{\"at\":1,\"x\":{\"Go\":{\"ask\":0}},\"once\":\"\",\"also\":[]}"
+        "{\"at\":1,\"x\":{\"Answer\":{\"by\":0,\"epoch\":0,\"ask\":0,\"ok\":true,\"text\":\"yes\"}},\"once\":\"\",\"also\":[]}"
+        "{\"at\":1,\"x\":{\"Drop\":{\"by\":0,\"epoch\":0,\"ask\":0,\"why\":\"\"}},\"once\":\"\",\"also\":[]}"
+        "{\"at\":1,\"x\":{\"Late\":{\"ask\":0}},\"once\":\"\",\"also\":[]}"
+        "{\"at\":1,\"x\":{\"Send\":{\"by\":1,\"epoch\":1,\"asks\":[0],\"patch\":\"\"}},\"once\":\"\",\"also\":[]}"
+        "{\"at\":1,\"x\":{\"Back\":{\"program\":0,\"why\":\"\",\"moved\":false}},\"once\":\"\",\"also\":[]}"
+        "{\"at\":1,\"x\":{\"Behind\":{\"program\":1,\"of\":0}},\"once\":\"\",\"also\":[]}"
+        "{\"at\":1,\"x\":{\"Gate\":{\"members\":[0]}},\"once\":\"\",\"also\":[]}"
+        "{\"at\":1,\"x\":\"Ungate\",\"once\":\"\",\"also\":[]}"
+        "{\"at\":1,\"x\":{\"Landed\":{\"commit\":\"abc\",\"done\":[0]}},\"once\":\"\",\"also\":[]}"
+        "{\"at\":1,\"x\":{\"Halt\":{\"why\":\"stuck\"}},\"once\":\"\",\"also\":[]}"
+        "{\"at\":1,\"x\":\"Shown\",\"once\":\"\",\"also\":[]}"
+        "{\"at\":1,\"x\":{\"Routine\":{\"does\":{\"Set\":{\"id\":null,\"set\":{\"name\":\"each\",\"words\":\"\",\"when\":\"\",\"zone\":\"\",\"to\":1,\"own\":false,\"plan\":false,\"same\":false,\"most\":0,\"gate\":\"\",\"fails\":0,\"halt\":null,\"late\":true,\"on\":true,\"recipe\":null,\"given\":[],\"from\":\"\",\"strangers\":false,\"since\":0,\"seen\":[],\"deaf\":\"\",\"next\":0,\"gone\":false,\"runs\":[]},\"post\":null}}}},\"once\":\"\",\"also\":[]}"
+        "{\"at\":1,\"x\":{\"Recipe\":{\"does\":{\"Gone\":{\"id\":0}}}},\"once\":\"\",\"also\":[]}"
+    ]
+    for line in lines { let _ = std.json.decode<Entry>(line)? }
+
+}
+
+/// A history with two threads, each with `n` words waiting after its own first ask.
+priv fn two_threads(n: u64) -> World needs { std.test.Asserts } {
+    let w = World.new()
+    does(mut w, .Lead { seat: .None, post: Post { name: "ada", model: "a:big", crew: [Hands { on: "a:small", most: 2 }] } })
+    does(mut w, .Ask { by: YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "first A", after: [] })
+    does(mut w, .Ask { by: YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "first B", after: [] })
+    let prevA = 0u64
+    let prevB = 1u64
+    for i in 0..n {
+        does(mut w, .Ask { by: YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "A$i", after: [prevA] })
+        prevA = w.asks.len() - 1
+        does(mut w, .Ask { by: YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "B$i", after: [prevB] })
+        prevB = w.asks.len() - 1
+    }
+    w
+}
+
+test "a move takes the words out and puts them back behind, in any thread and up to six that wait" {
+    for n in 1..=6 {
+        let w = two_threads(n)
+        let a: Vec<u64> = []
+        let b: Vec<u64> = []
+        for i in 0..n { a.push(2 + i * 2); b.push(3 + i * 2) }
+        let a_words = [w.asks[x].text.clone() for x in a]
+        let b_words = [w.asks[x].text.clone() for x in b]
+        for pi in 0..n {
+            for bi in 0..=n {
+                if bi == pi { continue }
+                let fresh = two_threads(n)
+                let after: Vec<u64> = if bi == n { [] } else { [a[bi]] }
+                assert fresh.step(.Ask { by: YOU, epoch: 0, parent: .Some(a[pi]), to: .None, kind: .Note, text: "", after: after.clone() }) == .None
+                // A plain list of words: take the words of `pi` out, put them back behind `bi` (or first).
+                let rest: Vec<u64> = []
+                let said: Vec<str> = []
+                for i in 0..n {
+                    if i != pi { rest.push(a[i]); said.push(a_words[i].clone()) }
+                }
+                let at = if bi == n {
+                    0u64
+                } else {
+                    let place = 0u64
+                    for i in 0..rest.len() { if rest[i] == a[bi] { place = i + 1 } }
+                    place
+                }
+                let expect: Vec<str> = []
+                for i in 0..said.len() {
+                    if i == at { expect.push(a_words[pi].clone()) }
+                    expect.push(said[i].clone())
+                }
+                if at >= said.len() { expect.push(a_words[pi].clone()) }
+                for i in 0..n { assert fresh.asks[a[i]].text == expect[i] }
+                for i in 0..n { assert fresh.asks[b[i]].text == b_words[i] }
+                assert fresh.broken() is .None
+            }
+        }
+    }
 }

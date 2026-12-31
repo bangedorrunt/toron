@@ -15,6 +15,7 @@ pub fn view(m: Model) -> Node {
     kids.push(switcher(m))
     kids.push(undone(m))
     kids.push(el("div", "aloud-only", [text(m.call)]).with("role", "status").with("aria-live", "polite").keyed("call"))
+    if m.hand.starts_with("move") { kids.push(el("div", "aloud-only", [text("Waiting message moved")]).with("role", "status").with("aria-live", "polite").keyed("moved")) } else { text("") }
     if m.dialog is .Some(d) { kids.push(dialog(m, d).keyed("dialog")) }
     if m.find is .Some(f) { kids.push(finder(f).keyed("find")) }
     if m.word != "" { kids.push(el("button", "word g thick", [icon("info"), words("span", "", m.word)]).with("role", "alert").keyed("word").when("click", .Hush)) }

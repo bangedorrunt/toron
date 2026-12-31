@@ -76,6 +76,8 @@ pub enum Msg {
     Resume { room: str, seats: Vec<u64> }
     /// Wake an agent that hit a limit, before or after its reset opens.
     Uncap { room: str, seats: Vec<u64> }
+    /// Move one waiting message of yours right after another, or before all that wait.
+    Reorder { room: str, ask: u64, after: Vec<u64> }
     /// Hold this one seat past its limit, without changing the project's setting.
     CapSeat { room: str, seats: Vec<u64>, until: i64, why: str }
     /// Sends one away that has nothing to do.
@@ -656,6 +658,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
                 else { m.tell(room, .Uncap(s)) }
             }
         }
+        .Reorder { room, ask, after } => { m.hands("move"); m.tell(room, .Ask { by: core.YOU, epoch: 0, parent: .Some(ask), to: .None, kind: .Note, text: "", after }) }
         .CapSeat { room, seats, until, why } => {
             m.menu = .None
             let r = m.room_of(room).to_owned()

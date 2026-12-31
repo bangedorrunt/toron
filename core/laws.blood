@@ -148,6 +148,19 @@ pub fn step_broken(was: World, x: In, now: World) -> Option<str> {
             if now.asks[a].parent is .Some(p) && !(now.asks[p].kind is .Work { .. }) && now.asks[p].parent is .Some(_) { return .Some("toron asks about work and objectives only") }
         }
     }
+    if x is .Ask { by, epoch, parent: .Some(p), to: .None, kind: .Note, text: "", after } && by == YOU && epoch == 0 {
+        let expect = was.clone()
+        let was_words = [a.text.clone() for a in was.asks]
+        let now_words = [a.text.clone() for a in now.asks]
+        was_words.sort()
+        now_words.sort()
+        if was_words != now_words { return .Some("a move only changes the order of what was said") }
+        for a in 0..expect.asks.len() {
+            expect.asks[a].text = now.asks[a].text.clone()
+            expect.asks[a].held = now.asks[a].held
+        }
+        if expect != now { return .Some("a move changes nothing else; files, pictures and the hold for a plan belong to the words") }
+    }
     if x is .Send { by, asks, .. } && by != YOU && was.unheard(by, asks) is .Some(_) { return .Some("nobody sends over words it was not given") }
     if x is .Answer { by, ask, .. } && by != YOU && !was.elsewhere(by) && was.unheard(by, [ask]) is .Some(_) { return .Some("nobody answers over words it was not given") }
     if x is .Back { moved: true, .. } && now.asks.len() != was.asks.len() { return .Some("that others were quicker is no matter for anybody") }
