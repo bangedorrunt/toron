@@ -1,14 +1,23 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { createRequire } from 'node:module'
 
-const require = createRequire(import.meta.url)
-const { JSDOM } = require('/tmp/w/t3/node_modules/.pnpm/jsdom@30.1.0_@noble+hashes@1.8.0/node_modules/jsdom')
-const { document } = new JSDOM('<body></body>').window
+const text = data => ({ nodeType: 3, data, parentElement: null, replaceWith(...xs) {
+  const at = this.parentElement.childNodes.indexOf(this)
+  this.parentElement.childNodes.splice(at, 1, ...xs)
+  for (const x of xs) if (x && typeof x === "object") x.parentElement = this.parentElement
+} })
+const document = { createElement(tag) {
+  return { nodeType: 1, tagName: tag.toUpperCase(), className: '', attrs: {}, childNodes: [], parentElement: null,
+    setAttribute(k, v) { this.attrs[k] = v }, hasAttribute(k) { return k in this.attrs },
+    matches() { return false },
+    append(...xs) { for (const x of xs) { this.childNodes.push(x); x.parentElement = this } },
+    querySelectorAll(sel) { const out = []; const walk = n => { for (const k of n.childNodes ?? []) { if (k.nodeType === 1) { if (sel === '.w' && k.className === 'w') out.push(k); walk(k) } } }; walk(this); return out },
+  }
+} }
 const source = fs.readFileSync(new URL('../app.js', import.meta.url), 'utf8')
   .split('// ---- together')[0].replace(/^import .*$/gm, '').replace(/^export /gm, '')
-const laid = (el, html) => { el.innerHTML = html; return [...el.childNodes] }
+const laid = (el, html) => { const p = document.createElement('p'); p.append(text(html.replace(/<[^>]+>/g, ''))); el.append(p); return [p] }
 const move = { calm: () => false }
 const { make } = new Function('document', 'laid', 'ICONS', 'move', `${source}\nreturn { make }`)(document, laid, {}, move)
 
