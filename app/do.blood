@@ -590,6 +590,38 @@ fn Room.heir(r: Room, t: Vec<u64>) -> Option<u64> {
     if all.is_empty() { .None } else { .Some(all[0]) }
 }
 
+/// The one thing that covers the page at a time.
+pub enum Cover { None, Heard { id: str }, Menu { menu: Menu }, Dialog { dialog: Dialog }, Find { find: Find }, Chosen { at: Place }, Switcher { at: Place } }
+
+pub fn Model.covered(m: Model) -> Cover {
+    if m.hears is .Some(id) { return .Heard { id: id.clone() } }
+    if m.dialog is .Some(d) { return .Dialog { dialog: d.clone() } }
+    if m.recent_shown { return .Switcher { at: m.recent_at.clone() ?? Place.Home { room: "", seat: 0 } } }
+    if m.recent_at is .Some(at) { return .Chosen { at: at.clone() } }
+    if m.find is .Some(f) { return .Find { find: f.clone() } }
+    if m.menu is .Some(what) { return .Menu { menu: what.clone() } }
+    .None
+}
+
+/// Opening one thing shuts everything else that covers the page.
+pub fn Model.uncover(mut m: Model, move what: Cover) {
+    m.menu = .None
+    m.dialog = .None
+    m.find = .None
+    m.hears = .None
+    m.recent_at = .None
+    m.recent_shown = false
+    match move what {
+        .None => {}
+        .Heard(id) => m.hears = .Some(id)
+        .Menu(menu) => m.menu = .Some(menu)
+        .Dialog(dialog) => m.dialog = .Some(dialog)
+        .Find(find) => m.find = .Some(find)
+        .Chosen(at) => { m.recent_at = .Some(at) }
+        .Switcher(at) => { m.recent_at = .Some(at); m.recent_shown = true }
+    }
+}
+
 pub fn Model.on(mut m: Model, move msg: Msg) {
     match move msg {
         .Stay => {}
@@ -846,8 +878,8 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             m.line = .None
             m.did(Undone { what: "It goes with your next words", until: 0 })
         }
-        .Menu(what) => { if what != .Later { m.row = .None }; if what is .Aside { m.by = 0 }; if m.menu != .Some(what) { m.find = .None }; m.menu = if m.menu == .Some(what) { .None } else { .Some(what) } }
-        .Row(place) => { m.rest = .None; m.row = .Some(place); m.menu = .Some(.Thread) }
+        .Menu(what) => { if what != .Later { m.row = .None }; if what is .Aside { m.by = 0 }; m.uncover(if m.menu == .Some(what) { .None } else { .Menu(what) }) }
+        .Row(place) => { m.rest = .None; m.row = .Some(place.clone()); m.uncover(.Menu(.Thread)) }
         .Over(place) => if m.menu is .None { m.rest = place }
         .TakeBack => m.takes_back()
         // Begun from a row's menu, a press on another takes that one too: a finger has no other key to hold.
@@ -901,7 +933,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Open(text) => if linked(text) is .Some(p) { m.go(p) }
         .Runs(slot) => {
             let (hub, _, _) = m.slot(slot)
-            m.menu = .Some(.Runs)
+            m.uncover(.Menu(.Runs))
             m.slot = .Some(slot)
             m.sift = ""
             m.rail = ""
@@ -1028,7 +1060,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
                 m.on(.SiftOpen { tab, target })
             }
         }
-        .Hear(id) => m.hears = if m.hears == .Some(id.clone()) { .None } else { .Some(id) }
+        .Hear(id) => m.uncover(if m.hears == .Some(id.clone()) { Cover.None } else { .Heard(id) })
         .Heard(key) => {
             let id = m.hears.clone() ?? return
             m.hears = .None
@@ -1146,11 +1178,11 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .GiveKey { room, name, value } => if value.trim() != "" { m.send("${m.room_of(room).base()}/key/$name", .Some(value.trim()), .Key { room }) }
         .DropKey { room, name } => m.send("${m.room_of(room).base()}/key/$name", .Some(""), .Key { room })
         .Way(open) => m.wish("", .Way(.Some(open)))
-        .Find => if m.find is .None { m.menu = .None; m.dialog = .None; m.find = .Some(Find.over(m, "")); m.files_of() } else { m.find = .None }
+        .Find => if m.find is .None { m.uncover(.Find(Find.over(m, ""))); m.files_of() } else { m.uncover(.None) }
         .Seek(text) => m.seek(text)
-        .Mention { to, at } => { m.files_of(); let next = Find.over(m, ""); next.into = .Some(to); next.at = at; m.find = .Some(next) }
-        .Slash(to) => { m.files_of(); m.find = .Some(Find.doing(m, to, "")) }
-        .Dollar { to, at, q } => { m.files_of(); m.find = .Some(Find.skills(m, to, q, at)) }
+        .Mention { to, at } => { m.files_of(); let next = Find.over(m, ""); next.into = .Some(to); next.at = at; m.uncover(.Find(next)) }
+        .Slash(to) => { m.files_of(); m.uncover(.Find(Find.doing(m, to, ""))) }
+        .Dollar { to, at, q } => { m.files_of(); m.uncover(.Find(Find.skills(m, to, q, at))) }
         .Skill { to, name, at } => {
             let r = m.room_of(m.goes(to.clone()))
             let all = r.files.clone()
@@ -1270,7 +1302,7 @@ priv fn Model.ask(mut m: Model, kind: Asking, hub: str, back: bool) {
         .Phone => { m.invite = .None; m.send("pair", .Some(""), .Invite) }
         _ => {}
     }
-    m.dialog = .Some(d)
+    m.uncover(.Dialog(d))
 }
 
 /// What the main button of a dialog does.

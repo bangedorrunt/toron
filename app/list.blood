@@ -273,13 +273,13 @@ fn Model.recent_step(mut m: Model, by: i64) {
         i
     } else if m.at == all[0] { 0 } else { -1 }
     let next = ((k + by + n) % n).to_u64()
-    m.recent_at = .Some(all[next].clone())
+    m.uncover(if m.recent_shown { .Switcher(all[next].clone()) } else { .Chosen(all[next].clone()) })
     m.says_recent(all[next].clone())
 }
 
 /// The modifier stayed down: draw the list around the chosen thread.
 fn Model.recent_show(mut m: Model) {
-    if m.recent_at is .Some(_) { m.recent_shown = true }
+    if m.recent_at.clone() is .Some(at) { m.uncover(.Switcher(at)) }
 }
 
 /// The modifier let go, or Enter in the list: open the chosen thread if it still stands.

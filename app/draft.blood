@@ -86,7 +86,7 @@ fn Model.clips(m: Model, to: To, base: str) -> Vec<Node> {
 /// Puts what is in the field by; with nothing in it, shows what there is.
 fn Model.puts_by(mut m: Model, to: To) {
     let (text, files) = (m.draft(to), m.files_to(to))
-    if text.trim() == "" && files.is_empty() { m.menu = if m.menu is .Some(.Aside) || m.kept.aside.is_empty() { Option<Menu>.None } else { .Some(.Aside) }; return }
+    if text.trim() == "" && files.is_empty() { m.uncover(if m.menu is .Some(.Aside) || m.kept.aside.is_empty() { Cover.None } else { .Menu(.Aside) }); return }
     let _ = try m.kept.aside.insert(0, Aside { at: m.now, text, files })
     while m.kept.aside.len() > ASIDES { let _ = try m.kept.aside.pop() }
     m.writes(to, "", [])

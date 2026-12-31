@@ -1003,7 +1003,7 @@ priv fn Model.granted(mut m: Model, hub: str, wish: core.Wish, move done: core.D
 /// Goes to the machine called `label` and takes it in.
 fn Model.reach(mut m: Model, label: str) {
     m.send("reach/$label", .Some(""), .Any)
-    m.dialog = .Some(Dialog { kind: .On, hub: label.clone() })
+    m.uncover(.Dialog(Dialog { kind: .On, hub: label.clone() }))
 }
 
 /// Asks for a list of models once.
