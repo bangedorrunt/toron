@@ -34,9 +34,15 @@ test "the door keeps owner routes for the owner, refuses a stale session's tools
         let forb = std.json.encode(core.In.Called(1))
         assert http.call_exchange(http.TestReq.post("/tell").bearer(tree.clone()).body_text(forb.clone())).status == 403
         assert http.call_exchange(http.TestReq.post("/tell").bearer(owner.clone()).body_text(forb.clone())).status == 403
-        // Words that still match the waiting ask are taken; the guard notices when they moved.
+        // The landed list is an owner route, and a bad ask or hash is refused under the words guard.
+        assert http.call_exchange(http.TestReq.get("/landed").bearer(seat.clone())).status == 404
+        assert http.call_exchange(http.TestReq.get("/landed").bearer(owner.clone())).status == 200
         let drop = core.In.Drop { by: core.YOU, epoch: 0, ask: 0, why: "" }
         assert http.call_exchange(http.TestReq.post("/tell?words=$hash").bearer(owner.clone()).body_text(std.json.encode(drop))).status == 200
+        let gone = core.In.Drop { by: core.YOU, epoch: 0, ask: 99, why: "" }
+        assert http.call_exchange(http.TestReq.post("/tell?words=$hash").bearer(owner.clone()).body_text(std.json.encode(gone))).status == 409
+        let wrong = core.In.Drop { by: core.YOU, epoch: 0, ask: 0, why: "" }
+        assert http.call_exchange(http.TestReq.post("/tell?words=0000000000000000").bearer(owner.clone()).body_text(std.json.encode(wrong))).status == 409
     }
 }}
 
