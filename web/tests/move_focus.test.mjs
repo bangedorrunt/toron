@@ -1,7 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { ask, tell_url } from '../app.js'
-import { should_forget, still_pending } from '../like.js'
+import fs from 'node:fs'
+
+const source = fs.readFileSync(new URL('../app.js', import.meta.url), 'utf8')
+const { ask, tell_url } = new Function(source.split('// ---- together')[0].replace(/^import .*$/gm, '').replace(/^export /gm, '') + '\nreturn { ask, tell_url }')()
+const likes = fs.readFileSync(new URL('../like.js', import.meta.url), 'utf8')
+const { should_forget, still_pending } = new Function(likes.replace(/^export /gm, '') + '\nreturn { should_forget, still_pending }')()
 
 test('a press with words keeps its once, and a file named tell-me is not a press', () => {
   assert.equal(tell_url('p/1/tell?words=abc', '7'), 'p/1/tell?once=7&words=abc')
