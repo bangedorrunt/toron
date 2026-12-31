@@ -8063,7 +8063,7 @@ Words for your captain, or a script between ```sh and ```.
           button | label=All files
           p | 'Looking at it.'
 == 60 answer rich
-+in
++in | +panel
   nav
       'toron'
       button | label=Back to what you looked at before
@@ -8095,7 +8095,7 @@ Words for your captain, or a script between ```sh and ```.
           button | label=Which threads show, and in what order
             button | label=Put away
             button | label=Later
-          button
+          button | +on
               'LA'
               'lantern'
               'Needs you'
@@ -8166,15 +8166,91 @@ Words for your captain, or a script between ```sh and ```.
       button | label=New thread
     role=separator | label=Width of the list
           button | label=Back
-        'README.md'
-          b | 'README.md'
-          button | label=Show how it is written
-          button | label=Copy its path
-          a | label=Keep a copy
-          button | label=All files
-          p | 'Looking at it.'
+        button
+          'LA'
+          'lantern'
+          '/'
+          'Queue edits made offline'
+          button | label=Crew
+          button | label=Changes
+          button | label=Crew, changes, mail | +on
+        button
+          'this page'
+        button
+          'ada, captain'
+        hr
+        button
+          'Crew'
+          '3'
+        button
+          'Changes'
+          'none yet'
+        button
+          'Mail'
+        button
+          'Panes'
+        'Claude Code'
+            'Session: 38% left'
+            role=meter | label=Ahead of pace
+            'resets in 3h 0m'
+          'Look again at what is left'
+          name=ask 0
+              '1 h ago'
+                time
+              button | label=Copy what you said
+            'adacaptain'
+              'A'
+              b | 'ada'
+                button
+                  'The newer one'
+                button
+                  'Keep both'
+                button
+                  'Ask each time'
+              'Crew'
+              '0 of 3 done'
+            button
+                b
+                'Keep edits in a queue while there is no connection'
+                'waits for somebody'
+            button
+                b
+                'Send the queue in order once the connection is back'
+                'comes after what it needs'
+            button
+                b
+                'Show how many edits wait'
+                'waits for somebody'
+      button | label=To the end
+          textarea | label=Answer in your own words, or pick above | placeholder=Answer in your own words, or pick above
+            button | label=Attach a file
+            'ada'
+              'A'
+              b | 'ada'
+            button | label=What ada runs on
+              'opus'
+            button | label=How many work at once, and on what
+              '3 crew'
+              '3'
+            button | label=Send | +off
+          button | label=Back
+          button | 'Crew'
+          button | 'Changes'
+          button | +on | 'Files'
+          button | 'Mail'
+          button | 'Panes'
+        button | label=As large as it goes
+        button | label=Close
+        +in
+          role=search
+            input | label=A file, or words in all files | name=hunt | placeholder=A file, or words in all files
+              button | label=Large and small letters differ | aria-pressed=false
+              button | label=Whole words | aria-pressed=false
+              button | label=It is a pattern | aria-pressed=false
+            p | 'Looking for the files.'
+      role=separator | label=Width of what stands beside the thread
 == 70 seat needs you
-+in
++in | +panel
   nav
       'toron'
       button | label=Back to what you looked at before
@@ -8206,7 +8282,7 @@ Words for your captain, or a script between ```sh and ```.
           button | label=Which threads show, and in what order
             button | label=Put away
             button | label=Later
-          button
+          button | +on
               'LA'
               'lantern'
               'Needs you'
@@ -8277,15 +8353,91 @@ Words for your captain, or a script between ```sh and ```.
       button | label=New thread
     role=separator | label=Width of the list
           button | label=Back
-        'README.md'
-          b | 'README.md'
-          button | label=Show how it is written
-          button | label=Copy its path
-          a | label=Keep a copy
-          button | label=All files
-          p | 'Looking at it.'
+        button
+          'LA'
+          'lantern'
+          '/'
+          'Queue edits made offline'
+          button | label=Crew
+          button | label=Changes
+          button | label=Crew, changes, mail | +on
+        button
+          'this page'
+        button
+          'ada, captain'
+        hr
+        button
+          'Crew'
+          '3'
+        button
+          'Changes'
+          'none yet'
+        button
+          'Mail'
+        button
+          'Panes'
+        'Claude Code'
+            'Session: 38% left'
+            role=meter | label=Ahead of pace
+            'resets in 3h 0m'
+          'Look again at what is left'
+          name=ask 0
+              '1 h ago'
+                time
+              button | label=Copy what you said
+            'adacaptain'
+              'A'
+              b | 'ada'
+                button
+                  'The newer one'
+                button
+                  'Keep both'
+                button
+                  'Ask each time'
+              'Crew'
+              '0 of 3 done'
+            button
+                b
+                'Keep edits in a queue while there is no connection'
+                'waits for somebody'
+            button
+                b
+                'Send the queue in order once the connection is back'
+                'comes after what it needs'
+            button
+                b
+                'Show how many edits wait'
+                'waits for somebody'
+      button | label=To the end
+          textarea | label=Answer in your own words, or pick above | placeholder=Answer in your own words, or pick above
+            button | label=Attach a file
+            'ada'
+              'A'
+              b | 'ada'
+            button | label=What ada runs on
+              'opus'
+            button | label=How many work at once, and on what
+              '3 crew'
+              '3'
+            button | label=Send | +off
+          button | label=Back
+          button | 'Crew'
+          button | 'Changes'
+          button | +on | 'Files'
+          button | 'Mail'
+          button | 'Panes'
+        button | label=As large as it goes
+        button | label=Close
+        +in
+          role=search
+            input | label=A file, or words in all files | name=hunt | placeholder=A file, or words in all files
+              button | label=Large and small letters differ | aria-pressed=false
+              button | label=Whole words | aria-pressed=false
+              button | label=It is a pattern | aria-pressed=false
+            p | 'Looking for the files.'
+      role=separator | label=Width of what stands beside the thread
 == 70 seat working
-+in
++in | +panel
   nav
       'toron'
       button | label=Back to what you looked at before
@@ -8317,7 +8469,7 @@ Words for your captain, or a script between ```sh and ```.
           button | label=Which threads show, and in what order
             button | label=Put away
             button | label=Later
-          button
+          button | +on
               'LA'
               'lantern'
               'Needs you'
@@ -8388,15 +8540,91 @@ Words for your captain, or a script between ```sh and ```.
       button | label=New thread
     role=separator | label=Width of the list
           button | label=Back
-        'README.md'
-          b | 'README.md'
-          button | label=Show how it is written
-          button | label=Copy its path
-          a | label=Keep a copy
-          button | label=All files
-          p | 'Looking at it.'
+        button
+          'LA'
+          'lantern'
+          '/'
+          'Queue edits made offline'
+          button | label=Crew
+          button | label=Changes
+          button | label=Crew, changes, mail | +on
+        button
+          'this page'
+        button
+          'ada, captain'
+        hr
+        button
+          'Crew'
+          '3'
+        button
+          'Changes'
+          'none yet'
+        button
+          'Mail'
+        button
+          'Panes'
+        'Claude Code'
+            'Session: 38% left'
+            role=meter | label=Ahead of pace
+            'resets in 3h 0m'
+          'Look again at what is left'
+          name=ask 0
+              '1 h ago'
+                time
+              button | label=Copy what you said
+            'adacaptain'
+              'A'
+              b | 'ada'
+                button
+                  'The newer one'
+                button
+                  'Keep both'
+                button
+                  'Ask each time'
+              'Crew'
+              '0 of 3 done'
+            button
+                b
+                'Keep edits in a queue while there is no connection'
+                'waits for somebody'
+            button
+                b
+                'Send the queue in order once the connection is back'
+                'comes after what it needs'
+            button
+                b
+                'Show how many edits wait'
+                'waits for somebody'
+      button | label=To the end
+          textarea | label=Answer in your own words, or pick above | placeholder=Answer in your own words, or pick above
+            button | label=Attach a file
+            'ada'
+              'A'
+              b | 'ada'
+            button | label=What ada runs on
+              'opus'
+            button | label=How many work at once, and on what
+              '3 crew'
+              '3'
+            button | label=Send | +off
+          button | label=Back
+          button | 'Crew'
+          button | 'Changes'
+          button | +on | 'Files'
+          button | 'Mail'
+          button | 'Panes'
+        button | label=As large as it goes
+        button | label=Close
+        +in
+          role=search
+            input | label=A file, or words in all files | name=hunt | placeholder=A file, or words in all files
+              button | label=Large and small letters differ | aria-pressed=false
+              button | label=Whole words | aria-pressed=false
+              button | label=It is a pattern | aria-pressed=false
+            p | 'Looking for the files.'
+      role=separator | label=Width of what stands beside the thread
 == 70 seat done
-+in
++in | +panel
   nav
       'toron'
       button | label=Back to what you looked at before
@@ -8428,7 +8656,7 @@ Words for your captain, or a script between ```sh and ```.
           button | label=Which threads show, and in what order
             button | label=Put away
             button | label=Later
-          button
+          button | +on
               'LA'
               'lantern'
               'Needs you'
@@ -8499,15 +8727,91 @@ Words for your captain, or a script between ```sh and ```.
       button | label=New thread
     role=separator | label=Width of the list
           button | label=Back
-        'README.md'
-          b | 'README.md'
-          button | label=Show how it is written
-          button | label=Copy its path
-          a | label=Keep a copy
-          button | label=All files
-          p | 'Looking at it.'
+        button
+          'LA'
+          'lantern'
+          '/'
+          'Queue edits made offline'
+          button | label=Crew
+          button | label=Changes
+          button | label=Crew, changes, mail | +on
+        button
+          'this page'
+        button
+          'ada, captain'
+        hr
+        button
+          'Crew'
+          '3'
+        button
+          'Changes'
+          'none yet'
+        button
+          'Mail'
+        button
+          'Panes'
+        'Claude Code'
+            'Session: 38% left'
+            role=meter | label=Ahead of pace
+            'resets in 3h 0m'
+          'Look again at what is left'
+          name=ask 0
+              '1 h ago'
+                time
+              button | label=Copy what you said
+            'adacaptain'
+              'A'
+              b | 'ada'
+                button
+                  'The newer one'
+                button
+                  'Keep both'
+                button
+                  'Ask each time'
+              'Crew'
+              '0 of 3 done'
+            button
+                b
+                'Keep edits in a queue while there is no connection'
+                'waits for somebody'
+            button
+                b
+                'Send the queue in order once the connection is back'
+                'comes after what it needs'
+            button
+                b
+                'Show how many edits wait'
+                'waits for somebody'
+      button | label=To the end
+          textarea | label=Answer in your own words, or pick above | placeholder=Answer in your own words, or pick above
+            button | label=Attach a file
+            'ada'
+              'A'
+              b | 'ada'
+            button | label=What ada runs on
+              'opus'
+            button | label=How many work at once, and on what
+              '3 crew'
+              '3'
+            button | label=Send | +off
+          button | label=Back
+          button | 'Crew'
+          button | 'Changes'
+          button | +on | 'Files'
+          button | 'Mail'
+          button | 'Panes'
+        button | label=As large as it goes
+        button | label=Close
+        +in
+          role=search
+            input | label=A file, or words in all files | name=hunt | placeholder=A file, or words in all files
+              button | label=Large and small letters differ | aria-pressed=false
+              button | label=Whole words | aria-pressed=false
+              button | label=It is a pattern | aria-pressed=false
+            p | 'Looking for the files.'
+      role=separator | label=Width of what stands beside the thread
 == 70 seat stopped
-+in
++in | +panel
   nav
       'toron'
       button | label=Back to what you looked at before
@@ -8539,7 +8843,7 @@ Words for your captain, or a script between ```sh and ```.
           button | label=Which threads show, and in what order
             button | label=Put away
             button | label=Later
-          button
+          button | +on
               'LA'
               'lantern'
               'Needs you'
@@ -8610,15 +8914,91 @@ Words for your captain, or a script between ```sh and ```.
       button | label=New thread
     role=separator | label=Width of the list
           button | label=Back
-        'README.md'
-          b | 'README.md'
-          button | label=Show how it is written
-          button | label=Copy its path
-          a | label=Keep a copy
-          button | label=All files
-          p | 'Looking at it.'
+        button
+          'LA'
+          'lantern'
+          '/'
+          'Queue edits made offline'
+          button | label=Crew
+          button | label=Changes
+          button | label=Crew, changes, mail | +on
+        button
+          'this page'
+        button
+          'ada, captain'
+        hr
+        button
+          'Crew'
+          '3'
+        button
+          'Changes'
+          'none yet'
+        button
+          'Mail'
+        button
+          'Panes'
+        'Claude Code'
+            'Session: 38% left'
+            role=meter | label=Ahead of pace
+            'resets in 3h 0m'
+          'Look again at what is left'
+          name=ask 0
+              '1 h ago'
+                time
+              button | label=Copy what you said
+            'adacaptain'
+              'A'
+              b | 'ada'
+                button
+                  'The newer one'
+                button
+                  'Keep both'
+                button
+                  'Ask each time'
+              'Crew'
+              '0 of 3 done'
+            button
+                b
+                'Keep edits in a queue while there is no connection'
+                'waits for somebody'
+            button
+                b
+                'Send the queue in order once the connection is back'
+                'comes after what it needs'
+            button
+                b
+                'Show how many edits wait'
+                'waits for somebody'
+      button | label=To the end
+          textarea | label=Answer in your own words, or pick above | placeholder=Answer in your own words, or pick above
+            button | label=Attach a file
+            'ada'
+              'A'
+              b | 'ada'
+            button | label=What ada runs on
+              'opus'
+            button | label=How many work at once, and on what
+              '3 crew'
+              '3'
+            button | label=Send | +off
+          button | label=Back
+          button | 'Crew'
+          button | 'Changes'
+          button | +on | 'Files'
+          button | 'Mail'
+          button | 'Panes'
+        button | label=As large as it goes
+        button | label=Close
+        +in
+          role=search
+            input | label=A file, or words in all files | name=hunt | placeholder=A file, or words in all files
+              button | label=Large and small letters differ | aria-pressed=false
+              button | label=Whole words | aria-pressed=false
+              button | label=It is a pattern | aria-pressed=false
+            p | 'Looking for the files.'
+      role=separator | label=Width of what stands beside the thread
 == 70 seat off
-+in
++in | +panel
   nav
       'toron'
       button | label=Back to what you looked at before
@@ -8650,7 +9030,7 @@ Words for your captain, or a script between ```sh and ```.
           button | label=Which threads show, and in what order
             button | label=Put away
             button | label=Later
-          button
+          button | +on
               'LA'
               'lantern'
               'Needs you'
@@ -8721,10 +9101,86 @@ Words for your captain, or a script between ```sh and ```.
       button | label=New thread
     role=separator | label=Width of the list
           button | label=Back
-        'README.md'
-          b | 'README.md'
-          button | label=Show how it is written
-          button | label=Copy its path
-          a | label=Keep a copy
-          button | label=All files
-          p | 'Looking at it.'
+        button
+          'LA'
+          'lantern'
+          '/'
+          'Queue edits made offline'
+          button | label=Crew
+          button | label=Changes
+          button | label=Crew, changes, mail | +on
+        button
+          'this page'
+        button
+          'ada, captain'
+        hr
+        button
+          'Crew'
+          '3'
+        button
+          'Changes'
+          'none yet'
+        button
+          'Mail'
+        button
+          'Panes'
+        'Claude Code'
+            'Session: 38% left'
+            role=meter | label=Ahead of pace
+            'resets in 3h 0m'
+          'Look again at what is left'
+          name=ask 0
+              '1 h ago'
+                time
+              button | label=Copy what you said
+            'adacaptain'
+              'A'
+              b | 'ada'
+                button
+                  'The newer one'
+                button
+                  'Keep both'
+                button
+                  'Ask each time'
+              'Crew'
+              '0 of 3 done'
+            button
+                b
+                'Keep edits in a queue while there is no connection'
+                'waits for somebody'
+            button
+                b
+                'Send the queue in order once the connection is back'
+                'comes after what it needs'
+            button
+                b
+                'Show how many edits wait'
+                'waits for somebody'
+      button | label=To the end
+          textarea | label=Answer in your own words, or pick above | placeholder=Answer in your own words, or pick above
+            button | label=Attach a file
+            'ada'
+              'A'
+              b | 'ada'
+            button | label=What ada runs on
+              'opus'
+            button | label=How many work at once, and on what
+              '3 crew'
+              '3'
+            button | label=Send | +off
+          button | label=Back
+          button | 'Crew'
+          button | 'Changes'
+          button | +on | 'Files'
+          button | 'Mail'
+          button | 'Panes'
+        button | label=As large as it goes
+        button | label=Close
+        +in
+          role=search
+            input | label=A file, or words in all files | name=hunt | placeholder=A file, or words in all files
+              button | label=Large and small letters differ | aria-pressed=false
+              button | label=Whole words | aria-pressed=false
+              button | label=It is a pattern | aria-pressed=false
+            p | 'Looking for the files.'
+      role=separator | label=Width of what stands beside the thread

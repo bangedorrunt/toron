@@ -152,3 +152,19 @@ test "a chart's days and moments agree with flow's own calendar" {
     assert "moment -> $moment" == "moment -> ${(flow.day_of(2026, 1, 5) * 1440 + 10 * 60 + 30)}"
     assert moment_in("2026-13-01 10:30", "YYYY-MM-DD HH:mm") is .None
 }
+
+test "a line that leads back goes round with its own curve" {
+    let svg = diagram(SAMPLES[15].1) ?? ""
+    let round = false
+    for part in svg.split("<path") {
+        let at = std.text.find(part, "d=\"M") ?? continue
+        let from = at + 4
+        let sp = std.text.find_from(part, " ", from) ?? continue
+        let x = std.text.parse_i64(part[from..sp]) ?? continue
+        let c = std.text.find_from(part, "C", sp) ?? continue
+        let ce = std.text.find_from(part, " ", c + 1) ?? continue
+        let cx = std.text.parse_i64(part[c + 1..ce]) ?? continue
+        if cx - x == 46 { round = true }
+    }
+    assert round
+}
