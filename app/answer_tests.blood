@@ -30,6 +30,13 @@ test "a formula is drawn, money is not one, and what is not known stays as it wa
     assert seen("$$\\unknown{x}$$").contains("$$\\unknown{x}$$")
     assert formula("\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}", true) is .Some(m) && m.contains("<mtr><mtd><mi>a</mi></mtd><mtd><mi>b</mi></mtd></mtr>")
     for bad in ["\\frac{a}", "{", "}", "a & b", "\\left( x", "\\begin{matrix} a", "x_", "\\sqrt[3"] { assert "$bad ${formula(bad, false) is .None}" == "$bad true" }
+    // Wide and inline formula delimiters stay apart.
+    assert seen("$$$$x^2$$$$").contains("<math display=\"block\"")
+    assert seen("\\[x^2\\]").contains("<math display=\"block\"")
+    assert seen("\\(x^2\\)").contains("<math display=\"inline\"")
+    // A tilde fence holds its lines, and a shorter run of tildes does not open one.
+    assert seen("~~~js\nlet a = 1\n~~~").contains("<pre")
+    assert seen("~~still words~~").contains("<del")
     // Nothing in it becomes a tag.
     assert seen("$$a<b$$").contains("<mo>&lt;</mo>") && !seen("$$\\text{<script>}$$").contains("<script")
     // A decimal starting with a point, and a lone trailing point at the end of an answer.
