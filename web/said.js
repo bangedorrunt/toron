@@ -3,6 +3,7 @@
 
 import { ICONS } from './icons.js'
 import { move } from './touch.js'
+import { painter } from './paint.js'
 
 const drawn = name => `<svg viewBox="0 0 24 24">${ICONS[name] ?? ''}</svg>`
 
@@ -230,9 +231,11 @@ export function says(root, app) {
       pic.onerror = () => { name.textContent = 'This picture does not open.' }
       name.textContent = [all[at].alt || all[at].title || all[at].getAttribute('aria-label'), all.length > 1 && `${at + 1} of ${all.length}`].filter(Boolean).join(', ')
       veil.setAttribute('aria-label', name.textContent || 'Picture')
+      paint?.shut(); paint = pic.tagName === 'IMG' ? painter(veil, pic, app) : null
       place()
     }
-    const close = () => { veil.classList.add('out'); setTimeout(() => veil.remove(), 260); from.isConnected && from.focus({ preventScroll: true, focusVisible: false }) }
+    let paint = null
+    const close = () => { paint?.shut(); veil.classList.add('out'); setTimeout(() => veil.remove(), 260); from.isConnected && from.focus({ preventScroll: true, focusVisible: false }) }
     const name = Object.assign(document.createElement('div'), { className: 'name' })
     const x_ = tool('x', 'Close', close)
     x_.classList.add('shut')
@@ -243,6 +246,7 @@ export function says(root, app) {
     x_.focus({ focusVisible: false })
     veil.onkeydown = ev => {
       ev.stopPropagation()
+      if (paint?.key(ev)) return
       if (ev.key === 'Escape') close()
       else if (zoom > 1 && ev.key.startsWith('Arrow')) { x += { ArrowLeft: 80, ArrowRight: -80 }[ev.key] ?? 0; y += { ArrowUp: 80, ArrowDown: -80 }[ev.key] ?? 0; place() }
       else if (ev.key === 'ArrowLeft') show(-1)

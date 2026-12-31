@@ -70,6 +70,7 @@ export function writes(root, app, tell) {
     const blob = await new Promise(r => canvas.toBlob(r, type, type === 'image/jpeg' ? 0.92 : undefined))
     return blob ? { file: new File([blob], name, { type, lastModified: file.lastModified }) } : {}
   }
+  app.add = files => attach(root.querySelector('.comp textarea'), files)
   async function attach(field, files) {
     const to = field.closest('.comp').querySelector('[data-attach]').dataset.attach
     for (const given of files) {

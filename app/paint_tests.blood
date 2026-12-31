@@ -1,0 +1,37 @@
+/// The rules of drawing on a picture, apart from the canvas in the browser.
+namespace app
+
+test "a picture has four tools and six colors, and unknown ones are refused" {
+    let p = Sketch {}
+    assert p.tool == "draw" && p.color == 0 && p.marks.is_empty() && COLORS.len() == 6
+    for tool in TOOLS { assert p.tool(tool.clone()).tool == tool }
+    assert p.tool("nonsense").tool == "draw" && p.color(6).color == 0
+    for i in 0..COLORS.len() { assert p.color(i).color == i }
+    assert COLORS[0] == "var(--main)" && COLORS[5] == "#000000"
+}
+
+test "pen, arrow and text marks are kept, and undo takes them back one at a time" {
+    let p = Sketch {}
+    let line = SketchMark { kind: "draw", color: 0, x0: 10, y0: 20, x1: 40, y1: 60 }
+    let arrow = SketchMark { kind: "arrow", color: 1, x0: 5, y0: 5, x1: 50, y1: 5 }
+    let label = SketchMark { kind: "text", color: 5, x0: 12, y0: 30, x1: 12, y1: 30, text: "Look" }
+    let p = p.add(line).add(arrow).add(label)
+    assert p.marks.len() == 3 && p.marks[2].text == "Look" && p.marks[1].color == 1
+    let p = p.undo()
+    assert p.marks.len() == 2 && p.marks[1].kind == "arrow"
+    let p = p.undo().undo()
+    assert p.marks.is_empty() && p.past.is_empty()
+    // Undoing past the beginning changes nothing.
+    assert p.undo().marks.is_empty() && p.undo().past.is_empty()
+}
+
+test "an erasing mark takes away what it touches, and undo brings it back" {
+    let p = Sketch {}
+    let line = SketchMark { kind: "draw", color: 3, x0: 10, y0: 10, x1: 100, y1: 10 }
+    let far = SketchMark { kind: "text", color: 2, x0: 200, y0: 200, x1: 200, y1: 200, text: "Far" }
+    let p = p.add(line).add(far)
+    let p = p.add(SketchMark { kind: "erase", color: 0, x0: 50, y0: 12, x1: 50, y1: 12 })
+    assert p.marks.len() == 1 && p.marks[0].text == "Far"
+    let p = p.undo()
+    assert p.marks.len() == 2 && p.marks[0].color == 3
+}
