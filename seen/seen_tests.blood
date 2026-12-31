@@ -1071,7 +1071,10 @@ test "four waiting words move with their picture, fold and unfold, and take back
         b.opens("Notes from the offline work")?
         let added = b.js("const world = async () => JSON.parse(await (await fetch('p/1/world')).text()); let prev = 7; const ids = []; for (const t of ['First wait', 'Second wait ![shot](data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20width=%2764%27%20height=%2764%27%3E%3Crect%20width=%2764%27%20height=%2764%27%20fill=%27%2338b6ff%27/%3E%3C/svg%3E)', 'Third wait', 'Fourth wait']) { const r = await fetch('p/1/tell', { method: 'POST', body: JSON.stringify({ Ask: { by: 0, epoch: 0, parent: null, to: 1, kind: { Reply: { choices: [] } }, text: t, after: [prev], plan: false } }) }); if (r.status !== 200) return 'REFUSED ' + r.status; prev = (await world()).asks.length - 1; ids.push(prev) } return ids.join(',')")?
         assert !added.contains("REFUSED") && added.split(",").len() == 4
-        b.waits("[...document.querySelectorAll('button')].some(e => e.innerText.includes('Show all 4 queued'))")?
+        // Wait until the button and the first two queued rows are drawn, so the press does not land
+        // before the rest of the four words arrive and move the button down.
+        b.waits("[...document.querySelectorAll('button')].some(e => e.innerText.includes('Show all 4 queued')) && document.querySelectorAll('.bubble.waits').length === 2")?
+        std.time.sleep(std.time.millis(600))
         // Entry words animate once when their node comes in, not on every 250 ms feed tick of the played
         // page; Browser.reach waits for those finite animations to finish, then presses the button.
         b.press("[...document.querySelectorAll('button')].find(e => e.innerText.includes('Show all 4 queued'))")?
