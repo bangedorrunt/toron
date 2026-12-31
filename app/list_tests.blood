@@ -671,3 +671,20 @@ test "the recent list fills with the newest threads, and a visited thread that w
     let kept = m.latest()
     assert kept.len() == 9 && !kept.contains(at(9)) && !kept.contains(at(0)) && !kept.contains(at(11))
 }
+
+test "pressing a row of the recent list is the same as Enter on it" {
+    let m = some_threads(["One", "Two", "Three"])?
+    for a in [0u64, 1, 2] { m.on(.Go(at(a))) }
+    m.on(.Recent(1))
+    m.on(.RecentShow)
+    let rows = view(m).all_of("pick")
+    if rows.is_empty() { assert false }
+    let .Some(row) = stands_there(view(m), { e => e.attr("aria-selected") == .Some("true".clone()) }) else { assert false }
+    if row.on.is_empty() { assert false }
+    let click = row.on[0].clone()
+    let enter = m.clone()
+    enter.on(.RecentCommit)
+    let press = m.clone()
+    press.on(click.1.clone())
+    assert std.json.encode(enter.at) == std.json.encode(press.at) && press.recent_at is .None && !press.recent_shown
+}

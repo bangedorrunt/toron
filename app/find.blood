@@ -200,7 +200,7 @@ fn finder(f: Find) -> Node {
     let rows: Vec<Node> = []
     for i in 0..f.hits.len() {
         let h = f.hits[i]
-        rows.push(el("button", if i == f.pick { "pick on" } else { "pick" }, [icon(h.picture), el("span", "grow cut", [text(h.name), words("small", "cut", h.what)])]).when("click", if h.act is .Some(act) { act.clone() } else { .TakeThis(h.place.clone()) }))
+        rows.push(el("button", if i == f.pick { "pick on" } else { "pick" }, [icon(h.picture), el("span", "grow cut", [text(h.name), words("small", "cut", h.what)])]).when("click", .TakeRow { name: h.name.clone(), about: h.what.clone(), at: h.place.clone() }))
     }
     if rows.is_empty() {
         let empty = match f.aim {
