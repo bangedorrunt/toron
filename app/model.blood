@@ -655,7 +655,8 @@ fn Model.limits_put(mut m: Model, all: Vec<core.SubLimits>) {
         let key = core.limit_key(one.clone())
         let i: u64 = 0
         while i < had.len() && core.limit_key(had[i].clone()) != key { i += 1 }
-        if i < had.len() && had[i].at > one.at { out.push(had[i].clone()) } else { out.push(one.clone()) }
+        let failed = one.status == "probe_failed" && one.windows.is_empty() && i < had.len() && had[i].status == "ok" && !had[i].windows.is_empty()
+        if failed || i < had.len() && had[i].at > one.at { out.push(had[i].clone()) } else { out.push(one.clone()) }
     }
     let newest = 0i64
     for x in all { if x.at > newest { newest = x.at } }

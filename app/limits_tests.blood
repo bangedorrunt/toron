@@ -261,3 +261,22 @@ test "an absent harness has no row and no line" {
     m.on(.Go(.Settings { tab: "usage" }))
     assert !read_all(view(m)).contains("Claude Code") && !read_all(view(m)).contains("Could not read")
 }
+
+test "a failed probe keeps the last good windows, an unsupported one does not" {
+    let m = with_limits(1_100_000)?
+    m.polled("/limits", std.json.encode([core.SubLimits.read("{\"status\":\"ok\",\"windows\":[{\"name\":\"Session\",\"used\":42,\"resets_at\":1800000}]}", "claude", 1_000_000)].to_vec()))
+    assert read_all(view(m)).contains("Session: 58% left")
+    m.polled("/limits", std.json.encode([core.SubLimits.read("{\"status\":\"probe_failed\",\"windows\":[]}", "claude", 1_100_000)].to_vec()))
+    assert read_all(view(m)).contains("Session: 58% left")
+    m.polled("/limits", std.json.encode([core.SubLimits.read("{\"status\":\"unsupported\",\"windows\":[]}", "claude", 1_200_000)].to_vec()))
+    m.on(.Go(.Settings { tab: "usage" }))
+    assert read_all(view(m)).contains("This harness has no subscription limits here.")
+    assert !read_all(view(m)).contains("Session: 58% left")
+}
+
+test "a session window beside a used-up week still says what it says" {
+    let m = with_limits(1_100_000)?
+    m.limits = [core.SubLimits.read("{\"status\":\"ok\",\"windows\":[{\"name\":\"Session\",\"used\":20,\"resets_at\":1800000},{\"name\":\"Weekly\",\"used\":100,\"resets_at\":86400000}]}", "claude", 1_000_000)]
+    assert read_all(view(m)).contains("Session: 80% left")
+    assert read_all(view(m)).contains("Weekly: 0% left")
+}
