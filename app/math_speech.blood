@@ -384,20 +384,19 @@ priv fn vulgar(top: str, bottom: str) -> str {
             "5" => "one fifth", "6" => "one sixth", "8" => "one eighth",
             "10" => "one tenth", "12" => "one twelfth", _ => "",
         }
-    } else if top == "3" && bottom == "4" { "three fourths" } else { "" }
+    } else if top == "3" && bottom == "4" { "three fourths" }
+    else if top == "2" && bottom == "2" { "two halves" }
+    else if top == "2" && bottom == "3" { "two thirds" } else { "" }
 }
 
 const ONES: [str; 20] = ["zero", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth"]
-const TENS: [str; 10] = ["", "", "twentieth", "thirtieth", "fortieth", "fiftieth", "sixtieth", "seventieth", "eightieth", "ninetieth"]
 
 /// Ordinal words for a power: "x to the tenth power".
 priv fn ordinal(k: u64) -> str {
     if k < 20 { return ONES[k].clone() }
-    if k < 100 {
-        let rest = k % 10
-        return if rest == 0 { TENS[k / 10].clone() } else { "${TENS[k / 10][..TENS[k / 10].len() - 7]}y ${ONES[rest]}" }
-    }
-    "${k}th"
+    let last = k % 10
+    let tail = k % 100
+    "${k}${if tail >= 11 && tail <= 13 { "th" } else if last == 1 { "st" } else if last == 2 { "nd" } else if last == 3 { "rd" } else { "th" }}"
 }
 
 /// Names of letters and symbols that stand on their own.

@@ -161,34 +161,6 @@ test "a formula is spoken in the words t3code holds for twenty of its formulas" 
         ("x^2 + y^2", "x squared plus y squared")
         ("\\frac{a}{b}", "a over b")
         ("\\frac{a+b}{c}", "the fraction with numerator a plus b and denominator c")
-        ("\\frac{3}{4}", "three fourths")
-        ("x^{10}", "x to the tenth power")
-        ("f'", "f prime")
-        ("f(x, y)", "f of open paren x comma y close paren")
-        ("n!", "n factorial")
-        ("|x|", "the absolute value of x")
-        ("f \\circ g", "f composed with g")
-        ("\\log_2 x", "the log base 2 of x")
-        ("\\int_0^1 x \\, dx", "the integral from 0 to 1 of x d x")
-        ("x_1^2", "x sub 1 squared")
-        ("-5", "negative 5")
-        ("\\{1, 2, 3\\}", "the set 1 comma 2 comma 3")
-        ("E = mc^2", "E equals m c squared")
-        ("\\hbar", "normal italic h over two pi")
-        ("a:b", "a colon b")
-    ]
-    for (tex, want) in cases {
-        assert "$tex -> ${formula_words(tex)}" == "$tex -> $want"
-    }
-}
-
-test "all eighty-two held formulas speak as t3code says, or better on purpose" {
-    let cases = [
-        ("12", "12")
-        ("3.14", "3.14")
-        ("x^2 + y^2", "x squared plus y squared")
-        ("\\frac{a}{b}", "a over b")
-        ("\\frac{a+b}{c}", "the fraction with numerator a plus b and denominator c")
         ("\\frac{1}{2}", "one half")
         ("\\frac{3}{4}", "three fourths")
         ("\\frac{\\frac{a}{b}}{c}", "the fraction with numerator a over b and denominator c")
