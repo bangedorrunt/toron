@@ -972,15 +972,19 @@ priv fn Works.news(w: Works, c: code.Code, mut m: Mind, mut said: Vec<str>) need
 
 /// Takes the agent's word on the readers it owes one, and answers its changes as one patch on main,
 /// with those words before it.
+/// Whether a reader's verdict belongs to an owed item: by `path#item`, by the item alone, or by a method's end.
+pub fn owes_reader(key: str, reader: str) -> bool {
+    let name = reader.replace("::", ".")
+    let parts = key.split("#")
+    let item = parts[parts.len() - 1]
+    key == name || item.ends_with(".$name") || (name.ends_with(item) && (name.starts_with(parts[0]) || !name.contains("/")))
+}
+
 pub fn Works.pack(w: Works, words: Vec<Word>) -> str needs { Machine } fails { Refused } {
     let m = w.mind()
     for one in words {
-        let name = one.reader.replace("::", ".")
         for i in 0..m.owed.len() {
-            // Named as `path#item`, as it was shown, or by the item alone.
-            let parts = m.owed[i].key.split("#")
-            let item = parts[parts.len() - 1]
-            if m.owed[i].key == name || item.ends_with(".$name") || (name.ends_with(item) && (name.starts_with(parts[0]) || !name.contains("/"))) { m.owed[i].text = one.word.clone() }
+            if owes_reader(m.owed[i].key.clone(), one.reader.clone()) { m.owed[i].text = one.word.clone() }
         }
     }
     w.keep(m)?
