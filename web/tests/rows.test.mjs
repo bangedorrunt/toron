@@ -19,9 +19,11 @@ function world() {
       if (at >= 0) all.splice(at, 1)
     })
   }
-  const node = name => ({
+  const node = name => {
+    const n = {
     name, dataset: {}, className: '', children: [], parentNode: null,
-    classList: { add() {}, remove() {} },
+    classes: new Set(),
+    classList: { add(c) { this.owner.classes.add(c) }, remove(c) { this.owner.classes.delete(c) } },
     matches(s) { return s.split(',').some(p => p.trim() === name) },
     closest(s) {
       const any = s.split(',').some(p => p.trim() === name)
@@ -32,8 +34,13 @@ function world() {
     insertBefore(x) { this.children.push(x); x.parentNode = this },
     remove() { if (this.parentNode) this.parentNode.children = this.parentNode.children.filter(x => x !== this) },
     getBoundingClientRect: () => ({ left: 0, right: 100, top: 0, bottom: 30 }),
-  })
-  const chip = node('[data-row-chip]'), other = node('other-chip'), lane = node('[data-row-lane]')
+  }
+    n.classList.owner = n
+    return n
+  }
+  const chip = node('[data-row-chip]'), holder = node('.chip'), other = node('other-chip'), lane = node('[data-row-lane]')
+  const chip_closest = chip.closest
+  chip.closest = s => s === '.chip' ? holder : chip_closest.call(chip, s)
   const box = node('.row-lane-chips')
   lane.dataset.rowLane = 'middle'
   const root = {
@@ -63,7 +70,7 @@ function world() {
   const start = () => { added = (listeners.get('pointermove') ?? []).length; send('pointerdown', { button: 0, target: chip }) }
   const over = () => send('pointermove', { clientX: 100, clientY: 200 })
   const left = () => (listeners.get('pointermove') ?? []).length === added
-  return { events, listeners, start, over, send, left }
+  return { events, listeners, start, over, send, left, holder }
 }
 
 test('a drop puts the part in the lane under the pointer', () => {
@@ -104,5 +111,16 @@ test('letting go first, then Escape or cancel, drops once and leaves nothing on'
     w.send(after, { key: 'Escape' })
     assert.deepEqual(w.events, [['rowdrop', 'middle:1']])
     assert.equal(w.left(), true)
+  }
+})
+
+test('dragging marks the chip wrapper, so it stops taking the pointer, and clears on drop or Escape', () => {
+  for (const cancel of [false, true]) {
+    const w = world()
+    w.start()
+    assert.equal(w.holder.classes.has('dragging'), true)
+    w.over()
+    w.send(cancel ? 'keydown' : 'pointerup', { key: 'Escape' })
+    assert.equal(w.holder.classes.has('dragging'), false)
   }
 })
