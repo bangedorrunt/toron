@@ -1079,6 +1079,8 @@ test "four waiting words move with their picture, fold and unfold, and take back
         // before the rest of the four words arrive and move the button down.
         b.waits("[...document.querySelectorAll('button')].some(e => e.innerText.includes('Show all 4 queued')) && document.querySelectorAll('.bubble.waits').length === 2")?
         std.time.sleep(std.time.millis(600))
+        // On a phone the list slides away while the thread opens; wait for the page to be calm before pressing.
+        let _ = b.calm("[...document.querySelectorAll('button')].find(e => e.innerText.includes('Show all 4 queued'))")?
         // Entry words animate once when their node comes in, not on every 250 ms feed tick of the played
         // page; Browser.reach waits for those finite animations to finish, then presses the button.
         b.press("[...document.querySelectorAll('button')].find(e => e.innerText.includes('Show all 4 queued'))")?
