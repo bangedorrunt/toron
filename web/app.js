@@ -276,6 +276,14 @@ export function listen(root, app) {
   })
   // A field of the settings counts once you leave it.
   root.addEventListener('change', ev => { if (ev.target.matches('input, textarea')) app.event('change', ev.target, ev.target.value) })
+  // Enter ends a waiting picture while painting, whatever holds the focus.
+  addEventListener('keydown', ev => {
+    if (ev.key !== 'Enter' || ev.target?.closest?.('input')) return
+    const top = [...document.querySelectorAll('.big.drawing')].pop()
+    if (!top || !top.contains(ev.target)) return
+    const go = top.querySelector('.painting [data-paint=done]')
+    if (go) { go.click(); ev.preventDefault(); ev.stopPropagation() }
+  }, true)
   addEventListener('keydown', ev => {
     if (ev.isComposing) return
     // A key you are choosing for something is not pressed for anything else.

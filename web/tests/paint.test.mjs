@@ -171,3 +171,66 @@ test('Done on a picture waiting in the box takes its place, with its own name as
   assert.deepEqual(added, [])
   assert.equal(closed, 1)
 })
+
+test('Done closes the waiting picture before delivering its blob, even if toBlob fails', () => {
+  const source = fs.readFileSync(new URL('../paint.js', import.meta.url), 'utf8')
+  const { painter } = new Function(source.replace(/^export /gm, '') + '\nreturn { painter }')()
+  const order = []
+  globalThis.document = {
+    documentElement: {}, body: { append() {} },
+    createElement(tag) {
+      return {
+        tag, className: '', dataset: {}, style: {}, kids: [], attrs: {}, value: '',
+        setAttribute(k, v) { this.attrs[k] = v },
+        append(...xs) { this.kids.push(...xs) }, remove() { order.push('shut') },
+        querySelectorAll(sel) { const all = []; const walk = n => { for (const k of n.kids ?? []) { if (sel === '[data-paint]' && k.dataset?.paint !== undefined) all.push(k); if (sel === '[data-color]' && k.dataset?.color !== undefined) all.push(k); walk(k) } }; walk(this); return all },
+        addEventListener(k, f) { (this.listeners ??= {})[k] = f },
+        getContext: () => ({ clearRect() {}, drawImage() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}, closePath() {}, fill() {}, fillText() {}, strokeText() {}, set strokeStyle(v) {}, set fillStyle(v) {}, set lineWidth(v) {}, set lineCap(v) {}, set lineJoin(v) {}, set font(v) {} }),
+        toBlob() { order.push('blob'); return false },
+        getBoundingClientRect: () => ({ left: 0, top: 0, width: 200, height: 100 }),
+      }
+    },
+  }
+  const veil = { classList: { add() {}, remove() {} }, append() {}, getBoundingClientRect: () => ({ left: 0, top: 0 }) }
+  const pic = { naturalWidth: 400, naturalHeight: 200, getBoundingClientRect: () => ({ width: 200, height: 100 }) }
+  const p = painter(veil, pic, { add() {} }, () => {}, { waiting: true, done: () => order.push('done'), replace: () => order.push('replace') })
+  p.done()
+  assert.equal(order.includes('shut'), true)
+  assert.ok(order.indexOf('shut') < order.indexOf('done'), order.join(','))
+  assert.equal(order.includes('done'), true)
+  assert.equal(order.includes('blob'), true)
+})
+
+test('a second touch stroke, a cancelled stroke and a tap on Undo each change the marks once', () => {
+  const real_now = Date.now
+  let clock = 1000
+  Date.now = () => clock
+  const w = scene()
+  const canvas = w.buttons.find(b => b.tag === 'canvas')
+  const undo = w.buttons.find(b => b.dataset.paint === 'undo')
+  const stroke = id => {
+    canvas.listeners.pointerdown({ clientX: 10, clientY: 10, pointerId: id })
+    canvas.listeners.pointermove({ clientX: 60, clientY: 60, pointerId: id })
+    canvas.listeners.pointerup({ pointerId: id })
+  }
+  stroke(1)
+  assert.equal(w.p.marks().length, 1)
+  // A second finger while a stroke is open cannot start another stroke.
+  canvas.listeners.pointerdown({ clientX: 10, clientY: 10, pointerId: 1 })
+  canvas.listeners.pointerdown({ clientX: 12, clientY: 12, pointerId: 2 })
+  // A pointerup from another pointer cannot commit the open stroke.
+  canvas.listeners.pointerup({ pointerId: 9 })
+  assert.equal(w.p.marks().length, 1)
+  // A cancelled stroke is committed once, so Undo can take it back.
+  canvas.listeners.pointercancel({ pointerId: 1 })
+  assert.equal(w.p.marks().length, 2)
+  // Touch fires pointerup and then click on Undo; only one mark is taken back.
+  undo.listeners.pointerup()
+  undo.listeners.click()
+  assert.equal(w.p.marks().length, 1, 'after pointerup+click')
+  // A keyboard or later click on Undo still works.
+  clock += 100
+  undo.listeners.click()
+  assert.equal(w.p.marks().length, 0, 'after late click')
+  Date.now = real_now
+})
