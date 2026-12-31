@@ -1,0 +1,13 @@
+/// Who may be rung, and where the ring may go.
+namespace toron
+
+test "a carrier's address takes clean https hosts, and a phone is rung only when it asked for that" {
+    assert carrier("https://fcm.googleapis.com/fcm/send") == .Some("fcm.googleapis.com")
+    assert carrier("https://fcm.googleapis.com/x") == .Some("fcm.googleapis.com")
+    for bad in ["http://fcm.googleapis.com", "https://evil.example.org", "https://fcm.googleapis.com/\"x", "https://fcm.googleapis.com/\\x", "https://fcm.googleapis.com/\u{7f}"] {
+        assert carrier(bad) is .None
+    }
+    let always = Kin { id: 1, name: "ada", since: 0, seal: "", ring: "https://fcm.googleapis.com", all: true }
+    let waits = Kin { id: 2, name: "bo", since: 0, seal: "", ring: "https://fcm.googleapis.com", all: false }
+    assert always.hears(true) && always.hears(false) && waits.hears(false) && !waits.hears(true)
+}

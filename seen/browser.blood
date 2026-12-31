@@ -215,20 +215,22 @@ pub fn Browser.calm(b: Browser, find: str) -> i64 needs { std.sys.Net, std.sys.E
 }
 
 /// Finds `find`, puts the pointer there and waits until the thing itself lies under it.
-/// When the page slides under the still pointer, look for the place anew, 15 s in all.
+/// A page that scrolls while it is being brought into view gets another spot and another pointerMove;
+/// `:hover` is what the browser really has under its pointer, not just where `spot` aimed it.
 pub fn Browser.reach(b: Browser, find: str) -> (i64, i64) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {
     let from = std.time.wall_ns()
     loop {
         let (x, y) = b.spot(find)?
         b.acts(["{\"type\":\"pointerMove\",\"duration\":0,\"x\":$x,\"y\":$y}"])?
-        if b.phone { return (x, y) }
         let said = ""
         for _ in 0..10 {
-            said = b.js("const n = ($find), over = document.elementFromPoint($x, $y); return n && over && n.contains(over) ? 'yes' : 'no, ' + (over?.getAttribute?.('aria-label') || over?.innerText || over?.className || over?.nodeName)")?
+            said = b.js("const n = ($find), over = document.elementFromPoint($x, $y), hover = document.querySelector(':hover'); return n && over && n.contains(over) && hover && n.contains(hover) ? 'yes' : 'no, ' + (over?.getAttribute?.('aria-label') || over?.innerText || over?.className || over?.nodeName) + ' hover=' + (hover?.className || hover?.tagName || 'none')")?
             if said == "yes" { return (x, y) }
             std.time.sleep(std.time.millis(100))
         }
-        if std.time.wall_ns() - from > 15_000_000_000 { b.stops("$said lies under $x/$y, never $find")? }
+        // The place moved after `spot`: bring it back into view and look for it anew.
+        let _ = b.js("($find)?.scrollIntoView({ block: 'center', behavior: 'instant' })")?
+        if std.time.wall_ns() - from > 20_000_000_000 { b.stops("$said lies under $x/$y, never $find")? }
     }
 }
 
