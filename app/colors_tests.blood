@@ -49,6 +49,14 @@ test "a theme with spaces and remarks right after commas still gives its colors"
     assert t.paint.has("fg") == .Some(rgb_of("#d0d4dd") ?? WHITE)
 }
 
+test "remarks stay words inside quotes, and a remark after a last comma lets the comma go" {
+    let json = "{\"type\":\"dark\",\"name\":\"A//B /* C */\",\"colors\":{\"editor.background\":\"#10131a\",\"editor.foreground\":\"#d0d4dd\", // last\n}}"
+    let t = theme_of(json)?
+    assert t.paint.name == "A//B /* C */"
+    assert t.paint.has("bg") == .Some(rgb_of("#10131a") ?? WHITE)
+    assert t.paint.has("fg") == .Some(rgb_of("#d0d4dd") ?? WHITE)
+}
+
 test "derived roles for a bare theme stay readable on several backgrounds" {
     for hex in ["#000000", "#10131a", "#1e1e1e"] {
         let t = theme_of("{\"type\":\"dark\",\"colors\":{\"editor.background\":\"$hex\"}}")?

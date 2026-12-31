@@ -134,6 +134,7 @@ test "the arrows move a lifted chip between lanes and inside one" {
         _ => { assert false }
     }
     assert m.key("ArrowUp") is .None
+    assert m.key("ArrowLeft") is .None
     m.on(.RowMove { key: "project", lane: "top", at: 0 })
     match m.key("ArrowDown") {
         .Some(.RowMove { key: k, lane: l, at: a }) => { assert "$k $l $a" == "project middle 0" }
