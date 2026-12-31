@@ -1392,12 +1392,14 @@ test "a late answer for a colon skill changes the words while you type on" { pro
 
 test "a drawn picture waiting in the box takes its own place on Enter, keeping the other" { provide { std.sys.Host } {
     for (size, phone) in [(DESK, false), (PHONE, true)] {
-        let b = Browser.filled(size.0, size.1, phone)?
+        let b = Browser.open(size.0, size.1, phone)?
         defer { b.close() }
+        let _ = b.js("document.getElementById('fill').click()")?
+        for _ in 0..300 { if b.js("document.querySelectorAll('.card').length > 3 ? 'yes' : 'no'")? == "yes" { break }; std.time.sleep(std.time.millis(100)) }
         let _ = b.js("[...document.querySelectorAll('.card')].find(e => e.innerText.includes('Limit public search')).click()")?
         b.waits("document.querySelector('.chat')")?
         let _ = b.js("window.keeps = 1")?
-        let paste = "const make = color => { const c = Object.assign(document.createElement('canvas'), { width: 200, height: 100 }), x = c.getContext('2d'); x.fillStyle = color; x.fillRect(0, 0, 200, 100); const bin = atob(c.toDataURL('image/png').split(',')[1]), a = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i); return new File([a], color === '#008080' ? 'first.png' : 'second.png', { type: 'image/png' }) }; const d = new DataTransfer(); for (const f of [make('#008080'), make('#0000ff')]) d.items.add(f); const t = document.querySelector('.comp textarea'); t.focus(); t.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: d }))"
+        let paste = "const make = color => new Promise(resolve => { const c = Object.assign(document.createElement('canvas'), { width: 200, height: 100 }), x = c.getContext('2d'); x.fillStyle = color; x.fillRect(0, 0, 200, 100); c.toBlob(p => resolve(new File([p], color === '#008080' ? 'first.png' : 'second.png', { type: 'image/png' })), 'image/png') }); Promise.all([make('#008080'), make('#0000ff')]).then(files => { const d = new DataTransfer(); for (const f of files) d.items.add(f); const t = document.querySelector('.comp textarea'); t.focus(); t.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: d })) })"
         let _ = b.js(paste)?
         b.waits("document.querySelectorAll('.comp .clip-pic').length === 2")?
         let _ = b.js("[...document.querySelectorAll('.comp .clip-pic')][1].click()")?
@@ -1413,7 +1415,7 @@ test "a drawn picture waiting in the box takes its own place on Enter, keeping t
         let _ = b.acts(["{\"type\":\"pointerMove\",\"duration\":0,\"x\":${xy[0]},\"y\":${xy[1]}}", "{\"type\":\"pointerDown\",\"duration\":0,\"button\":0}", "{\"type\":\"pause\",\"duration\":50}", "{\"type\":\"pointerUp\",\"duration\":0,\"button\":0}"])?
         b.types(ENTER)?
         b.waits("!document.querySelector('.big') && document.querySelectorAll('.comp .clip-pic').length === 2")?
-        let check = "return await Promise.race([Promise.all([...document.querySelectorAll('.comp .clip-pic img')].map(async img => { const b = await (await fetch(img.src)).blob(), i = await createImageBitmap(b); const c = Object.assign(document.createElement('canvas'), { width: i.width, height: i.height }), x = c.getContext('2d'); x.drawImage(i, 0, 0); const at = (fx, fy) => [...x.getImageData(Math.round(i.width * fx), Math.round(i.height * fy), 1, 1).data].slice(0, 3).join(); return [at(0.1, 0.1), at(0.5, 0.5)].join('|') })), new Promise(g => setTimeout(() => g('never decoded'), 5000))])"
+        let check = "return await Promise.race([Promise.all([...document.querySelectorAll('.comp .clip-pic img')].map(async img => { try { const b = await (await fetch(img.src)).blob(), i = await createImageBitmap(b); const c = Object.assign(document.createElement('canvas'), { width: i.width, height: i.height }), x = c.getContext('2d'); x.drawImage(i, 0, 0); const at = (fx, fy) => [...x.getImageData(Math.round(i.width * fx), Math.round(i.height * fy), 1, 1).data].slice(0, 3).join(); return [at(0.1, 0.1), at(0.5, 0.5)].join('|') } catch (e) { return 'BAD ' + img.src + ' ' + e.name } })), new Promise(g => setTimeout(() => g('never decoded'), 5000))])"
         let pixels = b.js(check)?
         assert if pixels == "0,128,128|0,128,128,0,0,255|239,68,68" { "ok" } else { "waiting $pixels" } == "ok"
     }
