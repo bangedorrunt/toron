@@ -185,13 +185,13 @@ test "a press holds on to what it went down on when the page moves under it, and
     let (x, y) = b.reach(named("Copy the answer"))?
     // The thread shifts under the still pointer between down and up, as a late line or a scroll does.
     let _ = b.js("did.length = 0; addEventListener('pointerdown', () => setTimeout(() => { document.querySelector('.chat').scrollTop += 24 }, 10), { once: true })")?
-    b.acts([DOWN, "{\"type\":\"pause\",\"duration\":40}", UP])?
+    b.acts(["{\"type\":\"pointerMove\",\"duration\":0,\"x\":$x,\"y\":$y}", DOWN, "{\"type\":\"pause\",\"duration\":40}", UP])?
     b.waits("kept.length === 1 && kept[0].length > 10")?
     assert b.js("return did.some(x => x.startsWith('pointerdown Copy the answer'))")? == "true"
     // Moving the pointer away on purpose still lets go without pressing the button.
     let (x2, y2) = b.reach(named("Copy the answer"))?
     let _ = b.js("did.length = 0")?
-    b.acts([DOWN, "{\"type\":\"pointerMove\",\"duration\":0,\"x\":${x2 + 100},\"y\":$y2}", UP])?
+    b.acts(["{\"type\":\"pointerMove\",\"duration\":0,\"x\":$x2,\"y\":$y2}", DOWN, "{\"type\":\"pointerMove\",\"duration\":0,\"x\":${x2 + 100},\"y\":$y2}", UP])?
     assert b.js("return did.some(x => x.startsWith('pointerdown Copy the answer'))")? == "true"
     assert b.js("return kept.length")? == "1"
 } }
@@ -1082,7 +1082,7 @@ test "four waiting words move with their picture, fold and unfold, and take back
         // answer to land and the thread to stand still before pressing by hand.
         b.waits("document.querySelector('.chat')?.innerText.includes('I have told whom it concerns')")?
         let _ = b.calm("document.querySelector('.chat')")?
-        b.press("[...document.querySelectorAll('button')].find(e => e.innerText.includes('Show all 4 queued'))")?
+        b.insists("[...document.querySelectorAll('button')].find(e => e.innerText.includes('Show all 4 queued'))")?
         b.waits("document.querySelectorAll('.bubble.waits').length === 4")?
         b.picture("queue")?
         // Tab to "Move up" on the last of four, press Enter three times: focus stays with the words.
@@ -1099,7 +1099,7 @@ test "four waiting words move with their picture, fold and unfold, and take back
         assert b.js("return document.querySelector('[aria-posinset=\"1\"]')?.innerText.includes('Fourth wait')")? == "true"
         assert b.js("return document.querySelector('[aria-posinset=\"3\"]')?.innerText.includes('Second wait')")? == "true"
         // Taking back the first row takes the words that stand there now.
-        b.press("[...document.querySelectorAll('[aria-posinset=\"1\"] button')].find(e => e.innerText.trim() === 'Take it back')")?
+        b.insists("[...document.querySelectorAll('[aria-posinset=\"1\"] button')].find(e => e.innerText.trim() === 'Take it back')")?
         b.waits("!document.querySelector('[aria-posinset=\"1\"]')?.innerText.includes('Fourth wait')")?
         b.looks(if phone { "queue-phone" } else { "queue-desk" }, mut wrong)?
     }

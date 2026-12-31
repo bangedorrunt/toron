@@ -4,10 +4,27 @@ namespace toron
 test "a carrier's address takes clean https hosts, and a phone is rung only when it asked for that" {
     assert carrier("https://fcm.googleapis.com/fcm/send") == .Some("fcm.googleapis.com")
     assert carrier("https://fcm.googleapis.com/x") == .Some("fcm.googleapis.com")
+    assert carrier("https://fcm.googleapis.com/${"x".repeat(1950)}") == .Some("fcm.googleapis.com")
+    assert carrier("https://fcm.googleapis.com/${"x".repeat(2000)}") is .None
     for bad in ["http://fcm.googleapis.com", "https://evil.example.org", "https://fcm.googleapis.com/\"x", "https://fcm.googleapis.com/\\x", "https://fcm.googleapis.com/\u{7f}"] {
         assert carrier(bad) is .None
     }
     let always = Kin { id: 1, name: "ada", since: 0, seal: "", ring: "https://fcm.googleapis.com", all: true }
     let waits = Kin { id: 2, name: "bo", since: 0, seal: "", ring: "https://fcm.googleapis.com", all: false }
     assert always.hears(true) && always.hears(false) && waits.hears(false) && !waits.hears(true)
+}
+
+test "the two numbers of a signature are 32 bytes each, out of what openssl writes" {
+    let der: Vec<u8> = [48, 68, 2, 32]
+    for _ in 0..32 { der.push(1) }
+    der.push(2); der.push(32)
+    for _ in 0..32 { der.push(2) }
+    let want: Vec<u8> = []
+    for _ in 0..31 { want.push(0) }
+    want.push(1)
+    for _ in 0..31 { want.push(0) }
+    want.push(2)
+    assert (two_numbers(der.clone()) ?? []) == want
+    assert two_numbers(der[..der.len() - 1]) is .None
+    assert two_numbers([1u8, 2, 3]) is .None
 }
