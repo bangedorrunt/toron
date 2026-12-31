@@ -334,3 +334,19 @@ test "a thread that went away while the list was open is not opened" {
     assert m.at == before
 }
 
+
+test "a page that opens with what it had asks only for what came after" {
+    let m = started("Say hello")?
+    let epoch = m.wakes(1)
+    let saved = m.saved()
+    assert saved.contains("1 @${m.rooms[0].at - 1}") && saved.contains("{\"by\":")
+    let other = Model {}
+    assert other.recall(saved) && other.out.is_empty()
+    other.on(.Go(ASKED))
+    let spot = other.spot()
+    assert spot != "1:0"
+    m.log("1", 4000, .Answer { by: 1, epoch, ask: 0, ok: true, text: "Hello" })
+    let line = "1 ${std.json.encode(core.Entry { at: 4000, x: .Answer { by: 1, epoch, ask: 0, ok: true, text: "Hello" } })}"
+    assert other.feed(line)
+    assert other.spot() != spot && other.says("Hello")
+}

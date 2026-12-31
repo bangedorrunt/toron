@@ -1,0 +1,20 @@
+/// What the feed gives a page that asks from somewhere it cannot have been.
+namespace trials
+
+test "a page that asks from past the end of the log is given where it can go on" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    let a = h.app()?
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(a.house.port), .Some(std.os.Timespec { sec: 5, nsec: 0 })) catch { std.sys.IoError { .. } => fail broken("no app") }
+    defer { let _ = try std.sys.Net.close(move fd) }
+    std.sys.Net.send(fd, std.bytes.of_str("GET /feed?at=999999 HTTP/1.0\r\nHost: localhost\r\nAuthorization: Bearer ${a.key}\r\n\r\n")) catch { std.sys.IoError { .. } => fail broken("no feed") }
+    let all = std.bytes.Bytes.new()
+    let said = ""
+    for _ in 0..20 {
+        if (std.sys.Net.recv_upto(fd, mut all, 65536) catch { std.sys.IoError { .. } => break }) == 0 { break }
+        said = std.text.from_utf8_lossy(all.view_of())
+        if said.contains("1 {") { break }
+        std.time.sleep(std.time.millis(100))
+    }
+    assert said.contains("0 {") && said.contains("\"projects\"") && said.contains("1 {")
+} }
