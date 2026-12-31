@@ -741,7 +741,7 @@ test "you end it while a second one waits for its place, and both are gone until
     }
 } }
 
-test "undo: what landed is taken out again as work of its own, and what landed after it stays" { provide { std.sys.Host } {
+test "undo: what landed is taken out again as work of its own, and what landed after it stays" { provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
     let h = House.new()?
     defer h.end()
     let bo = h.join("bo")?
@@ -753,10 +753,11 @@ test "undo: what landed is taken out again as work of its own, and what landed a
     let _ = bo.turn("rest", 5)
     let _ = bo.land(b, "two = 2\n", "two = 20\n")
     assert until(20_000, { => h.paid(b) ?? false })
-    let _ = h.cmd(["undo", "$a"])
+    // The resting session must already be listening when undo raises its ask, or toron rings a
+    // newly launched session with a new epoch and this process keeps the old, stale key.
+    let (heard, _) = all { bo.turn("rest", 20), h.later(1500, ["undo", "$a"]) }
     let back = h.world()?.asks.len() - 1
     if back <= b { fail broken("undo raised no ask: back=$back, b=$b") }
-    let heard = bo.turn("rest", 20)
     if !heard.contains("one") { fail broken("undo's ask was not in what bo heard: $heard") }
     let _ = bo.land(back, "one = 10\n", "one = 1\n")
     assert until(20_000, { => h.paid(back) ?? false })
