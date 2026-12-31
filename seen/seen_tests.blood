@@ -1332,7 +1332,7 @@ test "the parts of a thread row move by drag and by keys, and by menu on a phone
     p.waits("document.querySelector('.row-edit')")?
     let menu = "[...document.querySelectorAll('.chip-move')].find(e => e.closest('.chip')?.querySelector('[data-row-chip]')?.innerText.includes('Project'))"
     assert p.measured("return $menu && getComputedStyle($menu).display !== 'none' ? 'yes' : 'no'")? == "yes"
-    let _ = p.js("const s = $menu; s.value = 'hidden'; s.dispatchEvent(new Event('input', { bubbles: true })); return 'yes'")?
+    let _ = p.js("const s = $menu, opt = [...s.options].find(o => o.textContent.includes('Hidden')); s.value = opt?.value ?? 'hidden'; s.dispatchEvent(new Event('input', { bubbles: true })); return s.value")?
     p.waits("[...document.querySelectorAll('[data-row-lane=hidden] [data-row-chip]')].some(e => e.innerText.includes('Project'))")?
 } }
 

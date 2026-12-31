@@ -137,7 +137,7 @@ fn row_markup(n: Node) -> str {
 test "with untouched settings a row's markup is what main drew" {
     let m = some_threads(["One"])?
     let h = card(m, m.rooms[0], [0], .Done, "", std.Set.new<str>())
-    assert row_markup(h) == "<div class=\"swipe\" data-row=\"\"><div class=\"acts\"><button class=\"tool\" aria-label=\"Put away\" title=\"Put away\"><i class=\"i\" icon=\"archive\" aria-hidden=\"true\"></i></button></div><button class=\"card on\"><div class=\"top-of\"><span class=\"sq\" style=\"--h:223\">LA</span><span class=\"grow cut\">lantern</span><span class=\"st ok\"><i class=\"i\" icon=\"circle-check\" aria-hidden=\"true\"></i>Done</span></div><div class=\"t cut\">One</div><div class=\"below\"><span class=\"face s\" style=\"--h:1\">A</span><span class=\"cut\">ada</span><span class=\"grow\"></span></div></button></div>"
+    assert row_markup(h) == "<div class=\"swipe\" data-row=\"\"><div class=\"acts\"><button class=\"tool\" aria-label=\"Put away\" title=\"Put away\"><i class=\"i\" icon=\"archive\" aria-hidden=\"true\"></i></button><button class=\"tool\" aria-label=\"Later\" title=\"Later\"><i class=\"i\" icon=\"clock\" aria-hidden=\"true\"></i></button></div><button class=\"card on\"><div class=\"top-of\"><span class=\"sq\" style=\"--h:223\">LA</span><span class=\"grow cut\">lantern</span><span class=\"st ok\"><i class=\"i\" icon=\"circle-check\" aria-hidden=\"true\"></i>Done</span></div><div class=\"t cut\">One</div><div class=\"below\"><span class=\"face s\" style=\"--h:1\">A</span><span class=\"cut\">ada</span><span class=\"grow\"></span></div></button></div>"
 }
 
 test "a rowdrop carries its lane and place into the layout" {
@@ -146,4 +146,6 @@ test "a rowdrop carries its lane and place into the layout" {
     m.on(Msg.RowDrop { key: "project", drop: "" }.saying("middle:0"))
     assert m.row_layout().middle.any({ t => t.id == "project" })
     assert m.pref("parts").contains("middle:project")
+    m.on(Msg.RowAct { key: "project", what: "" }.saying("hidden"))
+    assert m.row_layout().hidden.any({ t => t.id == "project" })
 }
