@@ -4,7 +4,7 @@ import fs from 'node:fs'
 
 // Every `e.page_…` the page calls must be tried here, so a new export or a wrong argument list is heard at once.
 const source = fs.readFileSync(new URL('../app.js', import.meta.url), 'utf8')
-const { open } = new Function(source.split('// ---- together')[0].replace(/^import .*$/gm, '').replace(/^export /gm, '') + '\nreturn { open }')()
+const { open, listen } = new Function(source.split('// ---- together')[0].replace(/^import .*$/gm, '').replace(/^export /gm, '') + '\nreturn { open, listen }')()
 const named = new Set([...source.matchAll(/\be\.(page_[a-z_]+)\b/g)].map(m => m[1]))
 for (const [, one] of source.matchAll(/\btell\('([a-z_]+)'/g)) named.add('page_' + one)
 
@@ -26,13 +26,14 @@ test('the built app answers every call the page makes of it', async () => {
     insertBefore(x, at) { x.parentNode = this; const i = at ? this.childNodes.indexOf(at) : this.childNodes.length; this.childNodes.splice(i < 0 ? this.childNodes.length : i, 0, x) },
     replaceWith(...xs) { if (this.parentNode) { const i = this.parentNode.childNodes.indexOf(this); this.parentNode.childNodes.splice(i, 1, ...xs); for (const x of xs) x.parentNode = this.parentNode } },
     remove() { if (this.parentNode) this.parentNode.childNodes.splice(this.parentNode.childNodes.indexOf(this), 1) },
-    addEventListener() {}, contains: () => false, focus() {}, querySelector: () => null, querySelectorAll: () => [],
+    listeners: {}, addEventListener(k, f) { (this.listeners[k] ??= []).push(f) }, contains: () => false, focus() {}, querySelector: () => null, querySelectorAll: () => [],
     get textContent() { return this._t ?? '' }, set textContent(v) { this._t = v },
     get innerHTML() { return this._h ?? '' }, set innerHTML(v) { this._h = v },
     get value() { return this._v ?? '' }, set value(v) { this._v = v },
   })
   const root = node()
   globalThis.requestAnimationFrame = () => 0
+  globalThis.addEventListener = () => {}
   globalThis.document = { hidden: false, activeElement: null, body: node(), addEventListener() {}, createElement: tag => { const el = node(); el.tagName = tag.toUpperCase(); return el }, createTextNode: t => ({ nodeType: 3, data: t, parentNode: null, replaceWith() {}, remove() {} }), documentElement: node() }
   Object.assign(globalThis, {
     ICONS: {}, move: { left() {}, calm: () => true }, moves: {},
@@ -109,16 +110,35 @@ test('the built app answers every call the page makes of it', async () => {
   assert.equal(page.event('skill', field2, 'my-skill', 9), true)
   page.draw()
   assert.equal(box().value.includes('Use the skill my-skill.'), true)
-  // `:name ` on a page with no finder opened: the files are asked for, and the space is kept once.
-  assert.equal(page.event('files', box(), ''), true)
-  const ask2 = wishes.findLast(w => w.path.endsWith('/code'))
-  page.reply(ask2.id, true, 0, '.agents/skills/diagrams/SKILL.md\n')
-  const field3 = box()
-  assert.equal(page.event('input', field3, 'Please :diagrams now'), true)
+  // Typing a colon skill through the page's own input listener asks for the files once, not at every letter.
+  listen(root, page)
+  const input = root.listeners.input[0]
+  assert.ok(input.toString().includes("Please") || input.toString().includes("skill"), input.toString().slice(0, 200))
+  assert.equal(root.listeners.input.length, 1)
+  assert.ok(input)
+  const code_before = wishes.filter(w => w.path.endsWith('/code')).length
+  let value = '', skills = 0
+  const raw_event = page.event.bind(page)
+  const skill_calls = []
+  page.event = (...a) => { if (a[0] === 'skill') { skills++; skill_calls.push(a[3]) } return raw_event(...a) }
+  let value2 = ''
+  for (const ch of 'Please :diagrams 10:30 ') {
+    value2 += ch
+    const f = box()
+    f.value = value2
+    f.selectionStart = value2.length
+    input({ target: f, data: ch })
+  }
+  assert.equal(wishes.filter(w => w.path.endsWith('/code')).length - code_before, 1)
+  assert.equal(skills, 1)
+  assert.equal(skill_calls[0], 16)
+  const late = wishes.findLast(w => w.path.endsWith('/code'))
+  assert.ok(late, JSON.stringify(wishes.filter(w => w.path.endsWith('/code'))))
+  const before_reply = box().value
+  const replied = page.reply(late.id, true, 0, '.agents/skills/diagrams/SKILL.md\n')
+  assert.equal(replied, undefined)
   page.draw()
-  assert.equal(page.event('skill', box(), 'diagrams', 16), true)
-  page.draw()
-  assert.equal(box().value, 'Please Use the skill diagrams. now')
+  assert.equal(box().value, 'Please Use the skill diagrams. 10:30 ', 'before=' + before_reply)
   assert.equal(broke, null)
 })
 
