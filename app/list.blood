@@ -152,10 +152,16 @@ fn Model.chooses(mut m: Model, place: Place, range: bool) {
 }
 priv fn place_in(rows: Vec<Place>, one: Option<Place>) -> Option<u64> { if one is .Some(p) { for i in 0..rows.len() { if rows[i] == p { return .Some(i) } } }; .None }
 
+/// Whether every visible row is chosen, with a set of keys once per drawing.
+priv fn Model.all_chosen(m: Model) -> bool {
+    let visible = m.row_places()
+    !visible.is_empty() && visible.all({ p => m.chosen_keys.contains(row_key(p)) })
+}
+
 /// One press takes, or lets go of, every thread visible in the list.
 fn Model.chooses_all(mut m: Model) {
     let visible = m.row_places()
-    let every = !visible.is_empty() && visible.all({ p => m.several.contains(p) })
+    let every = m.all_chosen()
     if every {
         m.several.retain({ p => !visible.contains(p) })
     } else {
@@ -208,7 +214,7 @@ priv fn chosen_bar(m: Model) -> Node {
         kids.push(tool("circle-stop", "Stop", .Many(.Stop)))
         kids.push(tool("archive", "Put away", .Many(.Away(true))))
     }
-    let every = !m.row_places().is_empty() && m.row_places().all({ p => m.several.contains(p) })
+    let every = m.all_chosen()
     kids.push(btn(if every { "Deselect all" } else { "Select all" }, "sm ghost", .ChooseAll))
     kids.push(tool("x", "Choose none", .Unchoose))
     el("div", "chosen", kids).with("role", "toolbar").with("aria-label", "What to do with them").keyed("chosen")
@@ -586,7 +592,7 @@ priv fn card(m: Model, r: Room, t: Vec<u64>, how: How, mark: str) -> Node {
     if how is .Done { acts.push(tool(if mark == "away" { "rotate-ccw" } else { "archive" }, if mark == "away" { "Bring back" } else { "Put away" }, .Away { room: who.clone(), ask: first, on: mark != "away" })) }
     let class = "card"
     if m.at == place { class.push(" on") }
-    if m.several.contains(place) { class.push(" picked") }
+    if m.chosen_keys.contains(row_key(place)) { class.push(" picked") }
     if how is .Done && mark != "" { class.push(" done") }
     let note = m.notes(r, first)
     let back = m.is_back(r, t) && how is .Done
@@ -618,7 +624,7 @@ priv fn card(m: Model, r: Room, t: Vec<u64>, how: How, mark: str) -> Node {
         ("drop", .Drag { place: place.clone(), by: 0 })
     ]
     let attrs: Vec<(str, str)> = [("class", class)]
-    if m.choosing || !m.several.is_empty() { attrs.push(("aria-pressed", if m.several.contains(place) { "true" } else { "false" })) }
+    if m.choosing || !m.several.is_empty() { attrs.push(("aria-pressed", if m.chosen_keys.contains(row_key(place)) { "true" } else { "false" })) }
     el("div", "swipe", [el("div", "acts", acts), .El(El { tag: "button", attrs, on, kids })]).with("data-row", "").keyed("t$who/$first")
 }
 
