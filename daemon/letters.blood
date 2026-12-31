@@ -98,6 +98,9 @@ priv const POST_MS: i64 = 20_000
 /// `toron post`: takes every project's bags to where they go and brings back what came of them, until
 /// nothing is new. The app starts it when there is something. All that it does may be done twice, by it or
 /// by the app of another machine.
+/// The carrier of letters is done when the places did not change while it went round.
+pub fn carrier_done(was: str, now: str) -> bool { was == now }
+
 pub fn post() -> u8 needs { std.sys.Host } {
     let run = "${app_home()}/run"
     let lock = std.sys.Fs.open("$run/post.lock", std.sys.OpenHow.ReadWriteCreate) catch { e => return failed("toron: $run/post.lock: $e") }
@@ -110,7 +113,7 @@ pub fn post() -> u8 needs { std.sys.Host } {
         for f in all { if f.up && f.place.mail > 0 && (try deliver(f, all)) is .Err(_) { whole = false } }
         if !whole { return 1 }
         let _ = try std.sys.Fs.write_atomic("$run/carried", std.bytes.of_str(text))
-        if (std.sys.Fs.read_text("$run/places") ?? "") == text { return 0 }
+        if carrier_done(text, std.sys.Fs.read_text("$run/places") ?? "") { return 0 }
     }
 }
 

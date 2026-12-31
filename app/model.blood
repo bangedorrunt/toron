@@ -190,6 +190,14 @@ pub struct Model {
     earlier: Option<(str, u64)> = .None
     /// What is being read aloud.
     reads: Option<Reads> = .None
+    /// What the screen reader has heard, and what it hears in its polite regions now.
+    heard: Option<Heard> = .None
+    status_memory: Option<StatusMemory> = .None
+    status_call: str = ""
+    /// How many acts of each stream and which tail were seen when the reader last looked.
+    announce_acts: std.Map<str, u64> = std.Map.new<str, u64>()
+    message_call: str = ""
+    step_call: str = ""
     /// The last thing the page is to do by hand, which no picture of it can say, and the how manieth it is.
     hand: str = ""
     hand_at: u64 = 0
@@ -263,6 +271,15 @@ pub struct Model {
     file_page: Option<FilePage> = .None
     /// Find in a rendered Markdown file preview.
     file_find: Option<Within> = .None
+    /// Machines left out of usage for now, not kept.
+    pub took_off: Vec<str> = []
+    /// The match you are at in the settings search.
+    sift_at: u64 = 0
+    /// The part of a thread row chosen in the layout editor, and the one lifted by Space.
+    row_at: str = ""
+    row_lift: str = ""
+    /// The layout before lifting, to put back on Escape.
+    row_was: str = ""
     /// The file beside a thread, with its line, and files as commits left them, as far as you asked.
     sight: Sight = Sight {}
     texts: Vec<(str, str)> = []
@@ -283,7 +300,7 @@ pub struct Model {
     fetching: Vec<Coming> = []
     later: Option<(To, bool)> = .None
     /// What you said and what waits its turn that you say in other words now.
-    edits: Option<(str, u64)> = .None
+    edits: Option<(str, u64, str)> = .None
     /// What did not work, in words.
     pub word: str = ""
     /// A `:name` typed before the skills were known, to apply once the files come.
@@ -444,6 +461,7 @@ pub fn Model.feed(mut m: Model, line: str) -> bool {
     let .Ok(e) = (try std.json.decode<core.Entry>(rest)) else { m.rooms[i].odd = true; m.rooms[i].torn = true; return true }
     if e.once != "" { m.arrived(e.once) }
     if m.rooms[i].world.steps(e.all()) is .Some(_) { m.rooms[i].odd = true; m.rooms[i].torn = true; return true }
+    if m.edits is .Some((room, _, _)) && room == who && e.x is .Ask { parent: .Some(_), to: .None, kind: .Note, text: "", .. } { m.follows_dialog(who) }
     m.rooms[i].see(e.at)
     if e.at >= m.rooms[i].news {
         m.rooms[i].news = e.at
@@ -646,7 +664,8 @@ fn Model.limits_put(mut m: Model, all: Vec<core.SubLimits>) {
         let key = core.limit_key(one.clone())
         let i: u64 = 0
         while i < had.len() && core.limit_key(had[i].clone()) != key { i += 1 }
-        if i < had.len() && had[i].at > one.at { out.push(had[i].clone()) } else { out.push(one.clone()) }
+        let failed = one.status == "probe_failed" && one.windows.is_empty() && i < had.len() && had[i].status == "ok" && !had[i].windows.is_empty()
+        if failed || i < had.len() && had[i].at > one.at { out.push(had[i].clone()) } else { out.push(one.clone()) }
     }
     let newest = 0i64
     for x in all { if x.at > newest { newest = x.at } }
@@ -807,14 +826,18 @@ fn Model.send(mut m: Model, path: str, body: Option<str>, move about: About) {
 }
 
 fn Model.tell(mut m: Model, room: str, x: core.In) { m.send("${m.room_of(room).base()}/tell", .Some(std.json.encode(x)), .Any) }
+/// The same, carrying which waiting words the page saw, so the daemon can refuse if they moved.
+fn Model.tell_words(mut m: Model, room: str, x: core.In, words: str) { m.send("${m.room_of(room).base()}/tell${if words == "" { "" } else { "?words=$words" }}", .Some(std.json.encode(x)), .Any) }
 /// All of it happens or nothing.
 fn Model.tell_all(mut m: Model, room: str, xs: Vec<core.In>) { m.send("${m.room_of(room).base()}/tell", .Some(std.json.encode(xs)), .Any) }
+fn Model.tell_all_words(mut m: Model, room: str, xs: Vec<core.In>, words: str) { m.send("${m.room_of(room).base()}/tell${if words == "" { "" } else { "?words=$words" }}", .Some(std.json.encode(xs)), .Any) }
 
 /// The same with words that must not get lost.
-fn Model.say(mut m: Model, room: str, x: core.In, to: To, text: str) {
+fn Model.say(mut m: Model, room: str, x: core.In, to: To, text: str) { m.say_words(room, x, to, text, "") }
+fn Model.say_words(mut m: Model, room: str, x: core.In, to: To, text: str, words: str) {
     let body = std.json.encode(x)
     // Two windows that say something at the same moment say different things, or it is the same word twice.
-    m.kept.out.push(Sent { once: "${m.now}-${m.next}-${core.short_hash(std.bytes.of_str(body))}", path: "${m.room_of(room).base()}/tell", body, to: to.clone(), text: text.clone(), at: m.now })
+    m.kept.out.push(Sent { once: "${m.now}-${m.next}-${core.short_hash(std.bytes.of_str(body))}", path: "${m.room_of(room).base()}/tell${if words == "" { "" } else { "?words=$words" }}", body, to: to.clone(), text: text.clone(), at: m.now })
     m.sends()
 }
 
@@ -837,7 +860,8 @@ fn Model.under_way(m: Model, once: str) -> bool { m.asked.any({ x => x.1 is .Wor
 fn Model.at_it(m: Model, s: Sent) -> bool { s.tried != 0 && m.now - s.tried < 30_000 }
 /// Whether the project it is for is in toron no more.
 fn Model.gone(m: Model, s: Sent) -> bool {
-    if m.hubs[0].state is .None || m.hubs[0].old || m.rooms.any({ r => "${r.base()}/tell" == s.path }) { return false }
+    let at = std.text.find(s.path, "?") ?? s.path.len()
+    if m.hubs[0].state is .None || m.hubs[0].old || m.rooms.any({ r => "${r.base()}/tell" == s.path[..at] }) { return false }
     let parts = s.path.split("/")
     let label = if parts[0] == "m" { parts[1].clone() } else { "" }
     // A machine that nothing is known of may have it still.
@@ -894,7 +918,17 @@ pub fn Model.reply(mut m: Model, id: u64, ok: bool, text: str, status: u64 = 0) 
         if !ok && text == "" { m.kept.out[i].late = true; m.kept.out[i].tried = 0; m.coming_thread = .None; return }
         let s = m.kept.out[i].clone()
         let _ = try m.kept.out.remove(i)
-        if !ok { m.word = text.clone(); m.words_back(s) } else if text == "kept" { m.word = "It gets there as soon as that machine can be reached." }
+        if !ok {
+            m.word = text.clone()
+            // A change of waiting words still has its draft and dialog; don't put it in the thread's box too.
+            if !(s.to.clone() is .Waits { .. }) { m.words_back(s) }
+        } else {
+            if s.to.clone() is .Waits { room, ask } {
+                if m.edits.clone() is .Some((e_room, e_ask, _)) && e_room == room && e_ask == ask { m.edits = .None }
+                m.clears(s.to.clone())
+            }
+            if text == "kept" { m.word = "It gets there as soon as that machine can be reached." }
+        }
         m.sends()
         return
     }
@@ -1000,7 +1034,7 @@ priv fn Model.granted(mut m: Model, hub: str, wish: core.Wish, move done: core.D
 /// Goes to the machine called `label` and takes it in.
 fn Model.reach(mut m: Model, label: str) {
     m.send("reach/$label", .Some(""), .Any)
-    m.dialog = .Some(Dialog { kind: .On, hub: label.clone() })
+    m.uncover(.Dialog(Dialog { kind: .On, hub: label.clone() }))
 }
 
 /// Asks for a list of models once.
@@ -1013,6 +1047,124 @@ fn Model.list(mut m: Model, hub: str, harness: str) {
 
 // What is yours
 
+/// The screen reader's own small machine, fed from this thread's words, steps and status.
+fn Model.announces(mut m: Model) {
+    m.status_call = ""
+    m.message_call = ""
+    m.step_call = ""
+    let .Thread { room, ask } = m.at.clone() else { m.heard = .None; m.status_memory = .None; return }
+    // Read only this thread, then let go of the room before writing into `m`.
+    let (thread_status, detail) = {
+        let r = m.room_of(room)
+        let t = r.thread(ask) ?? return
+        let how = r.stands(t, r.waits())
+        let status = match how { .Ask => "input", .Work => "working", .Done => "idle" }
+        let approval = 0u64
+        for a in t {
+            if r.world.open(a) && r.world.asks[a].kind is .Review { .. } && r.world.asks[a].to == .Some(core.YOU) { approval = a; break }
+        }
+        // A run is an ask of the owner's to an agent in this thread that has begun.
+        let runs: Vec<(str, str)> = []
+        let seats: Vec<u64> = []
+        let begun = ("", "", "")
+        for i in 0..t.len() {
+            let a = t[i]
+            let x = r.world.asks[a]
+            if x.parent is .Some(_) || x.from is .Some(_) || !(x.to is .Some(s) && s > 0) { continue }
+            let seat = x.to ?? 0
+            if !seats.contains(seat) { seats.push(seat) }
+            let run_status = match x.end {
+                .Paid(_) => "completed"
+                .Dropped(_) => "cancelled"
+                .Open => "running"
+            }
+            let started = if x.end is .Open { if x.told || r.world.seats[seat].at is .Called | .Busy | .Idle { "t" } else { "" } } else { "t" }
+            let bad = r.now.any({ (x) -> bool => x.0 == seat && x.1.bad && x.1.at >= r.times.raised[a] })
+            let settled = if bad { "failed" } else { run_status }
+            runs.push(("$a", settled.clone()))
+            if started != "" { begun = ("$a", settled, started) }
+        }
+        let effective = announced_run(begun.0.clone(), begun.1.clone(), begun.2.clone(), runs)
+        let failed = effective.1 == "failed"
+        let run_seat = if begun.0 == "" { 0 } else { r.world.asks[std.text.parse_u64(begun.0) ?? 0].to ?? 0 }
+        let stopped = effective.1 == "cancelled" || run_seat > 0 && r.world.seats[run_seat].at is .Capped { .. } && begun.1 == "running"
+        let run_id = effective.0
+        let run_status = if stopped { "interrupted" } else { effective.1 }
+        let thread_status = ActivityStatus {
+            status: if approval > 0 { "approval" } else if stopped { "idle" } else { status }
+            request_id: if approval > 0 { "$approval" } else if how is .Ask { "$ask" } else { "" }
+            run_id: run_id.clone()
+            run_status
+        }
+        let since = if run_id == "" { 0 } else { r.times.raised[std.text.parse_u64(run_id) ?? 0] }
+        let msgs: Vec<Announced> = []
+        for s in m.streams {
+            if s.room != room || !t.contains(s.root) || seats.len() == 0 { continue }
+            let seen = m.announce_acts.get_cloned(s.path.clone()) ?? 0
+            let author = r.name_of(.Some(s.seat))
+            for i in 0..s.acts.len() {
+                let a = s.acts[i]
+                let kind = a.said.kind
+                if kind != "text" && kind != "more" || a.said.text == "" || kind == "you" || a.said.at < since { continue }
+                let went_on = false
+                for j in i + 1..s.acts.len() {
+                    let k = s.acts[j].said.kind
+                    if k == "tool" || k == "text" || k == "more" { went_on = true; break }
+                }
+                msgs.push(Announced { id: "${s.room}/${s.seat}/${a.said.id}", text: a.said.text.clone(), author: author.clone(), finished: went_on, fresh: i >= seen })
+            }
+        }
+        let step: Option<str> = .None
+        let last = 0i64
+        for one in r.now {
+            let seat = one.0
+            let said = one.1
+            if !seats.contains(seat) || said.at <= last { continue }
+            let label: Option<str> = if said.kind == "think" && said.text != "" {
+                .Some("Thinking")
+            } else if said.kind == "tool" && said.name != "" && !said.bad {
+                let words = "${verb(said.name.clone())} ${about(said.given.clone())}".trim().clone()
+                if words == "" { .None } else { .Some(announce_plain(words, ACTIVITY_MAX)) }
+            } else {
+                .None
+            }
+            last = said.at
+            match label { .Some(l) => step = .Some(l), .None => {} }
+        }
+        let author = if 1 < r.world.seats.len() { r.name_of(.Some(1)) } else { "ada" }
+        (thread_status, Detail { author, activity: step, messages: msgs, tail: "" })
+    }
+    let got_status = next_status(m.status_memory, thread_status)
+    m.status_memory = .Some(got_status.memory)
+    let status = match got_status.announcement { .Some(a) => a.clone(), .None => "" }
+    let got = next_announcement(m.heard, m.pref("announce"), thread_status.status, detail, m.now)
+    let heard = got.heard.clone()
+    let spoken = got.messages.clone()
+    let quiet0 = heard.quiet_until
+    // A status that lands with a message is its last sentence, in one write.
+    // A status alone holds a step for two seconds.
+    if status != "" && !spoken.is_empty() {
+        let joined: Vec<str> = []
+        for t in spoken { joined.push(t.clone()) }
+        joined.push(status.clone())
+        m.message_call = join_announcements(joined)
+        m.status_call = ""
+    } else if status != "" {
+        m.status_call = status.clone()
+        m.message_call = ""
+    } else {
+        m.status_call = ""
+        m.message_call = join_announcements(spoken)
+    }
+    let final_quiet = if status != "" { std.num.max(quiet0, if m.message_call == "" { m.now + ACTIVITY_GAP } else { m.now + hold_after(m.message_call.clone()) }) } else { quiet0 }
+    m.heard = .Some(Heard { quiet_until: final_quiet, ..heard })
+    match got.activity { .Some(a) => m.step_call = a.clone(), .None => {} }
+    // Remember where this stream stood, so old words are never read again.
+    for s in m.streams {
+        if s.room == room { let _ = m.announce_acts.insert(s.path.clone(), s.acts.len()) }
+    }
+}
+
 /// Has the page do something: `see NAME`, `turn BY`, `end`, `place`.
 /// 12 hours or 24, as you want them or as this machine has them.
 pub fn Model.halves(m: Model) -> bool { match m.pref("hours") { "12" => true, "24" => false, _ => m.twelve } }
@@ -1023,6 +1175,7 @@ pub fn Model.readies(mut m: Model) {
     if m.at.clone() is .Thread { room, ask } && m.room(room) is .Some(i) { m.rooms[i].lays(ask) }
     m.hints = m.hinting()
     m.calls()
+    m.announces()
 }
 
 /// Says in words what began, needs you or ended, for who hears the page read aloud, and lets it ring if you want that.
@@ -1046,7 +1199,11 @@ fn Model.calls(mut m: Model) {
             if was == .Some(how) || was is .None && !(how is .Work) || !m.known.contains(r.who) { now.push((id, how)); continue }
             now.push((id, how))
             let name = m.title(r, t)
-            said.push(match how { .Work => if was is .None { "Work began: $name" } else { "It goes on: $name" }, .Ask => "Needs you: $name", .Done => "Done: $name" })
+            // The open thread's own status is read by the activity machine; don't say it twice.
+            let in_open = match m.at.clone() { .Thread { room: tr, ask: ta } => tr == r.who && t.contains(ta), _ => false }
+            if !in_open {
+                said.push(match how { .Work => if was is .None { "Work began: $name" } else { "It goes on: $name" }, .Ask => "Needs you: $name", .Done => "Done: $name" })
+            }
             if how is .Ask && m.pref("tell") != "off" || how is .Done && m.pref("tell") == "all" { kind = if how is .Ask { "needs" } else { "done" }; here = m.at == .Thread { room: r.who.clone(), ask: t[0] } }
         }
     }

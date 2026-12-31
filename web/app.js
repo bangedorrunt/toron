@@ -268,6 +268,8 @@ export function listen(root, app) {
       if (k === 'Escape') document.querySelector('.comp textarea')?.focus({ preventScroll: true })
       return
     }
+    // Space on a focused part of a thread row lifts or drops it, whether or not it was clicked first.
+    if (ev.key === ' ' && ev.target.closest?.('[data-row-chip]') && app.event('rowspace', ev.target)) return ev.preventDefault()
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(ev.target.tagName)
     // On a touch keyboard Enter is a new line; there is a button to send with.
     const line = ev.key === 'Enter' && ev.target.tagName === 'TEXTAREA' && !move.keys()
@@ -438,14 +440,20 @@ function follows(app) {
 // is another one.
 const under = new Set()
 const anew = () => { for (const x of under) x.abort() }
-async function ask(app, { id, path, body, once }) {
-  const said = path.endsWith('/tell'), url = said ? `${path}?once=${once || [...crypto.getRandomValues(new Uint32Array(3))].join('-')}` : path
+export function tell_url(path, once) {
+  const [base, query] = path.split('?')
+  return base.endsWith('/tell') ? `${base}?once=${once}${query ? '&' + query : ''}` : path
+}
+
+export async function ask(app, { id, path, body, once }) {
+  const is_tell = path.split('?')[0].endsWith('/tell')
+  const url = tell_url(path, once || [...crypto.getRandomValues(new Uint32Array(3))].join('-'))
   // Words that take longer than a moment are seen on their way.
   if (once) setTimeout(app.clock, 700)
   let res
   // A project that is just coming up answers 503 until it is there. Words of yours are not held on to here: the app
   // keeps them, says that they wait, and has them go again.
-  for (let k = 0; (!res || res.status === 503) && k < (once ? res ? 8 : app.up ? 3 : 1 : said || body === null ? 8 : 1); k++) {
+  for (let k = 0; (!res || res.status === 503) && k < (once ? res ? 8 : app.up ? 3 : 1 : is_tell || body === null ? 8 : 1); k++) {
     if (k) await pause(250 * k)
     const stop = new AbortController(), late = once && setTimeout(() => stop.abort(), 8000)
     if (once) under.add(stop)

@@ -146,7 +146,7 @@ test "what waits its turn is changed in place, and what began meanwhile is not" 
     assert m.says("It has begun by now")
     m.on(.Draft { to: TALK, text: "" })
     m.out = []
-    m.on(.Send(to))
+    m.on(.Send(to.clone()))
     assert m.w().asks[1].text == "Then something else" && m.goes_out().is_empty() && m.draft(TALK) == "Too late"
 }
 

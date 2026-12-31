@@ -259,12 +259,15 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
                 // What belongs together comes together.
                 let xs = core.inputs(std.text.from_utf8_slice(req.body_bytes()) ?? "") ?? return .Reply(http.Response.text(400, "not an input"))
                 let once = query_value(query, "once") ?? ""
+                let words = query_value(query, "words") ?? ""
                 if xs.is_empty() || seat != core.YOU { return .Reply(http.Response.text(403, "not yours to say")) }
                 let allowed = h.with_mutex({ mut h => xs.all({ x => if epoch == TREE { trees(x) } else { yours(h.world, x) } }) })
                 if !allowed { return .Reply(http.Response.text(403, "not yours to say")) }
                 // What was taken already is not looked at again: by now it might be too late for it.
                 if h.with_mutex({ mut h => h.heard_once(once) }) { return .Reply(http.Response.text(200, "ok")) }
                 try { h.with_mutex({ mut h => {
+                    // The words a page saw may have moved since: refuse under the same lock that writes the log.
+                    if words != "" && !words_still(h.world, xs.clone(), words) { fail Refused { why: "The order changed just now. Look again." } }
                     let all: Vec<core.In> = []
                     for x in xs { for y in h.comes_to(now, x)? { all.push(y.clone()) } }
                     h.tell_once(now, all, once)?
@@ -460,6 +463,20 @@ priv fn trees(x: core.In) -> bool { x is .Gate(_) | .Ungate | .Behind { .. } | .
 
 /// Whether a session that is not resting any more was rung, or is in a turn a person started.
 priv fn House.rung(h: House, seat: u64) -> str { if h.world.seats[seat].at is .Called { "go" } else { "no" } }
+
+/// Whether the waiting words that `xs` acts on are still the ones whose hash the page sent.
+fn words_still(w: view core.World, xs: Vec<core.In>, words: str) -> bool {
+    for x in xs {
+        let ask = match x {
+            .Go(a) => a
+            .Drop { ask, .. } => ask
+            .Ask { parent: .Some(a), to: .None, kind: .Note, .. } => a
+            _ => continue
+        }
+        if ask >= w.asks.len() || core.short_hash(std.bytes.of_str(w.asks[ask].text)) != words { return false }
+    }
+    true
+}
 
 /// What only you may say, and only as yourself. Everything else in the log is what toron saw.
 pub fn yours(w: view core.World, x: core.In) -> bool {

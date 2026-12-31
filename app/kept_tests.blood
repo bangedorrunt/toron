@@ -203,6 +203,14 @@ test "the memory bar turns amber at 80 percent and red at 90 percent" {
 test "code in a change and in a file is colored by its language" {
     let all = colored("rs", ["fn main() { let x = \"a\" } // done"])
     assert all[0].contains("fn") && all[0].contains("class=") && colored("unknown", ["words"]) == ["words"]
+    // Two languages color the same line differently, from the file's ending.
+    let py = colored("py", ["def main(): # hi"])
+    let rs = colored("rs", ["def main(): # hi"])
+    assert py != rs && py[0].contains("class=k") && !rs[0].contains("class=k")
+    let m = some_said([("Do it", "Done")])?
+    let patch = "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n-def main(): # hi\n+def main(): # hi\n"
+    let rows = patch_rows(m, m.room_of("1"), Diff { key: "k", patch, at: "", program: .None, tests: [] })
+    assert read_all(rows[0].clone()).contains("class=k")
 }
 
 test "a page opens with what it had, asks nothing on the word of that, and goes on from there" {

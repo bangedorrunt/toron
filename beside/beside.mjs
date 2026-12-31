@@ -56,20 +56,44 @@ const pieces = {
   async found() {
     const pkg = readdirSync(`${root}/node_modules/.pnpm`).find(n => n.startsWith('@pierre+diffs@'))
     const { searchDocument } = await of(`node_modules/.pnpm/${pkg}/node_modules/@pierre/diffs/dist/search/index.js`)
+    const doc = (text, lines, starts) => ({
+      lineCount: lines.length,
+      getLineText: i => lines[i],
+      getLineStartOffset: i => starts[i],
+      textLength: text.length,
+      charAt: o => (o < 0 || o >= text.length ? '' : text[o]),
+    })
+    const spans = (text, ranges) => ranges.map(([a, b]) => {
+      const from = Buffer.byteLength(text.slice(0, a), 'utf8')
+      return `${from}+${Buffer.byteLength(text.slice(0, b), 'utf8') - from}`
+    }).join(' ')
     return (text, pat, exact, word, pattern) => {
+      const flags = (exact === 'yes' ? '' : 'i') + (pattern === 'yes' ? 'm' : '')
+      try { if (pattern === 'yes') new RegExp(pat, flags) } catch { return 'refused|refused' }
+      const opts = { text: pat, regex: pattern === 'yes', wholeWord: word === 'yes', caseSensitive: exact === 'yes' }
+      const fold = s => [...s].map(c => { const n = c.codePointAt(0); return n > 0xffff ? '\uE000' : n === 0x130 ? '\uE001' : c }).join('')
+      const patOpts = { ...opts, text: fold(pat) }
       const lines = text.split('\n'), starts = []
       let at = 0
       for (const l of lines) { starts.push(at); at += l.length + 1 }
-      const doc = {
-        lineCount: lines.length,
-        getLineText: i => lines[i],
-        getLineStartOffset: i => starts[i],
-        textLength: text.length,
-        charAt: o => (o < 0 || o >= text.length ? '' : text[o]),
+      const plain = spans(text, searchDocument(doc(text, lines, starts), opts))
+      // The same search over code points: one cell per 🙂 and per İ, so no half letters or fold growth.
+      let small = '', map = [], orig = 0
+      for (const ch of text) {
+        const c = ch.codePointAt(0)
+        const one = c > 0xffff ? '\uE000' : c === 0x130 ? '\uE001' : ch
+        for (let k = 0; k < one.length; k++) map.push(orig)
+        small += one
+        orig += Buffer.byteLength(ch, 'utf8')
       }
-      return searchDocument(doc, { text: pat, regex: pattern === 'yes', wholeWord: word === 'yes', caseSensitive: exact === 'yes' })
-        .map(([a, b]) => `${Buffer.byteLength(text.slice(0, a), 'utf8')}+${Buffer.byteLength(text.slice(0, b), 'utf8') - Buffer.byteLength(text.slice(0, a), 'utf8')}`)
+      map.push(orig)
+      const ls = small.split('\n'), st = []
+      at = 0
+      for (const l of ls) { st.push(at); at += l.length + 1 }
+      const u = searchDocument(doc(small, ls, st), patOpts)
+        .map(([a, b]) => { const from = map[a] ?? 0; const to = map[Math.min(b, map.length - 1)] ?? from; return `${from}+${to - from}` })
         .join(' ')
+      return `${plain}|${u}`
     }
   },
   // Each part as it comes, with time enough in between that nothing is held back for coming too soon.

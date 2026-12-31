@@ -662,6 +662,51 @@ test "words that wait and are said anew in as many letters show as they are now"
     assert m.w().asks[1].text == "Make it tan" && m.says("Make it tan") && !m.says("Make it red")
 }
 
+test "waiting messages can be moved up or down, and their files and pictures go with the words" {
+    let m = started("Say hello")?
+    m.on(.Go(ASKED))
+    let _ = m.wakes(1)
+    let to = To.Thread { room: "1", ask: 0 }
+    for (i, text) in [(0i64, "First wait plan.md"), (1, "Second wait ![shot](shot.png)"), (2, "Third wait")] {
+        m.on(.Draft { to: to.clone(), text: text.clone() })
+        m.out = []
+        m.on(.Other(to.clone()))
+        m.sent(5000 + i * 1000)?
+    }
+    assert [m.w().asks[1].text.clone(), m.w().asks[2].text.clone(), m.w().asks[3].text.clone()] == ["First wait plan.md", "Second wait ![shot](shot.png)", "Third wait"]
+    // t3code's two buttons and its screen-reader words.
+    assert stands_there(view(m), { e => e.tag == "button" && e.attr("aria-label") == .Some("Move up".clone()) }) is .Some(_)
+    assert stands_there(view(m), { e => e.tag == "button" && e.attr("aria-label") == .Some("Move down".clone()) }) is .Some(_)
+    assert stands_there(view(m), { e => e.attr("aria-label") == .Some("Queued message 1 of 3, not sent") && e.attr("aria-posinset") == .Some("1") && e.attr("aria-setsize") == .Some("3") }) is .Some(_)
+    // Move the second one up: its picture travels with it.
+    assert press_in(view(m), "ask 2", "Move up", mut m)
+    m.sent(9000)?
+    assert [m.w().asks[1].text.clone(), m.w().asks[2].text.clone(), m.w().asks[3].text.clone()] == ["Second wait ![shot](shot.png)", "First wait plan.md", "Third wait"]
+    assert m.says("Waiting message moved")
+    assert stands_there(view(m), { e => e.attr("aria-label") == .Some("Queued message 1 of 3, not sent") && read_all(.El(e.clone())).contains("Second wait") }) is .Some(_)
+    // Move the last one up twice: the file goes with its words, and nothing is said twice.
+    assert press_in(view(m), "ask 3", "Move up", mut m)
+    m.sent(9100)?
+    assert press_in(view(m), "ask 3", "Move up", mut m)
+    m.sent(9200)?
+    assert [m.w().asks[1].text.clone(), m.w().asks[2].text.clone(), m.w().asks[3].text.clone()] == ["Second wait ![shot](shot.png)", "First wait plan.md", "Third wait"]
+    // Move down is the same move from the other end.
+    assert press_in(view(m), "ask 1", "Move down", mut m)
+    m.sent(9300)?
+    assert [m.w().asks[1].text.clone(), m.w().asks[2].text.clone(), m.w().asks[3].text.clone()] == ["First wait plan.md", "Second wait ![shot](shot.png)", "Third wait"]
+}
+
+/// Press `label` on the row named `data-name`.
+priv fn press_in(n: Node, name: str, label: str, mut m: Model) -> bool {
+    let row = stands_there(n, { e => e.attr("data-name") == .Some(name.clone()) }) ?? return false
+    for k in row.kids {
+        if stands_there(k, { x => x.tag == "button" && (x.attr("aria-label") == .Some(label.clone()) || read_all(.El(x.clone())).trim() == label.clone()) }) is .Some(b) {
+            for (_, msg) in b.on { m.on(msg.clone()); return true }
+        }
+    }
+    false
+}
+
 /// What the page shows, what is in the field, what goes out, and what the app says aloud.
 priv fn finder_state(m: Model) -> str {
     let rows = std.text.join([read_all(.El(e.clone())) for e in view(m).all_of("pick")], "|")
@@ -712,4 +757,86 @@ test "pressing any row of the four finders is the same as Enter on it" {
     m.reply(m.out[m.out.len() - 1].id, true, "src/repo.rs\nREADME.md\n")
     let .Some(f) = m.find.clone() else { assert false }
     finder_press_is_enter(mut m.clone(), f)
+}
+
+test "thread activity is read at the level you set, with steps waiting their turn" {
+    let m = started("Say hello")?
+    let epoch = m.wakes(1)
+    m.on(.Go(ASKED))
+    m.on(.Put { spot: .Here, key: "announce", value: "status" })
+    m.now = 4000
+    let _ = m.wants()
+    m.hear("p/1/said/1", core.Said { kind: "for", id: "0" })
+    m.readies()
+    assert m.message_call == "" && m.step_call == ""
+    // At status level nothing of the words or steps is read.
+    m.hear("p/1/said/1", core.Said { at: 4000, id: "t1", kind: "tool", name: "bash", given: "make" })
+    m.hear("p/1/said/1", core.Said { at: 4100, id: "a1", kind: "text", text: "**A plan**" })
+    m.hear("p/1/said/1", core.Said { at: 4150, id: "t2", kind: "tool", name: "grep", given: "x" })
+    m.readies()
+    assert m.message_call == "" && m.step_call == ""
+    // Raising the level mid-turn replays nothing that was already there; a new finished word does sound.
+    m.on(.Put { spot: .Here, key: "announce", value: "messages" })
+    m.now = 4200
+    m.readies()
+    assert m.message_call == "" && m.step_call == ""
+    m.hear("p/1/said/1", core.Said { at: 4300, id: "a2", kind: "text", text: "**Second**" })
+    m.hear("p/1/said/1", core.Said { at: 4350, id: "t3", kind: "tool", name: "bash", given: "make" })
+    m.now = 4400
+    m.readies()
+    assert m.message_call == "ada: Second" && m.step_call == ""
+    assert stands_there(view(m), { e => e.attr("aria-live") == .Some("polite") && e.attr("role") is .None && read_all(.El(e.clone())).trim() == "ada: Second" }) is .Some(_)
+    // At everything, the tool step is told the way the thread shows it, once.
+    m.on(.Put { spot: .Here, key: "announce", value: "everything" })
+    m.now = 4600
+    m.readies()
+    assert m.step_call == ""
+    m.hear("p/1/said/1", core.Said { at: 4700, id: "t4", kind: "tool", name: "bash", given: "make" })
+    m.polled("p/1/now", "1 ${std.json.encode(core.Said { at: 6800, kind: "tool", name: "bash", given: "make" })}\n")
+    m.now = 6800
+    m.readies()
+    assert m.step_call == "Ran make"
+    assert stands_there(view(m), { e => e.attr("aria-live") == .Some("polite") && read_all(.El(e.clone())).trim() == "Ran make" }) is .Some(_)
+}
+
+test "a step says Thinking for reasoning, nothing for a failed one, and a verb with its file" {
+    let m = started("Say hello")?
+    let epoch = m.wakes(1)
+    m.on(.Go(ASKED))
+    m.on(.Put { spot: .Here, key: "announce", value: "everything" })
+    m.now = 4000
+    m.readies()
+    m.now = 6000
+    m.polled("p/1/now", "1 ${std.json.encode(core.Said { at: 6000, kind: "think", text: "Where is it slow?" })}\n")
+    m.readies()
+    assert m.step_call == "Thinking"
+    m.now = 9000
+    m.polled("p/1/now", "1 ${std.json.encode(core.Said { at: 9000, kind: "tool", name: "bash", given: "\"make\"", bad: true })}\n")
+    m.readies()
+    assert m.step_call == ""
+    m.now = 12000
+    m.polled("p/1/now", "1 ${std.json.encode(core.Said { at: 12000, kind: "tool", name: "edit", given: "{\"what\":[\"app/do.blood\"]}" })}\n")
+    m.readies()
+    assert m.step_call == "Edited app/do.blood"
+}
+
+test "a landing shows in the thread whose work it was, and not in another" {
+    let m = started("Say hello")?
+    let epoch = m.wakes(1)
+    m.on(.Go(ASKED))
+    // Work in the first thread, and a second thread with its own work.
+    m.log("1", 3100, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Work { check: "grep -q . words.txt", review: false }, text: "Work one", after: [0] })
+    m.log("1", 3200, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "Second thread", after: [] })
+    let other = m.w().asks.len() - 1
+    m.log("1", 3240, .Answer { by: 1, epoch, ask: 0, ok: true, text: "Hello" })
+    m.log("1", 3250, .ToolEnd { seat: 1, epoch })
+    m.log("1", 3300, .Send { by: 1, epoch, asks: [1], patch: "" })
+    m.log("1", 3400, .Gate([0]))
+    m.log("1", 3500, .Landed { commit: "abc", done: [1] })
+    m.readies()
+    assert read_all(view(m)).contains("It is on main.")
+    m.log("1", 3600, .Answer { by: 1, epoch, ask: other, ok: true, text: "Other done" })
+    m.on(.Go(.Thread { room: "1", ask: other }))
+    m.readies()
+    assert !read_all(view(m)).contains("It is on main.")
 }

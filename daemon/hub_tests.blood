@@ -48,3 +48,21 @@ test "every file of the page is served, so no new script is left out" { provide 
     }
     assert missed == []
 } }
+/// Two writers adding and taking lines of one mark must agree with a plain set:
+/// one writer never drops what the other added, and nothing stands twice.
+test "two writers keep every line they did not take out" {
+    verify.property(name: "mark list", trials: 500) { mut t =>
+        let set: Vec<str> = []
+        let was = ""
+        for _ in 0..1 + t.pick(12) {
+            let one = ["opus", "sonnet", "haiku", "big"][t.pick(4)]
+            let add = t.pick(2) == 0
+            was = mark_list(was, one.clone(), add)
+            set.retain({ x => x != one })
+            if add { set.push(one.clone()) }
+            let want = if set.is_empty() { "" } else { "=${std.text.join(set, "\n")}" }
+            if was != want { return false }
+        }
+        true
+    }
+}

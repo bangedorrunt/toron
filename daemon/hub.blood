@@ -151,15 +151,21 @@ fn Hub.add(mut h: Hub, path: str, name: str, marks: Vec<core.Mark> = []) needs {
 
 /// Remembers something in place of what was there, or with nothing in it forgets it. `+one` and `-one` put a line
 /// into a list or take it out, so that two who do so at once both get what they want.
+/// What a list mark holds after one writer adds or takes `one`, leaving every other line alone.
+pub fn mark_list(value: str, one: str, add: bool) -> str {
+    let was = if value.starts_with("=") { value[1..].clone() } else { value.clone() }
+    let all: Vec<str> = [l.clone() for l in was.split("\n") if l != "" && l != one]
+    if add { all.push(one.clone()) }
+    if all.is_empty() { "" } else { "=${std.text.join(all, "\n")}" }
+}
+
 fn Hub.mark(mut h: Hub, m: core.Mark) needs { std.sys.Fs } fails { std.sys.IoError } {
     let value = m.value.clone()
     if value.starts_with("+") || value.starts_with("-") {
         let one = value[1..].clone()
         let was = ""
-        for x in h.shelf.marks { if x.key == m.key && x.value.starts_with("=") { was = x.value[1..].clone() } }
-        let all: Vec<str> = [l.clone() for l in was.split("\n") if l != "" && l != one]
-        if value.starts_with("+") { all.push(one) }
-        value = if all.is_empty() { "" } else { "=${std.text.join(all, "\n")}" }
+        for x in h.shelf.marks { if x.key == m.key && x.value.starts_with("=") { was = x.value.clone() } }
+        value = mark_list(was, one, value.starts_with("+"))
     }
     h.shelf.marks.retain({ x => x.key != m.key })
     if value != "" { h.shelf.marks.push(core.Mark { key: m.key.clone(), value }) }

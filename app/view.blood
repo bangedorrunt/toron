@@ -14,13 +14,21 @@ pub fn view(m: Model) -> Node {
     if m.menu is .None && m.dialog is .None { kids.push(rests(m)) }
     kids.push(switcher(m))
     kids.push(undone(m))
-    kids.push(el("div", "aloud-only", [text(m.call)]).with("role", "status").with("aria-live", "polite").keyed("call"))
+    kids.push(el("div", "aloud-only", [text(m.call)]).with("aria-live", "polite").keyed("call"))
+    kids.push(el("div", "aloud-only", [text(m.status_call)]).with("aria-live", "polite").keyed("status-call"))
+    kids.push(el("div", "aloud-only", [text(m.message_call)]).with("aria-live", "polite").keyed("message-call"))
+    kids.push(el("div", "aloud-only", [text(m.step_call)]).with("aria-live", "polite").keyed("step-call"))
+    if m.hand.starts_with("move") { kids.push(el("div", "aloud-only", [text("Waiting message moved")]).with("aria-live", "polite").keyed("moved")) } else { text("") }
     if m.dialog is .Some(d) { kids.push(dialog(m, d).keyed("dialog")) }
     if m.find is .Some(f) { kids.push(finder(f).keyed("find")) }
     if m.word != "" { kids.push(el("button", "word g thick", [icon("info"), words("span", "", m.word)]).with("role", "alert").keyed("word").when("click", .Hush)) }
-    let all = el("div", class, kids).with("data-vars", vars(m)).with("data-deep", "${m.deep}").with("data-forth", "${m.forth.len()}").with("data-ahead", "${m.ahead}").with("data-hand", if m.hand_at == 0 { "" } else { "${m.hand_at} ${m.hand}" })
+    let until = match m.heard.clone() {
+        .Some(h) => if h.quiet_until > m.now && h.pending is .Some(_) { "${h.quiet_until}" } else { "" }
+        .None => ""
+    }
+    let all = el("div", class, kids).with("data-until", until).with("data-vars", vars(m)).with("data-deep", "${m.deep}").with("data-forth", "${m.forth.len()}").with("data-ahead", "${m.ahead}").with("data-hand", if m.hand_at == 0 { "" } else { "${m.hand_at} ${m.hand}" })
     all = all.with("data-night", if m.pref("night") == "" { m.pref("theme") } else { m.pref("night") }).with("data-ring", m.ring)
-    for key in ["behind", "sound", "look", "theme", "glass", "contrast", "motion", "width", "rows", "effort", "font", "accent", "diff_colors", "diff_wrap", "code_wrap", "math", "land", "enter", "tell", "order", "aloud", "speed", "resize_pictures"] { all = all.with("data-${key.replace("_", "-")}", m.pref(key)) }
+    for key in ["behind", "sound", "look", "theme", "glass", "contrast", "motion", "width", "rows", "effort", "font", "accent", "diff_colors", "diff_wrap", "code_wrap", "math", "land", "enter", "tell", "order", "announce", "aloud", "speed", "resize_pictures"] { all = all.with("data-${key.replace("_", "-")}", m.pref(key)) }
     all
 }
 
@@ -256,6 +264,7 @@ priv fn menu_of(m: Model, what: Menu) -> Node {
             for (name, line) in r.acts(m) { rows.push(pick(name, line, false, .Act { room: room.clone(), name: name.clone() })) }
             rows.push(pick("Change this list", "", false, .Go(.Settings { tab: "project", room: room.clone() })))
         }
+        .Machines => { return machines_menu(m) }
         .Thread => if m.subject() is .Some(p) { for d in m.deeds(p) { rows.push(pick(d.name, d.about, false, d.msg.clone(), d.hint)) } }
         .File { room, path } => {
             let at = if room == "" { m.about().0 } else { room.clone() }
