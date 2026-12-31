@@ -10,6 +10,7 @@ test "the door keeps owner routes for the owner, refuses a stale session's tools
     let _ = try { h.tell(1, .Join { name: "bo", role: .Crew, model: "" })? } catch { _ => {} }
     let _ = try { h.tell(2, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "one is ten", after: [], plan: false })? } catch { _ => {} }
     let owner = h.token(core.YOU, 0)
+    let tree = h.token(core.YOU, TREE)
     let seat = h.token(1, 0)
     let stale = h.token(1, 1)
     let hash = core.short_hash(std.bytes.of_str("one is ten"))
@@ -25,9 +26,23 @@ test "the door keeps owner routes for the owner, refuses a stale session's tools
         // A session whose epoch was taken gets 401 on `/tools`; the current one is heard.
         assert http.call_exchange(http.TestReq.post("/tools").bearer(stale.clone())).status == 401
         assert http.call_exchange(http.TestReq.post("/tools").bearer(seat.clone())).status == 200
-        // Words that still match the waiting ask are taken; the guard notices when they moved.
+        // The world seal, the owner's took route, and the tree's own narrow allow-list.
+        let seal = http.call_exchange(http.TestReq.get("/world?seal").bearer(owner.clone()))
+        assert seal.status == 200 && seal.body_text()?.split(" ").len() == 2
+        assert http.call_exchange(http.TestReq.get("/took").bearer(seat.clone())).status == 404
+        assert http.call_exchange(http.TestReq.get("/took").bearer(owner.clone())).status == 200
+        let forb = std.json.encode(core.In.Called(1))
+        assert http.call_exchange(http.TestReq.post("/tell").bearer(tree.clone()).body_text(forb.clone())).status == 403
+        assert http.call_exchange(http.TestReq.post("/tell").bearer(owner.clone()).body_text(forb.clone())).status == 403
+        // The landed list is an owner route, and a bad ask or hash is refused under the words guard.
+        assert http.call_exchange(http.TestReq.get("/landed").bearer(seat.clone())).status == 404
+        assert http.call_exchange(http.TestReq.get("/landed").bearer(owner.clone())).status == 200
         let drop = core.In.Drop { by: core.YOU, epoch: 0, ask: 0, why: "" }
         assert http.call_exchange(http.TestReq.post("/tell?words=$hash").bearer(owner.clone()).body_text(std.json.encode(drop))).status == 200
+        let gone = core.In.Drop { by: core.YOU, epoch: 0, ask: 99, why: "" }
+        assert http.call_exchange(http.TestReq.post("/tell?words=$hash").bearer(owner.clone()).body_text(std.json.encode(gone))).status == 409
+        let wrong = core.In.Drop { by: core.YOU, epoch: 0, ask: 0, why: "" }
+        assert http.call_exchange(http.TestReq.post("/tell?words=0000000000000000").bearer(owner.clone()).body_text(std.json.encode(wrong))).status == 409
     }
 }}
 
@@ -35,9 +50,15 @@ test "a server asked for any port takes the one it used last when it is free" { 
     let dir = "/tmp/toron-bind-last"
     let _ = try { std.sys.Fs.make_dir_all(dir)? } catch { _ => {} }
     defer { let _ = try std.sys.Fs.remove_tree(dir) }
-    let want = 7831u64
+    let want = 7800u64
     let _ = try { std.sys.Fs.write_atomic("$dir/door", std.bytes.of_str("$want key"))? } catch { _ => {} }
     let (server, handle, port) = bind(dir, 0)?
-    defer { let _ = server.close(); handle.release() }
     assert port.to_u64() == want
+    let _ = server.close(); handle.release()
+    // When the last port is taken, another is chosen instead of giving up.
+    let (busy, held) = http.BoundServer.bind(.{ port: want.to_u16(), tick_ms: .Some(20), drain_ms: 200 })?
+    defer { let _ = busy.close(); held.release() }
+    let (other, other_handle, port2) = bind(dir, 0)?
+    let _ = other.close(); other_handle.release()
+    assert port2 != want.to_u16() && port2 >= 7716 && port2 <= 7736
 } }
