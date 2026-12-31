@@ -26,14 +26,13 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y clang-20 lld-20
       - run: |
           blood pkg fetch
-          blood build daemon -o /tmp/toron &
           blood build app --cdylib --target wasm32-unknown-unknown -o web/app.wasm && blood build trials -o /tmp/trials && /tmp/trials page /tmp/page.html
-          wait
+          grep -q '^afar' .github/workflows/try.txt && blood build daemon -o /tmp/toron || true
         env: { BLOOD_CC: clang-20, BLOOD_WASM_LD: wasm-ld-20 }
       - run: |
           git config --global user.name you && git config --global user.email you@localhost
           mkdir -p /tmp/pictures; bad=0
           "$CHROMEWEBDRIVER/chromedriver" --port=9515 > /tmp/driver.log 2>&1 &
-          while read -r one; do DRIVER=9515 PAGE=/tmp/page.html PICTURES=/tmp/pictures TORON=/tmp/toron blood test "$one" --timeout 600 < /dev/null || bad=1; done < .github/workflows/try.txt
+          while read -r one; do case "$one" in afar.*) export TORON=/tmp/toron;; esac; DRIVER=9515 PAGE=/tmp/page.html PICTURES=/tmp/pictures blood test "$one" --timeout 600 < /dev/null || bad=1; done < .github/workflows/try.txt
           exit $bad
-# 8583896a
+# 5b9f28f7
