@@ -346,3 +346,18 @@ test "the app's own page shows what is left of a harness in the panel and above 
     b.press("document.querySelector('.card')")?
     b.waits("document.querySelector('.det')?.innerText.includes('Claude Code') && document.querySelector('.det')?.innerText.includes('Session: 46% left') && document.querySelector('.compose-banner')?.innerText.includes('Weekly: 9% left')")?
 } }
+
+test "a row layout is still there after a reload" { provide { std.sys.Host } {
+    let s = scene()?
+    defer s.end()
+    s.b.press(seen.named("Settings"))?
+    s.b.waits("document.querySelector('.row-edit')")?
+    let _ = s.b.js("document.querySelector('[data-row-lane=top] [data-row-chip]').focus(); return 'yes'")?
+    s.b.types(" \u{E017} ")?
+    s.b.waits("[...document.querySelectorAll('[data-row-lane=middle] [data-row-chip]')].some(e => e.innerText.includes('Project'))")?
+    let _ = s.b.js("location.reload()")?
+    s.b.waits("document.querySelector('.side .card .top-of')")?
+    s.b.press(seen.named("Settings"))?
+    s.b.waits("document.querySelector('.row-edit')")?
+    assert s.b.measured("return [...document.querySelectorAll('[data-row-lane=middle] [data-row-chip]')].some(e => e.innerText.includes('Project')) ? 'yes' : 'no'")? == "yes"
+} }
