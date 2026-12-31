@@ -1316,7 +1316,7 @@ test "the parts of a thread row move by drag and by keys, and by menu on a phone
     b.waits("[...document.querySelectorAll('[data-row-lane=middle] [data-row-chip]')].some(e => e.innerText.includes('Project'))")?
     assert b.measured("return $top")? != before
     // Tab to a part, lift it with Space, move it down with the arrow, drop it with Space.
-    let _ = b.js("document.querySelector('[data-row-lane=top] [data-row-chip]').focus(); return 'yes'")?
+    let _ = b.js("document.querySelector('[data-row-chip]').focus(); return 'yes'")?
     let _ = b.calm("document.querySelector('.row-edit')")?
     b.types(" \u{E017} ")?
     b.waits("document.querySelector('[data-row-lane=middle] .chip.lifted') === null && [...document.querySelectorAll('[data-row-lane=middle] [data-row-chip]')].length > 1")?
