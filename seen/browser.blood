@@ -214,30 +214,17 @@ pub fn Browser.calm(b: Browser, find: str) -> i64 needs { std.sys.Net, std.sys.E
     std.text.parse_i64(said) ?? 0
 }
 
-/// Finds `find`, puts the pointer there and waits until the thing itself lies under it.
-/// A page that scrolls while it is being brought into view gets another spot and another pointerMove;
-/// `:hover` is what the browser really has under its pointer, not just where `spot` aimed it.
+/// Finds `find`, brings it into view and waits until its place stands still twice in a row
+/// with the thing itself on top (`elementFromPoint`), without moving the pointer yet.
 pub fn Browser.reach(b: Browser, find: str) -> (i64, i64) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {
-    let from = std.time.wall_ns()
-    loop {
-        let (x, y) = b.spot(find)?
-        b.acts(["{\"type\":\"pointerMove\",\"duration\":0,\"x\":$x,\"y\":$y}"])?
-        let said = ""
-        for _ in 0..10 {
-            said = b.js("const n = ($find), over = document.elementFromPoint($x, $y), hover = document.querySelector(':hover'); return n && over && n.contains(over) && hover && n.contains(hover) ? 'yes' : 'no, ' + (over?.getAttribute?.('aria-label') || over?.innerText || over?.className || over?.nodeName) + ' hover=' + (hover?.className || hover?.tagName || 'none')")?
-            if said == "yes" { return (x, y) }
-            std.time.sleep(std.time.millis(100))
-        }
-        // The place moved after `spot`: bring it back into view and look for it anew.
-        let _ = b.js("($find)?.scrollIntoView({ block: 'center', behavior: 'instant' })")?
-        if std.time.wall_ns() - from > 20_000_000_000 { b.stops("$said lies under $x/$y, never $find")? }
-    }
+    b.spot(find)?
 }
 
 /// Presses what `find` gives, the way a hand does: with a finger on a phone, with the mouse on a desk.
+/// Move, down and up go in one action so the page cannot scroll between aiming at the place and pressing it.
 pub fn Browser.press(b: Browser, find: str) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {
     let (x, y) = b.reach(find)?
-    b.acts([DOWN, "{\"type\":\"pause\",\"duration\":40}", UP])?
+    b.acts(["{\"type\":\"pointerMove\",\"duration\":0,\"x\":$x,\"y\":$y}", DOWN, "{\"type\":\"pause\",\"duration\":40}", UP])?
     b.check_hit(find)?
 }
 
