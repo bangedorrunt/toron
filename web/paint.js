@@ -55,7 +55,7 @@ export function painter(veil, pic, app, onDone = () => {}, opts = {}) {
     else app.add?.([new File([blob], opts.name || 'painted.png', { type: 'image/png' })])
   })
   button('add', 'Add to chat', () => { deliver(); shut() })
-  const done = () => { if (opts.waiting) deliver(); shut(); opts.done?.() }
+  const done = () => { const waiting = opts.waiting; shut(); opts.done?.(); if (waiting) deliver() }
   button('done', 'Done', done)
 
   function mark(m, c = ctx) {
