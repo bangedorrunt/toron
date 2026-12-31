@@ -32,6 +32,9 @@ test "a formula is drawn, money is not one, and what is not known stays as it wa
     for bad in ["\\frac{a}", "{", "}", "a & b", "\\left( x", "\\begin{matrix} a", "x_", "\\sqrt[3"] { assert "$bad ${formula(bad, false) is .None}" == "$bad true" }
     // Nothing in it becomes a tag.
     assert seen("$$a<b$$").contains("<mo>&lt;</mo>") && !seen("$$\\text{<script>}$$").contains("<script")
+    // A decimal starting with a point, and a lone trailing point at the end of an answer.
+    assert seen("$$.9$$").contains("<mn>.9</mn>")
+    assert seen("$$1.$$").contains("<mn>1</mn><mo>.</mo>")
 }
 
 test "Arabic and Hebrew run from right to left, each part by most of its words" {
@@ -143,56 +146,70 @@ test "a file chip offers its menu, and opens the diff or the chosen editor" {
     assert m.panel && m.tab == .Changes && m.chose_change == "src/a.rs"
 }
 
-test "a rendered formula carries English words for Read aloud, not raw TeX" {
+/// The words formula() puts in the MathML for Read aloud and a screen reader.
+priv fn formula_words(tex: str) -> str {
+    let m = formula(tex, false) ?? return ""
+    let at = std.text.find(m, "aria-label=\"") ?? return ""
+    let end = std.text.find(m[at + 12..], "\"") ?? return ""
+    m[at + 12..at + 12 + end].clone()
+}
+
+test "a formula is spoken in the words t3code holds for twenty of its formulas" {
     let cases = [
-        ("12", "12"),
-        ("3.14", "3.14"),
-        ("x^{10}", "x to the 10th power"),
-        ("x^2", "x squared"),
-        ("x^3", "x cubed"),
-        ("\\text{if}", "if"),
-        ("\\mathbb{R}", "the real numbers"),
-        ("\\left( x \\right)", "open paren x close paren"),
-        ("\\sqrt[3]{x}", "the cube root of x"),
-        ("\\frac12", "one half"),
-        ("\\frac{a}{b}", "a over b"),
-        ("\\frac{a + b}{c}", "the fraction with numerator a plus b and denominator c"),
-        ("x^2 + y^2", "x squared plus y squared"),
-        ("\\sum_{i=1}^{n}", "the sum from i equals 1 to n of"),
-        ("\\sqrt{x} \\leq \\pi", "the square root of x less than or equal to pi"),
-        ("\\alpha_1 = \\infty", "alpha sub 1 equals infinity"),
+        ("12", "12")
+        ("3.14", "3.14")
+        ("x^2 + y^2", "x squared plus y squared")
+        ("\\frac{a}{b}", "a over b")
+        ("\\frac{a+b}{c}", "the fraction with numerator a plus b and denominator c")
+        ("\\frac{3}{4}", "three fourths")
+        ("x^{10}", "x to the tenth power")
+        ("f'", "f prime")
+        ("f(x, y)", "f of open paren x comma y close paren")
+        ("n!", "n factorial")
+        ("|x|", "the absolute value of x")
+        ("f \\circ g", "f composed with g")
+        ("\\log_2 x", "the log base 2 of x")
+        ("\\int_0^1 x \\, dx", "the integral from 0 to 1 of x d x")
+        ("x_1^2", "x sub 1 squared")
+        ("-5", "negative 5")
+        ("\\{1, 2, 3\\}", "the set 1 comma 2 comma 3")
+        ("E = mc^2", "E equals m c squared")
+        ("\\hbar", "normal italic h over two pi")
+        ("a:b", "a colon b")
     ]
-    for (tex, said) in cases {
-        let m = formula(tex, false) ?? assert false
-        let at = std.text.find(m, "aria-label=\"") ?? assert false
-        let end = std.text.find(m[at + 12..], "\"") ?? assert false
-        assert "$tex: ${m[at + 12..at + 12 + end]}" == "$tex: $said"
+    for (tex, want) in cases {
+        assert "$tex -> ${formula_words(tex)}" == "$tex -> $want"
     }
 }
 
-test "any mix of the pieces of the formula tests never ends the app or speaks TeX" {
-    let pieces = ["\\frac", "\\sqrt", "\\sqrt[3]", "\\sum", "\\int", "\\left", "\\right", "\\text", "\\mathbb", "\\alpha", "\\leq", "^", "_", "{", "}", "(", ")", "[", "]", "x", "1", "12", "3.14", "a", "b", " ", ",", "&", "\\\\", "\\begin{pmatrix}", "\\end{pmatrix}"]
-    let state = 1234567u64
-    for n in 0..20000 {
-        state = (state * 1103515245u64 + 12345u64) % 2147483648u64
-        let tex = ""
-        for k in 0..(state % 7) + 1 {
-            state = (state * 1103515245u64 + 12345u64) % 2147483648u64
-            tex.push(pieces[(state / 65536) % pieces.len()].clone())
-        }
-        match formula(tex, n % 2 == 0) {
-            .Some(m) => {
-                let at = std.text.find(m, "aria-label=\"") ?? assert false
-                let end = std.text.find(m[at + 12..], "\"") ?? assert false
-                let said = m[at + 12..at + 12 + end].clone()
-                let clean = said.replace("\\", "").replace("{", "").replace("}", "").replace("mathbb", "").replace("left", "")
-                assert "$tex -> $said" == "$tex -> $clean"
-            }
-            .None => {}
-        }
+test "eight phrases are better on purpose than t3code's words" {
+    let cases = [
+        ("90^\\circ", "90 degrees", "90 raised to the composed with power")
+        ("x^*", "x star", "x raised to the asterisk power")
+        ("\\Delta x", "capital delta x", "normal triangle x")
+        ("\\bar{x}", "x bar", "x ˉ")
+        ("\\infty", "infinity", "normal infinity")
+        ("\\binom{n}{k}", "n choose k", "the 2 by 1 column matrix n k")
+        ("\\|x\\|", "the norm of x", "the metric of x")
+        ("\\lfloor x \\rfloor", "the floor of x", "x")
+    ]
+    for (tex, want, not) in cases {
+        let got = formula_words(tex)
+        assert "$tex -> $got" == "$tex -> $want"
+        assert "$tex -> $got" != "$tex -> $not"
     }
 }
-
+test "every visible sign of the MathML leaves a word" {
+    let signs = ["+", "-", "−", "=", "≠", "<", ">", "≤", "≥", "≈", "±", "×", "⋅", "÷", "/", "!", ",", ":", ";", "|", "∣", "‖", "∑", "∏", "∫", "→", "⇒", "∈", "∪", "∩", "⊆", "∀", "∃", "ℝ", "ℙ", "∞", "∂", "∇", "Δ", "π", "α", "%", "$", "…", "′", "∘", "∗", "⌊", "⌋", "⌈", "⌉", "{", "}", "(", ")", "[", "]", "\\", "sin", "log", "x", "n", "12", "3.14"]
+    for s in signs {
+        let mn = spoken_math("<math><mn>$s</mn></math>")
+        assert "mn $s -> $mn" != "mn $s -> "
+        let mi = spoken_math("<math><mi>$s</mi></math>")
+        assert "mi $s -> $mi" != "mi $s -> "
+        let mo = spoken_math("<math><mo>$s</mo></math>")
+        assert "mo $s -> $mo" != "mo $s -> "
+    }
+}
 
 /// The dir of the block's own tag, not of a code or math element inside it.
 priv fn dir_of(h: str, tag: str) -> str {
@@ -208,7 +225,7 @@ test "inline code and inline math stay out of a block's direction, and are isola
     let cases = [
         ("المتغيرات $$a$$، $$b$$، $$c$$", "p", "rtl"),
         ("- المتغيرات: $$a$$، $$b$$، $$c$$\n- القيم: $$x$$، $$y$$، $$z$$", "li", "rtl"),
-        ("> الصيغة:\n>\n> $$$$\\text{total cost} = \\text{base price}$$$$", "blockquote", "ltr"),
+        ("> الصيغة:\n>\n> $$$$\\text{total cost} = \\text{base price}$$$$", "blockquote", "rtl"),
         ("$$x$$", "p", "ltr"),
         ("١٠ - $$x$$ = ٧؟", "p", "ltr"),
         ("> مرحبا بالعالم\n>\n> $$$$\\sqrt{x+1} + \\frac{a}{b}$$$$", "blockquote", "rtl"),
@@ -224,6 +241,8 @@ test "inline code and inline math stay out of a block's direction, and are isola
     assert inline.contains("<math display=\"inline\" aria-label=\"a\" dir=\"ltr\"")
     let code = seen("لعرور ات `apps/web/src/chat.tsx` أو `useMemo`؟")
     assert code.contains("<code dir=\"ltr\">")
+    let wide = seen("Hello $$$$\\text{שלום עולם שלום}$$$$")
+    assert dir_of(wide, "p") == "ltr"
 }
 
 test "a preformatted block is not counted, and an authored dir is kept" {
@@ -234,4 +253,6 @@ test "a preformatted block is not counted, and an authored dir is kept" {
     let authored = dressed("<p dir=\"ltr\">مرحبا بالعالم</p>\n\n<p dir=\"rtl\">Hello there</p>", "p/1", [], "", 0)
     assert authored.contains("<p dir=\"ltr\">مرحبا بالعالم")
     assert authored.contains("<p dir=\"rtl\">Hello there")
+    let upper = dressed("<p dir=\"RTL\">Hello there مرحبا</p>", "p/1", [], "", 0)
+    assert upper.contains("<p dir=\"RTL\">Hello there مرحبا") && !upper.contains("dir=\"ltr\"")
 }

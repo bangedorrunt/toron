@@ -282,11 +282,11 @@ priv fn prose_of(html: str) -> str {
             let z = closes(html, "code", end)
             out.push(" ")
             i = std.num.min(html.len(), z + 7)
-        } else if name == "span" && tag.contains("class=\"tex\"") {
+        } else if name == "span" && tag.contains("class=\"tex") {
+            // Drawn formulas, inline or wide, are math and say nothing about the prose's direction.
             let z = closes(html, "span", end)
-            let inner = html[end..z].clone()
-            if inner.contains("<math display=\"inline\"") { out.push(" "); i = std.num.min(html.len(), z + 7) }
-            else { i = end }
+            out.push(" ")
+            i = std.num.min(html.len(), z + 7)
         } else { i = end }
     }
     Bare.of(out).text
@@ -319,7 +319,7 @@ priv fn dressed(raw: str, base: str, files: Vec<str>, shown: str, offset: u64) -
                 i = std.num.min(html.len(), z + 7)
             }
             "math" => { out.push("<$tag dir=\"ltr\">") }
-            "span" => out.push(if tag.contains("class=\"tex\"") { "<$tag dir=\"ltr\">" } else { "<$tag>" })
+            "span" => out.push(if tag.contains("class=\"tex") { "<$tag dir=\"ltr\">" } else { "<$tag>" })
             "a" => {
                 link = closes(html, "a", end)
                 let to = given(tag, "href")
@@ -336,22 +336,22 @@ priv fn dressed(raw: str, base: str, files: Vec<str>, shown: str, offset: u64) -
             "table" => out.push("<div class=\"tbl\"><div class=\"rolls\"><table>")
             "/table" => { out.push("</table></div>"); out.push(does("table", "copy", "Copy this table")); out.push("</div>") }
             "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
-                let authored = given(tag, "dir")
+                let authored = std.text.lower(given(tag, "dir"))
                 let inside = html[end..closes(html, name, end)].clone()
                 let prose = prose_of(inside).trim()
                 let prose_way = direction(prose)
-                let said = if prose_way == "" { Bare.of(inside).text } else { prose }
+                let said = if prose_way == "" { if inside.contains("<math display=\"block\"") { "ltr" } else { Bare.of(inside).text } } else { prose }
                 let way = if authored == "ltr" || authored == "rtl" { "" } else if prose_way == "" { direction(said) } else if two_ways { prose_way } else { "" }
                 let level = std.num.min((std.text.parse_u64(name[1..]) ?? 1) + offset, 6)
                 let lift = if offset > 0 { " aria-level=\"$level\"" } else { "" }
                 out.push(if way == "" { "<$tag$lift>" } else { "<$tag dir=\"$way\"$lift>" })
             }
             "p" | "li" | "ul" | "ol" | "blockquote" | "td" | "th" => {
-                let authored = given(tag, "dir")
+                let authored = std.text.lower(given(tag, "dir"))
                 let inside = html[end..closes(html, name, end)].clone()
                 let prose = prose_of(inside).trim()
                 let prose_way = direction(prose)
-                let said = if prose_way == "" { Bare.of(inside).text } else { prose }
+                let said = if prose_way == "" { if inside.contains("<math display=\"block\"") { "ltr" } else { Bare.of(inside).text } } else { prose }
                 let way = if authored == "ltr" || authored == "rtl" { "" } else if prose_way == "" { direction(said) } else if two_ways { prose_way } else { "" }
                 out.push(if way == "" { "<$tag>" } else { "<$tag dir=\"$way\">" })
             }

@@ -134,7 +134,7 @@ priv fn Sums.part(mut t: Sums) -> (str, bool) {
     if mark != "" { return ("<mo>${escaped(mark)}</mo>", false) }
     let heap = after_word(HEAPS, name)
     if heap != "" { return ("<mo>$heap</mo>", !name.ends_with("int")) }
-    if among(NAMED, name) { return ("<mi>$name</mi><mo>\u{2061}</mo>", false) }
+    if among(NAMED, name) { return ("<mi>$name</mi>", false) }
     if among(LIMITS, name) { return ("<mo movablelimits=\"false\">${match name { "limsup" => "lim sup", "liminf" => "lim inf", "argmax" => "arg max", "argmin" => "arg min", _ => name.clone() }}</mo>", true) }
     let over = after_word(OVER, name)
     if over != "" { let x = t.arg(); return ("<mover accent=\"true\">$x<mo${if name.starts_with("wide") || name.starts_with("over") { "" } else { " stretchy=\"false\"" }}>$over</mo></mover>", false) }

@@ -1,6 +1,7 @@
+import { createRequire } from 'node:module'
 // t3code's own code, asked piece by piece: node beside.mjs T3CODE PIECE, a JSON list of strings on each line of the
 // input, and its answer on each line of the output. Everything else is in Blood, beside.blood.
-import { readFileSync, readdirSync } from 'node:fs'
+import { readFileSync, readdirSync, realpathSync } from 'node:fs'
 import { registerHooks } from 'node:module'
 import { pathToFileURL } from 'node:url'
 // Its translations need a running app; here every sentence stays as it is written.
@@ -79,6 +80,17 @@ const pieces = {
       let text = '', shown = '', at = 0
       return parts.map(p => { text += p; const x = some.filter({ type: 'message.updated', message: { id: 'm', role: 'assistant', text, streaming: true } }, at += 1000); if (x) shown = x.message.text; return shown }).join('|')
     }
+  },
+  async spoken() {
+    const dir = readdirSync(`${root}/node_modules/.pnpm`).find(n => n.startsWith('speech-rule-engine@'))
+    const real = realpathSync(`${root}/node_modules/.pnpm/${dir}/node_modules/speech-rule-engine`)
+    globalThis.require = createRequire(real + '/package.json')
+    const { Engine } = await import(pathToFileURL(`${real}/mjs/common/engine.js`).href)
+    Engine.getInstance().setCustomLoader(async n => readFileSync(`${real}/lib/mathmaps/${n}.json`, 'utf8'))
+    const sre = await import(pathToFileURL(`${real}/mjs/common/system.js`).href)
+    await sre.setupEngine({ locale: 'en', domain: 'clearspeak', modality: 'speech' }); await sre.engineReady()
+    const katex = createRequire(`${root}/apps/web/package.json`)('katex')
+    return tex => { try { return sre.toSpeech(katex.renderToString(tex, { output: 'mathml', throwOnError: true }).match(/<math[\s\S]*<\/math>/)[0].replace(/<annotation[\s\S]*?<\/annotation>/, '')) } catch (e) { return "" } }
   },
   async way() { const { textDirection: f } = await of('packages/shared/src/textDirection.ts'); return text => f(text) ?? '' },
   async copied() { const { serializeRenderedMarkdownFragment: f } = await page(); return (...parts) => { const box = document.createElement('div'); box.innerHTML = parts.join('\n'); return f(box) } },
