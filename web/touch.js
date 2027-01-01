@@ -224,6 +224,14 @@ export function moves(root, app) {
     const end = () => { e.removeEventListener('pointermove', go); if (h) app.event('wide', e, String(h)) }
     e.addEventListener('pointermove', go); e.addEventListener('lostpointercapture', end, { once: true })
   })
+  // Keys count from how tall the box is now, which short output leaves far under what the app assumes.
+  root.addEventListener('keydown', ev => {
+    const e = ev.target.closest?.('.gave-edge'), box = e?.previousElementSibling
+    if (!box || !['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(ev.key)) return
+    const most = Math.min(640, Math.floor(innerHeight * 0.6))
+    const to = { Home: 16, End: most, ArrowUp: box.offsetHeight - 16, ArrowDown: box.offsetHeight + 16 }[ev.key]
+    ev.preventDefault(); ev.stopPropagation(); app.event('wide', e, String(Math.max(16, Math.min(most, to))))
+  }, true)
   globalThis.visualViewport?.addEventListener('resize', () => { document.body.style.setProperty('--high', visualViewport.height + 'px'); const c = $('.chat'); if (c) c.scrollTop = c.scrollHeight })
 
   function grow(m) {
