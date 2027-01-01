@@ -241,7 +241,7 @@ priv fn Scan.row(mut s: Scan, ending: str, row: Vec<Token>, li: u64, f: File) {
         }
     }
     if ending == "py" {
-        if s.next is .Some(o) { if f.lines[li].trim().ends_with(":") { s.top.push(o.clone()); s.next = .None } else if s.depth == 0 && o.kind != "def" && o.kind != "class" { s.end(li + 1, f) } }
+        if s.next is .Some(o) { if f.lines[li].trim().ends_with(":") { s.top.push(o.clone()); s.next = .None } }
     }
 }
 

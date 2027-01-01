@@ -89,3 +89,145 @@ test "items of other languages are found" {
     let c = Code.of([File { path: "a.go", lines: go.split("\n") }, File { path: "A.java", lines: java.split("\n") }, File { path: "a.c", lines: plain.split("\n") }, File { path: "A.kt", lines: kotlin.split("\n") }, File { path: "a.ts", lines: typed.split("\n") }, File { path: "a.sh", lines: shell.split("\n") }])
     assert std.text.join(named_all(c), ", ") == "Store 3-6, Store.Rows 8-10, main 12-14, Shop.sell 7-12, Shop 3-13, add 5-8, first 10-12, row 14-16, Item 1-1, Shop.sell 4-6, Shop 3-7, main 9-9, Shop.sell 4-8, Shop 1-9, say 2-4"
 }
+
+// ---- laws over many made-up files --------------------------------------------------------------
+
+test "each byte has one letter and upper law" {
+    for b in 0..128 {
+        let up = b >= 65 && b <= 90
+        let low = b >= 97 && b <= 122
+        assert upper(b.to_u8()) == up
+        assert letter(b.to_u8()) == (up || low || b == 95)
+    }
+    assert !named("") && named("_") && named("A") && named("z") && !named("9") && !named(".")
+}
+
+test "words and parts split plain text and names by one law" {
+    for (text, want) in [
+        ("", ""), ("a1 b_2 3c z9!", "a1,b_2,c,z9"), ("Z9_Az aB", "Z9_Az,aB"),
+        ("(name) row.task 42", "name,row,task")
+    ] {
+        assert std.text.join(words(text), ",") == want
+    }
+    for (name, want) in [
+        ("A", ""), ("print_status", "print,status"), ("printStatus", "print,status"),
+        ("_hidden", "hidden"), ("A_Zoo", "zoo"), ("ZebraA", "zebra"), ("aZoo", "zoo"), ("httpServer2", "http,server2")
+    ] {
+        assert std.text.join(parts(name), ",") == want
+    }
+}
+
+test "reads follows one table of endings, and an order of files changes nothing" {
+    for (e, l) in ENDINGS {
+        assert reads("some/dir/file.$e") && lexed(e) == l
+    }
+    for bad in ["", "a", "a.txt", "a.md", "a.png", "a.rs.bak", "a.RS"] {
+        assert !reads(bad)
+    }
+    let files: Vec<File> = [File { path: "a.rs", lines: ["pub fn alpha() { beta() }"] }, File { path: "b.py", lines: ["def beta():", "    return 1"] }]
+    let one = Code.of(files.clone())
+    let two = Code.of([files[1].clone(), files[0].clone()])
+    assert std.text.join(named_all(one), ", ") == "alpha 1-1, beta 1-2"
+    assert std.text.join(named_all(two), ", ") == "beta 1-2, alpha 1-1"
+    assert one.find("beta").len() == 1 && two.find("beta").len() == 1
+}
+
+test "holders keep their own items, and declarations end at blank, pub or doc lines" {
+    let rust = "pub mod inner {\n    /// Doc for it.\n    pub fn inside() { helper() }\n}\n\npub trait Sink {\n    fn put(&self);\n}\n\nimpl Sink for Store {}\n\npub fn bare_decl()\n\n/// The next one.\npub fn after_decl() { bare_decl() }\n"
+    let ts = "export class Shop {\n  @Input() name: string;\n  render() { return this.name; }\n}\n\nconst top = () => 1;\n"
+    let kt = "class Shop {\n    fun sell(): Int { return 1 }\n}\n"
+    let php = "<?php\nclass Shop { function sell() { return 1; } }\n"
+    let c = "int add(int a, int b)\n{\n    return a + b;\n}\n\nvoid noop();\n"
+    let code = Code.of([File { path: "a.rs", lines: rust.split("\n") }, File { path: "a.ts", lines: ts.split("\n") }, File { path: "a.kt", lines: kt.split("\n") }, File { path: "a.php", lines: php.split("\n") }, File { path: "a.c", lines: c.split("\n") }])
+    assert std.text.join(named_all(code), ", ") == "inside 2-3, Sink.put 7-7, Sink 6-8, bare_decl 12-12, after_decl 14-15, Shop.render 2-3, Shop 1-4, top 6-6, Shop.sell 2-2, Shop 1-3, Shop.sell 2-2, Shop 2-2, add 1-4"
+}
+
+test "what stands above an item belongs to it, and test markers say what proves" {
+    let src = "/* file doc */\n/// Says it.\n#[tokio::test]\nasync fn it_works() { assert!(true); }\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn inner() {}\n}\n\n/** Sells. */\n@Get(\"/x\")\npublic int sell() { return 1; }\n"
+    let c = Code.of([File { path: "a.rs", lines: src.split("\n") }])
+    let said: Vec<str> = []
+    for it in c.items { said.push("${it.id()} ${it.from + 1}-${it.to} ${it.proves}") }
+    assert std.text.join(said, ", ") == "it_works 1-4 true, inner 8-9 true"
+}
+
+test "a goal ranks rare words, exact names and file paths over many items" {
+    let files: Vec<File> = [
+        File { path: "common/a.rs", lines: ["pub fn alpha() { alpha(); alpha() }", "", "pub fn beta() { helper() }", "", "pub fn helper() {}"] },
+        File { path: "common/b.rs", lines: ["pub fn gamma() { alpha() }", "", "pub fn delta() { helper() }"] },
+        File { path: "special/z.rs", lines: ["pub fn zebra_near() { alpha() }", "", "pub fn other() {}"] },
+        File { path: "common/c.rs", lines: ["pub fn epsilon() { alpha() }"] },
+    ]
+    let c = Code.of(files)
+    let near = c.near("zebra_near alpha")
+    let rank: Vec<u64> = []
+    for i in 0..near.len() { rank.push(i) }
+    rank.sort_by_key() { i => 0.0 - near[i] }
+    let ids: Vec<str> = []
+    for i in rank { ids.push(c.items[i].id()) }
+    assert ids[0] == "zebra_near" && ids[1] == "alpha"
+    let sliced = c.slice("zebra_near alpha", 120)
+    assert sliced.contains(0) || sliced.len() > 0
+}
+
+test "at most two proving items fit in a slice" {
+    let lines: Vec<str> = []
+    for n in 0..6 { lines.push("pub fn need_$n() { alpha() }") }
+    let tests: Vec<str> = []
+    for n in 0..6 { tests.push("fn test_$n() { alpha() }") }
+    let c = Code.of([File { path: "a.rs", lines: ["pub fn alpha() {}"] }, File { path: "a_tests.blood", lines: tests }])
+    let got = c.slice("alpha test", 120)
+    let count: u64 = 0
+    for i in got { if c.items[i].proves { count += 1 } }
+    assert count <= 2
+}
+
+test "table writes are read by their callers, never by changes inside tests" {
+    let store = "pub struct Row { pub task: str }\n\nimpl Store {\n    pub fn add(&self, row: &Row) {\n        self.exec(\"INSERT INTO rows(task) VALUES (?1)\", [row.task]);\n    }\n    pub fn rows(&self) -> Vec<Row> { self.exec(\"SELECT task FROM rows\") }\n}\n"
+    let use = "fn work() {\n    let r = Row { task: store.rows() };\n    store.add(&r);\n}\n\nfn hand(r: &Row) -> bool { r.n > 0 }\n\nfn judge(r: &Row) -> bool { true }\n"
+    let extra = "#[test]\nfn a_test() {\n    store.add(\"INSERT INTO rows(task) VALUES ('x')\");\n}\n"
+    let c = Code.of([File { path: "store.rs", lines: store.split("\n") }, File { path: "use.rs", lines: use.split("\n") }, File { path: "use_tests.rs", lines: extra.split("\n") }])
+    let in_test = "diff --git a/use_tests.rs b/use_tests.rs\n--- a/use_tests.rs\n+++ b/use_tests.rs\n@@ -2,0 +3 @@\n+    store.add(\"INSERT INTO rows(task) VALUES ('y')\");\n"
+    assert c.readers(in_test).is_empty()
+    let in_work = "diff --git a/use.rs b/use.rs\n--- a/use.rs\n+++ b/use.rs\n@@ -2,0 +3 @@\n+    store.add(\"INSERT INTO rows(task) VALUES ('y')\");\n"
+    let said: Vec<str> = []
+    for r in c.readers(in_work) { said.push("${c.items[r.item].id()}: ${r.why}") }
+    assert std.text.join(said, "\n") == "Store.add: is handed what work reads from the table rows, and new code writes there"
+}
+
+test "a struct, class or interface name shared by a head lets a reader be handed on" {
+    for decl in ["class Row { n: u64 }", "interface Row { n: u64 }"] {
+        let src = "${decl}\n\nclass Store {\n    add(r: Row) { exec(\"INSERT INTO rows(task) VALUES (?1)\"); }\n    rows(): Row[] { return exec(\"SELECT task FROM rows\"); }\n}\n\nclass Work {\n    run(s: Store): bool { return hand(s.rows()); }\n}\n\nclass Judge {\n    hand(r: Row): bool { return r.n > 0; }\n}\n"
+        let c = Code.of([File { path: "a.ts", lines: src.split("\n") }])
+        let patch = "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -3,0 +4 @@\n+    add(\"INSERT INTO rows(task) VALUES (\\'x\\')\");\n"
+        let said: Vec<str> = []
+        for r in c.readers(patch) { said.push(c.items[r.item].id()) }
+        assert std.text.join(said, ", ") == "Work.run, Judge.hand"
+    }
+}
+
+test "reads needs a dot and a known ending, and bare C syntax belongs only to C-like endings" {
+    assert !reads("rs") && !reads("py") && reads("a.rs")
+    let kt = "int helper(int x) { return x; }\nclass Shop { fun sell(): Int { return 1 } }\n"
+    let php = "<?php\nint helper(int x) { return x; }\nclass Shop { function sell() { return 1; } }\n"
+    let c = "int helper(int x) { return x; }\n"
+    let all = Code.of([File { path: "a.kt", lines: kt.split("\n") }, File { path: "a.php", lines: php.split("\n") }, File { path: "a.c", lines: c.split("\n") }])
+    assert std.text.join(named_all(all), ", ") == "Shop.sell 2-2, Shop 2-2, Shop.sell 3-3, Shop 3-3, helper 1-1"
+}
+
+test "a header ends before a doc line, a pub line or an empty name, and near boosts what a goal names" {
+    let src = "pub fn d1()\n/// The next one.\npub fn d2()\npub \npub fn d3() { d1() }\npub fn ()\n\npub fn after() {}\n"
+    let c = Code.of([File { path: "a.rs", lines: src.split("\n") }])
+    assert std.text.join(named_all(c), ", ") == "d1 1-1, d2 2-3, d3 5-5, pub 6-8"
+    let two = Code.of([File { path: "a.rs", lines: ["pub fn alpha() { helper() }", "pub fn helper() {}", "pub fn other() { helper() }"] }])
+    let score = two.near("alpha")
+    assert score[0] > 2.0 * score[2]
+}
+
+test "a slice takes at most two tests even when room is generous" {
+    let src = "pub fn alpha() {}\nfn t0(){}\nfn t1(){}\nfn t2(){}\nfn t3(){}\nfn t4(){}\n"
+    let c = Code.of([File { path: "a_tests.blood", lines: src.split("\n") }])
+    let got = c.slice("alpha test t0 t1 t2 t3 t4", 400)
+    let count: u64 = 0
+    for i in got { if c.items[i].proves { count += 1 } }
+    assert count == 2
+}
