@@ -57,6 +57,7 @@ priv fn kept_model(m: Model) -> Vec<(str, Vec<str>)> {
     o.push(kept_one("key_name", m.key_name))
     o.push(kept_one("edits", if m.edits is .Some((room, ask, _)) { "$room/$ask" } else { "" }))
     o.push(kept_one("word", m.word))
+    o.push(kept_one("unread", std.text.join(["${x.0} '${x.1}'" for x in m.unread], ", ")))
     o.push(kept_flag("choosing", m.choosing))
     o.push(("chosen", kept_places(m.several.clone())))
     o.push(kept_one("line", if m.line is .Some(l) { "${l.program} ${l.from}-${l.to}" } else { "" }))

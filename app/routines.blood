@@ -37,7 +37,7 @@ fn Plot.when(p: Plot) -> str {
             if t.len() < 2 || p.days == "" { return "days" }
             "${std.text.parse_u64(t[1]) ?? 0} ${std.text.parse_u64(t[0]) ?? 0} * * ${if p.days.len() == 7 { "*" } else { let all: Vec<str> = []; for d in 0..7u64 { if p.days.contains("$d") { all.push("$d") } }; std.text.join(all, ",") }}"
         }
-        "each" => "every ${(std.text.parse_u64(p.n.trim()) ?? 0) % 100_000 * match p.unit { "hours" => 60u64, "days" => 1440, _ => 1 }}"
+        "each" => "every ${std.num.min(std.text.parse_u64(p.n.trim()) ?? 0, 1_000_000) * match p.unit { "hours" => 60u64, "days" => 1440, _ => 1 }}"
         "once" => "at ${p.date} ${p.time}"
         "line" => if p.line.trim() == "" { "line" } else { p.line.trim() }
         "github" => "on ${p.cue}${if p.takes() { " ${p.word.trim()}" } else { "" }}"
@@ -367,7 +367,7 @@ fn routine_page(m: Model, r: Room, id: Option<u64>) -> Vec<Node> {
         _ => kids.push(words("p", "mute", "It comes only when you press Run now."))
     }
     if p.how != "hand" && p.how != "github" {
-        if p.why != "" { kids.push(el("p", "bad", [text(if p.how == "once" && p.date == "" { "Pick the day." } else if p.how == "days" && p.days == "" { "Pick at least one day." } else { sentence(p.why) })])) } else if !p.times.is_empty() && !(there is .Some(x) && x.on && x.when == p.when() && x.zone == set.zone) {
+        if p.why != "" { kids.push(el("p", "bad", [text(if p.how == "once" && p.date == "" { "Pick the day." } else if p.how == "days" && p.days == "" { "Pick at least one day." } else if p.how == "each" && (p.n.trim() == "" || !std.bytes.of_str(p.n.trim()).all({ b => b >= '0' && b <= '9' })) { "Say how many as a number, like 2." } else { sentence(p.why) })])) } else if !p.times.is_empty() && !(there is .Some(x) && x.on && x.when == p.when() && x.zone == set.zone) {
             let next: Vec<Node> = [text(if p.how == "once" { "It comes " } else { "Next: " })]
             for i in 0..p.times.len() { if i > 0 { next.push(text(", ")) }; next.push(moment(p.times[i])) }
             kids.push(el("p", "mute", next))

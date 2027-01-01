@@ -312,7 +312,12 @@ priv fn Model.took_row(m: Model, p: Share, by: str, sum: core.Took, inks: Vec<st
     let own = m.priced(p.name)
     facts.push(words("div", "lab", "Your own price for a million tokens, in dollars. Empty: as the public list has it"))
     let cells: Vec<Node> = []
-    for (i, what) in [(0u64, "Read"), (1, "Written"), (2, "From a cache"), (3, "Into a cache")] { cells.push(el("label", "", [words("small", "mute", what), typed_in("input", own[i], if i > 1 { "as read" } else { "" }, "$what, dollars for a million tokens of $name", .Price { model: p.name.clone(), part: i, value: "" }).with("inputmode", "decimal")])) }
+    for (i, what) in [(0u64, "Read"), (1, "Written"), (2, "From a cache"), (3, "Into a cache")] {
+        let miss = m.misread("price ${p.name} $i")
+        let cell: Vec<Node> = [words("small", "mute", what), typed_in("input", miss ?? own[i], if i > 1 { "as read" } else { "" }, "$what, dollars for a million tokens of $name", .Price { model: p.name.clone(), part: i, value: "" }).with("inputmode", "decimal")]
+        if miss is .Some(_) { cell.push(words("small", "bad", "Dollars as a number, like 3 or 0.25.").with("role", "alert")) }
+        cells.push(el("label", "", cell))
+    }
     cells.push(el("label", "", [words("small", "mute", "Counts as"), typed_in("input", own[4], "another model", "$name counts as this model", .Price { model: p.name.clone(), part: 4, value: "" })]))
     facts.push(el("div", "took-price", cells))
     out.push(el("div", "inner", facts).keyed("$key more"))
@@ -331,10 +336,10 @@ priv fn Model.priced(m: Model, model: str) -> Vec<str> {
     }
     out
 }
+fn Model.priced_as(m: Model, value: str) -> str { (std.text.strip_prefix(value.trim(), "$$") ?? value.trim()).replace(",", ".") }
 fn Model.prices_with(m: Model, model: str, part: u64, value: str) -> str {
     let own = m.priced(model)
-    let v = std.text.strip_prefix(value.trim(), "$$") ?? value.trim()
-    own[part] = if part < 4 { v.replace(",", ".") } else { v.clone() }
+    own[part] = if part < 4 { m.priced_as(value) } else { value.trim() }
     let out: Vec<str> = []
     for l in m.prices_set().split("\n") { if l.trim() != "" && l.trim().split(" ")[0] != model { out.push(l.trim()) } }
     if [0u64, 1, 2, 3].any({ i => own[i] != "" }) { out.push("$model ${std.text.join([if x == "" { "-" } else { x.clone() } for x in own[..4]], " ")}") }

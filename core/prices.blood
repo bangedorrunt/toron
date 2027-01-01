@@ -61,7 +61,7 @@ pub fn Prices.of(own: str) -> Prices {
     }
     p
 }
-fn dollars(s: str) -> Option<f64> { let x = std.num.parse_f64(s) ?? return .None; if x.is_finite() && x >= 0.0 { .Some(x) } else { .None } }
+pub fn dollars(s: str) -> Option<f64> { let x = std.num.parse_f64(s) ?? return .None; if x.is_finite() && x >= 0.0 { .Some(x) } else { .None } }
 
 /// Of the public list only what counts here: the whole says much else, and is long.
 pub fn shortened(list: std.json.Value) -> str {

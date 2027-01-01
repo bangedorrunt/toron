@@ -312,3 +312,19 @@ test "usage tells a machine that does not answer from one still counting, and sa
     for h in m.took_machines() { m.on(.TookHub { label: h.clone(), on: false }) }
     assert m.says("Select a machine to see usage.")
 }
+
+test "a price that is no number is said at its field, which keeps the words, and nothing is saved" {
+    let m = eaten()?
+    m.on(.Fold("took pi p/quiet"))
+    for bad in ["abc", "1 000", "-1", "nan"] {
+        m.out = []
+        m.on((Msg.Price { model: "p/quiet", part: 1, value: "" }).saying(bad.clone()))
+        assert m.out.is_empty() && m.says("Dollars as a number, like 3 or 0.25.") && view(m).all_of("inp").any({ e => e.attr("value") == .Some(bad.clone()) })
+    }
+    m.on((Msg.Price { model: "p/quiet", part: 1, value: "" }).saying("3"))
+    assert (m.out[0].body ?? "").contains("p/quiet - 3 - -") && !m.says("Dollars as a number")
+    m.on((Msg.Price { model: "p/quiet", part: 1, value: "" }).saying("x"))
+    m.on(.Go(.Settings { tab: "general" }))
+    m.on(.Go(.Settings { tab: "usage" }))
+    assert !m.says("Dollars as a number")
+}
