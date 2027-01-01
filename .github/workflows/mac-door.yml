@@ -15,6 +15,10 @@ jobs:
       - run: blood pkg fetch
       - run: blood build daemon -o /tmp/toron
       - run: |
-          bad=0; for n in $(seq 10); do echo "round $n"; blood test trials --release -k door --timeout 200 || bad=1; blood test trials --release -k "stands at rest" --timeout 200 || bad=1; done; exit $bad
-        env: { TORON: /tmp/toron }
-# run epoch
+          sed -i.now 's/^pub const VERSION: str = .*/pub const VERSION: str = "99.0.0"/' core/places.blood && blood build daemon -o /tmp/newer
+          mv core/places.blood.now core/places.blood && /tmp/newer version
+      - run: blood test daemon --release -k "left behind" --timeout 200
+      - run: |
+          bad=0; for n in $(seq 8); do echo "round $n"; blood test trials --release -k "newer toron" --timeout 300 || bad=1; done; exit $bad
+        env: { TORON: /tmp/toron, TORON_NEWER: /tmp/newer }
+# newer

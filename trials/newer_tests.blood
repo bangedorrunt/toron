@@ -45,7 +45,7 @@ test "a newer toron is fetched, tried, and there from then on, with your project
     let rel = h.puts_out(.None)?
     assert h.cmd(["newer", "looks", "--from", rel.clone()]).said.contains("99.0.0 is out")
     let r = h.cmd(["newer", "--from", rel.clone()])
-    assert r.ok && r.said.contains("toron 99.0.0 is here now")
+    if !r.ok || !r.said.contains("toron 99.0.0 is here now") { fail broken("it said ${r.said} and complained ${r.complained}") }
     assert h.stands() == ("99.0.0", "", was.clone()) && read("${h.top}/bin/web/app.wasm") == "newer\n" && h.cmd(["version"]).said.trim() == "toron 99.0.0"
     // The project goes over to it as well, with what it knows, since nobody is at work there.
     assert until(20_000, { => read("${h.top}/home/.toron/run/places") != "" && (h.now_at().call("/ready") catch { _ => "" }).contains("\"version\":\"99.0.0\"") }) && h.status().contains("Remember me")
@@ -75,7 +75,8 @@ test "a newer toron that came damaged, does not run, can't read your projects or
     for (text, damaged, says) in bad {
         let rel = h.puts_out(text, damaged)?
         let r = h.cmd(["newer", "--from", rel])
+        if r.ok || !r.complained.contains(says) { fail broken("$says: it said ${r.said} and complained ${r.complained}") }
         let (now, why, before) = h.stands()
-        assert "$says ${r.ok} ${r.complained.contains(says)} ${why.contains(says)} $now $before ${read("${h.top}/bin/web/app.wasm").trim()} ${there("${h.top}/bin/toron.new")}" == "$says false true true $was  this false"
+        assert "$says ${why.contains(says)} $now $before ${read("${h.top}/bin/web/app.wasm").trim()} ${there("${h.top}/bin/toron.new")}" == "$says true $was  this false"
     }
 } }

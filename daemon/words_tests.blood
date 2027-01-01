@@ -68,9 +68,9 @@ test "clocks are found by the name of a place, and no other path" { provide { st
 test "a job's file is left behind once it is old and nobody holds it" { provide { std.sys.Host } {
     let dir = ran("/", ["mktemp", "-d", "/tmp/toron-jobs-XXXXXX"], 10)?
     defer { let _ = try std.sys.Fs.remove_tree(dir.clone()) }
-    for (name, ago, left) in [("new", "now", false), ("old", "1 minute ago", true), ("held", "1 minute ago", false)] {
+    for (name, ago, left) in [("new", "", false), ("old", "202001010000", true), ("held", "202001010000", false)] {
         let file = "$dir/$name"
-        let _ = ran(dir.clone(), ["touch", "-d", ago.clone(), file.clone()], 10)?
+        let _ = ran(dir.clone(), if ago == "" { ["touch", file.clone()] } else { ["touch", "-t", ago.clone(), file.clone()] }, 10)?
         if name == "held" {
             let fd = std.sys.Fs.open("$file.work", .ReadWriteCreate)?
             defer std.sys.Fs.close_quiet(move fd)
