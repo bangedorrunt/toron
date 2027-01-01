@@ -9,9 +9,9 @@ test "the made-up claude line keeps only its windows and drops the key, mail, wo
     let .Some(got) = claude_answer(line, 1_784_325_600_000) else { assert false }
     assert got.harness == "claude" && got.status == "ok" && got.windows.len() == 3
     assert got.windows[0].name == "Session" && got.windows[0].used == 54
-    assert got.windows[0].resets_at == core.epoch_seconds(2026, 7, 18, 14, 39, 0) * 1000
+    assert got.windows[0].resets_at == 1_784_385_540_000
     assert got.windows[1].name == "Weekly" && got.windows[1].used == 18
-    assert got.windows[1].resets_at == core.epoch_seconds(2026, 7, 24, 8, 59, 0) * 1000
+    assert got.windows[1].resets_at == 1_784_883_540_000
     assert got.windows[2].name == "Fable" && got.windows[2].used == 73
     let said = "${std.json.encode(got)} ${[core.window_words(w, got.at, got.at, false) for w in got.windows]}"
     assert !said.contains("sk-demo") && !said.contains("example.com") && !said.contains("@") && !said.contains("http")
@@ -33,9 +33,9 @@ test "monthly spend comes from the spend objects, the extra_usage fallback, or a
     let offset = "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"response\":{\"rate_limits_available\":true,\"rate_limits\":{\"five_hour\":{\"utilization\":2,\"resets_at\":\"2026-12-30T10:00:00.123456+00:00\"}}}}}"
     let .Some(frac) = claude_answer(offset, 1_797_752_400_000) else { assert false }
     assert frac.windows.len() == 1 && frac.windows[0].used == 2
-    assert frac.windows[0].resets_at == core.epoch_seconds(2026, 12, 30, 10, 0, 0) * 1000 + 123
+    assert frac.windows[0].resets_at == 1_798_624_800_123
     // Z, +00:00, +05:30, -05:00 and no zone all name the same moment.
-    let base = core.epoch_seconds(2026, 12, 30, 10, 0, 0) * 1000 + 123
+    let base = 1_798_624_800_123
     for stamp in ["2026-12-30T10:00:00.123456Z", "2026-12-30T10:00:00.123456+00:00", "2026-12-30T15:30:00.123456+05:30", "2026-12-30T05:00:00.123456-05:00", "2026-12-30T10:00:00.123456"] {
         let line = "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"response\":{\"rate_limits_available\":true,\"rate_limits\":{\"five_hour\":{\"utilization\":2,\"resets_at\":\"$stamp\"}}}}}"
         let .Some(one) = claude_answer(line, 1_797_752_400_000) else { assert false }
