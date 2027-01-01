@@ -201,7 +201,7 @@ test "what toron did and what it turned away is written down, for the app and fo
     assert health.log.contains("a page broke: it ended")
 } }
 
-test "a play that is killed takes its rex, programs and folder with it" { provide { std.sys.Host } {
+test "a dead play's rex, programs and folder go when the next play starts" { provide { std.sys.Host } {
     let h = House.new()?
     h.terminal("rex")
     let bo = h.join("bo")?
@@ -211,18 +211,23 @@ test "a play that is killed takes its rex, programs and folder with it" { provid
     for _ in 0..100u64 { rex = h.rex(); if rex != 0 { break }; rest(50) }
     assert rex > 1 && !procs(h.top).is_empty()
     slay(h.pid())
-    assert until(15_000, { =>
-        h.rex() == 0 && procs(h.top).is_empty() && !there(h.top)
-    })
+    let next = House.bare(toron()?)?
+    defer next.end()
+    assert h.rex() == 0 && procs(h.top).is_empty() && !there(h.top)
 } }
 
-test "cleaning a play leaves a stranger whose command only mentions its folder" { provide { std.sys.Host } {
-    let h = House.bare(toron()?)?
-    let cmd = std.sys.argv_command(["sh", "-c", "exec sleep 30 # ${h.top}"])
+test "a stranger whose pid stands in a dead play's rex.pid lives on" { provide { std.sys.Host } {
+    let bin = toron()?
+    let h = House.bare(bin.clone())?
+    let _ = try std.sys.Fs.write_atomic("${h.top}/pid", std.bytes.of_str("99999999\n"))
+    let cmd = std.sys.argv_command(["sh", "-c", "sleep 30; : \"$1\"", "sh", h.top.clone()])
     let child = std.sys.spawn_io(cmd, .{ stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true })?
     let pid = std.sys.IoChild.pid(child).to_u64()
-    assert !procs(h.top).contains(pid)
-    clean(h.top)
-    assert (try std.sys.Process.kill(pid, 0)) is .Ok(_)
+    let _ = try std.sys.Fs.write_atomic("${h.top}/rex.pid", std.bytes.of_str("$pid\n"))
+    let next = House.bare(bin) catch { _ => { let _ = std.sys.IoChild.abort(move child); return } }
+    defer next.end()
+    let seen = runs("/", [], ["sh", "-c", "ps -p $1 -o command=", "sh", "$pid"]).said
+    let alive = seen.contains("sleep 30")
     let _ = std.sys.IoChild.abort(move child)
+    if !alive { fail broken("STRANGER pid=$pid seen=$seen ") }
 } }

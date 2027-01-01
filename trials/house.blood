@@ -118,7 +118,6 @@ pub fn House.back(h: House, ms: i64, from: str = "") -> Ended needs { std.sys.St
     rest(ms)
     let argv: Vec<str> = ["sh", "-c", "toron serve --port ${h.port} --panes ${h.panes} </dev/null >/dev/null 2>\"${h.top}/up\" & echo $$! > \"${h.top}/pid\""]
     let out = runs(if from == "" { h.repo } else { from }, h.vars, argv)
-    let _ = watch(h.top)
     out
 }
 pub fn House.pid(h: House) -> u64 needs { std.sys.Fs } { std.text.parse_u64(read("${h.top}/pid").trim()) ?? 0 }
@@ -285,7 +284,14 @@ pub fn House.shift(h: House, p: Pane, name: str) needs { std.sys.Process } {
 }
 /// Somebody ends the terminal `kind`: its first session, or all of it, kindly or not.
 /// The process of the Rex that is here; 0 for none.
-pub fn House.rex(h: House) -> u64 needs { std.sys.Process } { number_after(h.run(["rex", "server", "status", "--json", "--autostart=false"]).said, "\"pid\": ") ?? 0 }
+pub fn House.rex(h: House) -> u64 needs { std.sys.Fs, std.sys.Process } {
+    let pid = number_after(h.run(["rex", "server", "status", "--json", "--autostart=false"]).said, "\"pid\": ") ?? 0u64
+    if pid > 1 {
+        let at = "${h.repo}/.toron/seats/duet"
+        let _ = try std.sys.Fs.write_atomic("${h.top}/rex.pid", std.bytes.of_str("$pid\n"))
+    }
+    pid
+}
 pub fn House.quit(h: House, kind: str, how: u64) needs { std.sys.Host } {
     match kind {
         "rex" => {
@@ -332,26 +338,38 @@ pub fn House.whose(h: House, name: str) -> str needs { std.sys.Fs } {
     best.trim()
 }
 
-/// The pids a play wrote down as its own, and every descendant of theirs.
-/// Nothing that merely mentions the folder in its words is ever included.
+/// The processes of a play that is gone: pids it wrote down in `pid` or `rex.pid` that are
+/// really its own (its toron, or its Rex with that play's HOME), and every descendant of theirs.
+/// A number reused by another program, or a stranger that only mentions the folder, is never touched.
 pub fn procs(top: str) -> Vec<u64> needs { std.sys.Fs, std.sys.Process } {
-    let seeds: Vec<u64> = []
-    for name in ["pid", "rex.pid", "guard.pid"] {
+    let written: Vec<u64> = []
+    for name in ["pid", "rex.pid"] {
         for line in read("$top/$name").split("\n") {
             let p = (try { std.text.parse_u64(line.trim())? }).ok() ?? continue
-            if !seeds.contains(p) { seeds.push(p) }
+            if !written.contains(p) { written.push(p) }
         }
     }
-    let all: Vec<(u64, u64)> = []
+    let all: Vec<(u64, u64, str)> = []
     for l in runs("/", [], ["ps", "-Awwo", "pid=,ppid=,command="]).said.split("\n") {
         let line = l.trim()
         let i = std.text.find(line, " ") ?? continue
-        let j = std.text.find(line[i + 1..], " ") ?? continue
         let p = std.text.parse_u64(line[..i]) ?? continue
-        let pp = std.text.parse_u64(line[i + 1..i + 1 + j]) ?? 0u64
-        all.push((p, pp))
+        let rest = line[i + 1..].trim()
+        let j = std.text.find(rest, " ") ?? continue
+        let pp = std.text.parse_u64(rest[..j]) ?? 0u64
+        all.push((p, pp, rest[j + 1..].trim().clone()))
     }
-    let out = seeds.clone()
+    let out: Vec<u64> = []
+    for p in written {
+        let own = all.any({ x =>
+            x.0 == p && (
+                x.2.trim().starts_with("$top/bin/toron")
+                || (x.2.trim().starts_with("rex server run") && (runs("/", [], ["sh", "-c", "if [ -r /proc/$$1/environ ]; then tr '\\0' '\\n' < /proc/$$1/environ; else ps eww -p $$1 2>/dev/null; fi", "sh", "${p}"]).said.contains("HOME=$top/home")))
+                || (x.2.trim().starts_with("sh -c") && x.2.contains("toron serve --port") && x.2.contains("$top/up"))
+            )
+        })
+        if own { out.push(p) }
+    }
     let grew = true
     while grew {
         grew = false
@@ -368,31 +386,22 @@ priv fn own_folder(top: str) -> bool {
     top.starts_with("/tmp/toron-trial-") || top.starts_with("/private/tmp/toron-trial-")
 }
 
-/// Ends what this play started itself (by its own recorded pids) and takes its folder away.
+/// Ends what the play wrote down as its own and takes its folder away.
 pub fn clean(top: str) needs { std.sys.Host } {
     if !own_folder(top) { return }
     for p in procs(top) { slay(p) }
     let _ = runs("/", [], ["rm", "-r", "-f", "--", top.clone()])
 }
 
-/// A next play clears what a dead play wrote down as its own.
+/// A next play clears what belongs to plays whose own process is gone.
 pub fn sweep() needs { std.sys.Host } {
     let dirs = runs("/", [], ["sh", "-c", "for d in /tmp/toron-trial-* /private/tmp/toron-trial-*; do [ -d \"$$d\" ] && echo \"$$d\"; done"]).said
     for d in dirs.split("\n") {
         let top = d.trim()
         if !own_folder(top) { continue }
         let pid = std.text.parse_u64(read("$top/pid").trim()) ?? 0u64
-        if pid > 1 && (try std.sys.Process.kill(pid, 0)) is .Ok(_) { continue }
+        if pid > 1 && procs(top).contains(pid) { continue }
         clean(top)
     }
 }
 
-/// Starts a watcher tied to the play's main process: when it dies without House.end,
-/// the play ends what it started itself and takes its folder away.
-pub fn watch(top: str) needs { std.sys.Stdio, std.sys.Fs, std.sys.Process } {
-    if !own_folder(top) { return }
-    let script = "#!/bin/sh\ntop=\"$$1\"\necho $$$$ > \"$$top/guard.pid\"\nfor i in 1 2 3 4 5 6 7 8 9 10; do [ -s \"$$top/pid\" ] && break; sleep 0.2; done\npid=\"$$(cat \"$$top/pid\" 2>/dev/null)\"\nwhile [ -n \"$$pid\" ] && kill -0 \"$$pid\" 2>/dev/null; do sleep 0.2; done\nseeds=\"$$(cat \"$$top/pid\" \"$$top/rex.pid\" \"$$top/guard.pid\" 2>/dev/null | tr ' \\n' ' ')\"\nps -Awwo pid=,ppid= > \"$$top/.ps\"\nfor p in $$(awk -v s=\"$$seeds\" 'BEGIN { n=split(s,a,\" \"); for(i=1;i<=n;i++) if(a[i]!=\"\") own[a[i]]=1 } { p[NR]=$$1; pp[NR]=$$2 } END { c=1; while(c) { c=0; for(i=1;i<=NR;i++) if(!(p[i] in own) && (pp[i] in own)) { own[p[i]]=1; c=1 } }; for(k in own) print k }' \"$$top/.ps\"); do kill -9 \"$$p\" 2>/dev/null; done\nrm -rf -- \"$$top\"\n"
-    let _: Option<()> = try { write("$top/.guard", script)? }
-    let _ = runs("/", [], ["chmod", "755", "$top/.guard"])
-    let _ = runs("/", [], ["sh", "-c", "if command -v setsid >/dev/null; then setsid nohup \"$1/.guard\" \"$1\" </dev/null >/dev/null 2>&1 & else set -m; nohup \"$1/.guard\" \"$1\" </dev/null >/dev/null 2>&1 & fi", "sh", top.clone()])
-}
