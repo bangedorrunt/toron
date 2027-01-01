@@ -1745,3 +1745,19 @@ test "a colon skill asks for files, keeps one space, and waits when the answer i
     m.pending_skill = .None
 }
 
+
+test "Enter in the model search takes the row at the top, which is a starred one where there is one" {
+    let m = started()?
+    m.hubs[0].lists = []
+    m.on(.Go(.Fresh { room: "1" }))
+    m.reply(m.out[m.out.len() - 1].id, true, std.json.encode(core.Done.Here { name: "studio", harnesses: ["claude"], panes: ["rex"], github: true }))
+    let slot = Slot.Form("model")
+    m.on(.Runs(slot.clone()))
+    let asks = m.out.clone()
+    for o in asks { if (o.body ?? "").contains("Models") { m.reply(o.id, true, std.json.encode(core.Done.Models { models: [core.Model { id: "opus", name: "Opus 9" }, core.Model { id: "haiku", name: "Haiku 9" }] })) } }
+    m.marked([("set/claude/star", "=haiku")])
+    assert m.says("Starred")
+    m.on(.Sift("9"))
+    let .Some(field) = stands_there(view(m), { e => e.attr("aria-label") == .Some("Search models".clone()) }) else { std.test.fail_msg("no search field"); return }
+    assert field.on.any({ o => o.0 == "Enter" && o.1 is .Took { on, .. } && on == "claude:haiku" })
+}
