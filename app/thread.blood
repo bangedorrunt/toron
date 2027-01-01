@@ -42,6 +42,22 @@ fn thread_page(m: Model, r: Room, first: u64) -> Vec<Node> {
     ]
 }
 
+/// A shortened memory, as far as the harness told it: a number it did not give is nought, and a failed one has none.
+fn compaction(s: core.Said) -> Node {
+    let (mark, label, more) = if s.bad {
+        let why = s.text.trim()
+        ("circle-x", "Compaction failed", if why == "" { "" } else { "· $why" })
+    } else {
+        ("brain", "Context compacted", match (s.read, s.wrote) {
+            (0, 0) => "",
+            (before, 0) => "(${tokens(before)} tokens before)",
+            (0, after) => "(${tokens(after)} tokens after)",
+            (before, after) => "(${tokens(before)} → ${tokens(after)} tokens)",
+        })
+    }
+    el("div", "who msg", [icon(mark), words("span", "", label), words("span", "small mute", more)]).keyed("compact${s.id}")
+}
+
 /// All that is said in it, in the order of time.
 fn Model.said_rows(m: Model, r: Room, t: Vec<u64>) -> Vec<Node> {
     let bits: Vec<Bit> = []
@@ -53,8 +69,7 @@ fn Model.said_rows(m: Model, r: Room, t: Vec<u64>) -> Vec<Node> {
         for i in 0..s.acts.len() {
             let x = s.acts[i]
             if x.said.name != "compact" || !t.contains(x.root) || x.said.at < r.times.raised[x.root] { continue }
-            let why = if x.said.bad && x.said.text.trim() != "" { " · ${x.said.text.trim()}" } else { "" }
-            bits.push(Bit { at: x.said.at, node: el("div", "who msg", [icon("brain"), words("span", "", "Context compacted"), words("span", "small mute", "(${tokens(x.said.read)} → ${tokens(x.said.wrote)} tokens)$why")]).keyed("compact${x.said.id}") })
+            bits.push(Bit { at: x.said.at, node: compaction(x.said) })
         }
     }
     let rows: Vec<Node> = []
