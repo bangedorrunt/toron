@@ -123,7 +123,6 @@ pub fn limits_trouble(status: str) -> str {
     }
 }
 
-/// A duration in hours and minutes, or minutes when under an hour.
 /// Seconds since the epoch for a calendar date and time in UTC.
 pub fn epoch_seconds(year: i64, month: i64, day: i64, hour: i64, min: i64, sec: i64) -> i64 {
     let y = year - 1
@@ -131,10 +130,11 @@ pub fn epoch_seconds(year: i64, month: i64, day: i64, hour: i64, min: i64, sec: 
     let exact = 0i64
     for m in 1..month { exact += lengths[(m - 1).to_u64()] }
     let leap = if month > 2 && year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) { 1 } else { 0 }
-    let total = y * 365 + y / 4 - y / 100 + y / 400 + exact + leap + day - 1
+    let total = y * 365 + y / 4 - y / 100 + y / 400 + exact + leap + day - 1 - 719_162 // From year 1 to 1970.
     total * 86_400 + hour * 3_600 + min * 60 + sec
 }
 
+/// A duration in hours and minutes, or minutes when under an hour.
 pub fn limit_duration(ms: i64) -> str {
     let mins = std.num.max(0i64, ms) / 60_000
     let days = mins / 1_440

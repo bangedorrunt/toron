@@ -82,3 +82,17 @@ test "a reading stands for a day to the millisecond, and the next one of the sam
     b = book_put(mut b, SubLimits { harness: "claude", at: 3, windows: [] })
     assert b.by.len() == 2 && book_of(b, "claude").map({ move x => x.at }) == .Some(3) && book_of(b, "claude/work").map({ move x => x.at }) == .Some(2)
 }
+
+/// std writes the date, `epoch_seconds` reads it back: every day from 1970 to 2100, at its first second, its last and one between.
+test "a written date read back is the second it was written from, month ends and leap days among them" {
+    let leaps = 0u64
+    for day in 0..48_000i64 {
+        for s in [day * 86_400, day * 86_400 + day * 7_919 % 86_400, day * 86_400 + 86_399] {
+            let said = std.time.format_rfc3339(std.time.Timestamp { ns: s * 1_000_000_000 })
+            let n = [std.text.parse_i64(x) ?? -1 for x in said.replace("T", "-").replace(":", "-").replace("Z", "").split("-")]
+            assert if epoch_seconds(n[0], n[1], n[2], n[3], n[4], n[5]) == s { "" } else { "$said is not $s" } == ""
+        }
+        if std.time.format_rfc3339(std.time.Timestamp { ns: day * 86_400_000_000_000 }).contains("-02-29T") { leaps += 1 }
+    }
+    assert leaps == 32
+}
