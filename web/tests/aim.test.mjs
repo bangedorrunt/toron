@@ -5,7 +5,7 @@ import fs from 'node:fs'
 const src = fs.readFileSync(new URL('../touch.js', import.meta.url), 'utf8')
 
 function scene() {
-  let listeners = {}, globals = {}
+  let listeners = {}, globals = {}, above = 0
   const calls = []
   const chat = {
     _top: 880, clientHeight: 320, scrollHeight: 1200,
@@ -15,7 +15,11 @@ function scene() {
     dataset: {},
     closest: () => null,
   }
-  const button = { closest: sel => sel.includes('button') ? button : null }
+  const button = {
+    isConnected: true,
+    closest: sel => sel.includes('button') ? button : null,
+    getBoundingClientRect: () => ({ top: 500 + above - (chat.scrollTop - 880) }),
+  }
   const root = {
     dataset: {}, style: {}, children: [],
     querySelector: sel => sel === '.chat' ? chat : null,
@@ -40,30 +44,51 @@ function scene() {
   const global = type => { for (const fn of globals[type] ?? []) fn({}) }
   const frame = (change = () => {}) => { const after = app.before(); change(); app.drawn(); after() }
   const end = () => chat.scrollHeight - chat.clientHeight
+  const grow = n => { chat.scrollHeight += n; above += n }
+  const grow_below = n => { chat.scrollHeight += n }
   const done = () => { for (const k in prev) globalThis[k] = prev[k] }
-  return { chat, app, button, send, fire, global, frame, end, calls, done }
+  return { chat, app, button, send, fire, global, frame, end, grow, grow_below, calls, done }
 }
 
-test('two lines within one slide are both followed, and a resting hand keeps the button still', () => {
+test('what lies under a resting hand does not move, while lines above it are drawn', () => {
+  const s = scene()
+  try {
+    s.frame()
+    s.send('pointermove')
+    assert.equal(s.button.getBoundingClientRect().top, 500)
+    // Ten lines above the button: each adds its height to scrollTop, so the button stays still.
+    for (let i = 1; i <= 10; i++) {
+      s.frame(() => { s.grow(93) })
+      assert.equal(s.button.getBoundingClientRect().top, 500, 'the button stays under the hand')
+      assert.equal(s.chat.scrollTop, s.end(), 'scrollTop moved by just the height of the line above it')
+      assert.ok(!s.calls.some(c => c.behavior === 'smooth'), 'no smooth follow under the hand')
+    }
+    // A growth below the button moves no line above it, so nothing is scrolled.
+    const before = s.chat.scrollTop
+    const top = s.app.aim_before()
+    s.grow_below(93)
+    s.app.aim_after(top)
+    assert.equal(s.chat.scrollTop, before, 'a line below the button gives nothing')
+    // When the hand leaves, whoever follows is taken to the end smoothly.
+    s.global('pointerup')
+    assert.ok(s.calls.some(c => c.behavior === 'smooth' && c.top === s.chat.scrollHeight), 'following resumes smoothly')
+  } finally { s.done() }
+})
+
+test('a resting hand stops a slide where it is, without jumping to the end', () => {
   const s = scene()
   try {
     s.frame()
     globalThis.performance = { now: () => 20_000 }
-    // The first line starts a smooth slide; the second arrives before it has arrived.
     s.frame(() => { s.chat.scrollHeight += 93 })
-    s.frame(() => { s.chat.scrollHeight += 93 })
-    assert.ok(s.calls.some(c => c.behavior === 'smooth' && c.top === 1293))
-    assert.ok(s.calls.some(c => c.behavior === 'smooth' && c.top === 1386), 'the second line is followed too')
-    // A resting hand on a button is followed in the same frame, even if the smooth slide lagged.
+    assert.ok(s.calls.some(c => c.behavior === 'smooth'))
+    assert.equal(s.chat.scrollTop, 880, 'the smooth slide has not arrived yet')
+    const calls = s.calls.length
     s.send('pointermove')
-    const rect = () => 500 + (s.end() - 880) - (s.chat.scrollTop - 880)
-    assert.equal(s.chat.scrollTop, s.end())
-    for (let i = 1; i <= 10; i++) {
-      s.frame(() => { s.chat.scrollHeight += 93 })
-      assert.equal(s.chat.scrollTop, s.end(), 'at the end, scrollTop keeps up in the same frame')
-      assert.equal(rect(), 500, 'the button stays under the hand')
-      assert.ok(!s.calls.length || s.calls.slice(-1)[0].top <= s.chat.scrollHeight, 'scrollTop was set directly under the hand')
-    }
+    assert.equal(s.chat.scrollTop, 880, 'the slide stopped where it was, not at the end')
+    assert.ok(s.calls.slice(calls).some(c => c.behavior === 'instant'), 'the smooth slide was cancelled at once')
+    s.frame(() => { s.grow(93) })
+    assert.equal(s.button.getBoundingClientRect().top, 500, 'the button still stays still')
   } finally { s.done() }
 })
 
@@ -73,8 +98,6 @@ test('a hand scrolling up during a slide stops following until it reaches the en
     s.frame()
     globalThis.performance = { now: () => 20_000 }
     s.frame(() => { s.chat.scrollHeight += 93 })
-    assert.ok(s.calls.some(c => c.behavior === 'smooth'))
-    // Twenty pixels up during the slide: the slide is released and later lines do not pull.
     s.chat.dataset.top = String(s.end())
     s.chat.scrollTop = s.end() - 20
     s.fire('scroll')
@@ -82,11 +105,6 @@ test('a hand scrolling up during a slide stops following until it reaches the en
     s.frame(() => { s.chat.scrollHeight += 93 })
     assert.equal(s.calls.length, calls, 'later lines do not pull')
     assert.equal(s.chat.scrollTop, held)
-    // Coming onto a button while not following moves nothing.
-    s.send('pointermove')
-    assert.equal(s.chat.scrollTop, held)
-    // Reaching the end by hand arms following again.
-    s.global('pointerup')
     s.chat.scrollTop = s.end()
     s.fire('scroll')
     s.frame(() => { s.chat.scrollHeight += 93 })

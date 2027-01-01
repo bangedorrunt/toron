@@ -37,10 +37,17 @@ export function moves(root, app) {
   let following = true // Whether the thread follows its live end; only a hand scrolling away lets go.
   const at_end = n => Math.abs(n.scrollTop - (n.scrollHeight - n.clientHeight)) <= 8
   app.follow = () => { following = true }
+  let aim_el = null // The button under a resting hand, which must not move on the screen.
+  app.aim_before = () => aiming && aim_el?.isConnected ? aim_el.getBoundingClientRect().top : null
+  app.aim_after = top => {
+    if (top === null || !aiming || !aim_el?.isConnected) return
+    const d = aim_el.getBoundingClientRect().top - top
+    if (d) { const chat = $('.chat'); if (chat) chat.scrollTop += d }
+  }
   app.before = () => {
     const rows = new Map([...$$('.swipe')].map(n => [n, n.getBoundingClientRect().top]))
     const comp = $('.page .comp')?.getBoundingClientRect()
-    const chat = $('.chat'), high = chat?.scrollHeight
+    const chat = $('.chat'), high = chat?.scrollHeight, aim_top = app.aim_before()
     const veil = $('.veil'), at = document.activeElement
     return () => {
       for (const [n, top] of rows) { if (!n.isConnected) continue; const d = top - n.getBoundingClientRect().top; if (d) glide(n, `translateY(${d}px)`) }
@@ -51,12 +58,12 @@ export function moves(root, app) {
       if (now && now !== chat && app.back?.(now)) { following = at_end(now) }
       else if (now && now !== chat && root.dataset.land === 'mine') { const say = [...now.querySelectorAll('.say')].pop(); if (say) now.scrollTop = say.offsetTop - 80 }
       else if (now && now !== chat) now.scrollTop = now.scrollHeight
-      // One who follows the end goes along with what comes. With a hand resting on a button,
-      // new words are followed in this same frame so the button does not slip away under the finger.
-      else if (now && following && now.scrollHeight !== high) {
-        if (aiming) now.scrollTop = now.scrollHeight
-        else now.scrollTo({ top: now.scrollHeight, behavior: performance.now() - came > 1500 && !move.calm() ? 'smooth' : 'auto' })
+      // One who follows the end goes along with what comes. What lies under a resting hand
+      // does not move: the shift after this draw cancels just the lines put above that button.
+      else if (now && !aiming && following && now.scrollHeight !== high) {
+        now.scrollTo({ top: now.scrollHeight, behavior: performance.now() - came > 1500 && !move.calm() ? 'smooth' : 'auto' })
       }
+      app.aim_after(aim_top)
       const over = $('.veil')
       if (over && !veil) { field = at; if (!move.keys()) at?.blur?.() }
       for (const kid of root.children) kid.inert = !!over && kid !== over
@@ -281,13 +288,17 @@ export function moves(root, app) {
   // ---- drag: pages go back to the right, sheets go down, a thread slides aside to show what can be
   // done with it. Each can be caught while it still moves, and speed counts as much as distance.
   let drag = null, moved = false, stays = 0, held = false, aiming = false
-  // When a hand comes onto a button while following, a slide under way ends at its goal at once.
+  // A slide under way stops where it is when a hand comes onto a button, and follows again when it leaves.
   root.addEventListener('pointermove', ev => {
-    const over = !!ev.target.closest?.('button'), chat = $('.chat')
-    if (over && !aiming && chat && following && !at_end(chat)) chat.scrollTop = chat.scrollHeight
-    aiming = over
+    const button = ev.target.closest?.('button') ?? null, chat = $('.chat')
+    if (button && !aiming && chat) chat.scrollTo({ top: chat.scrollTop, behavior: 'instant' })
+    if (!button && aiming) unaim()
+    aiming = !!button; aim_el = button
   }, { passive: true })
-  const unaim = () => { aiming = false }
+  const unaim = () => {
+    if (aiming && following) { const chat = $('.chat'); if (chat) chat.scrollTo({ top: chat.scrollHeight, behavior: move.calm() ? 'auto' : 'smooth' }) }
+    aiming = false; aim_el = null
+  }
   for (const e of ['pointerup', 'pointercancel', 'blur']) addEventListener(e, unaim)
   root.addEventListener('touchmove', ev => { if (held && ev.cancelable) ev.preventDefault() }, { passive: false })
   const shift = el => (getComputedStyle(el).translate || '0').split(' ').map(parseFloat).map(n => n || 0)
