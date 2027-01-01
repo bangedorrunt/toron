@@ -47,6 +47,10 @@ test('the join puts the few hooks into its own copy of app.js and fails loudly o
 test('the joined app.js starts in a browser and swaps once', async () => {
   const wasm = fs.readFileSync(new URL('../app.wasm', import.meta.url))
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'toron-dev-start-'))
+  // Everything the page starts is held here and let go at the end, or its follower of the feed keeps node waiting.
+  const timers = [], open = [], realTimeout = globalThis.setTimeout, realClear = globalThis.clearTimeout
+  let over = false
+  const stays = signal => new Promise(done => { const end = () => done({ done: true }); open.push(end); signal?.addEventListener('abort', end) })
   try {
     execFileSync(process.execPath, ['tools/dev.js', 'web/app.js', 'tools/dev-swap.js', `${tmp}/app.js`], { cwd: new URL('../../', import.meta.url).pathname })
     const joined = fs.readFileSync(`${tmp}/app.js`, 'utf8').replace(/^import .*$/gm, '').replace(/^export /gm, '')
@@ -70,14 +74,13 @@ test('the joined app.js starts in a browser and swaps once', async () => {
     const doc = Object.assign(node(), { body: null, activeElement: null, hidden: false, title: '' })
     doc.body = Object.assign(node(), { dataset: {} })
     const store = {}
-    const realTimeout = globalThis.setTimeout
     Object.assign(globalThis, {
       ICONS: {}, move: { left() {}, calm: () => true }, moves: () => {}, reads: () => {}, edge: () => {}, edits: () => {}, writes: () => {},
       laid: () => [], says: () => {}, likes: () => {}, had: () => {}, keeps: () => {}, document: doc,
-      addEventListener() {}, requestAnimationFrame: () => 0, setInterval: () => 0, setTimeout: realTimeout, clearTimeout() {},
+      addEventListener() {}, requestAnimationFrame: () => 0, setInterval: () => 0, setTimeout: (f, ms) => { if (over) return 0; const t = realTimeout(f, ms); timers.push(t); return t }, clearTimeout: realClear,
       location: { pathname: '/', href: 'http://localhost/', hostname: 'localhost', hash: '' },
       history: { replaceState() {} }, localStorage: { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = String(v) }, removeItem: k => { delete store[k] } },
-      fetch: async () => ({ ok: true, status: 200, arrayBuffer: async () => wasm, text: async () => '', json: async () => ({}), headers: { get: () => null }, body: { pipeThrough: () => ({ getReader: () => ({ read: async () => ({ done: true }) }) }) } }),
+      fetch: async (_, { signal } = {}) => ({ ok: true, status: 200, arrayBuffer: async () => wasm, text: async () => '', json: async () => ({}), headers: { get: () => null }, body: { pipeThrough: () => ({ getReader: () => ({ read: () => stays(signal) }) }) } }),
     })
     Object.defineProperty(globalThis, 'navigator', { value: { platform: '' }, configurable: true })
     doc.createElement = tag => Object.assign(node(), { tagName: tag.toUpperCase() })
@@ -89,5 +92,8 @@ test('the joined app.js starts in a browser and swaps once', async () => {
     await globalThis.toronSwap(wasm)
     assert.equal(typeof globalThis.toronSwap, 'function', 'the new page is live')
     assert.equal(doc.querySelector('.off-line').textContent, '', 'the swap did not fail')
-  } finally { fs.rmSync(tmp, { recursive: true, force: true }); delete globalThis.toronSwap }
+  } finally {
+    over = true; timers.forEach(realClear); for (const end of open) end()
+    fs.rmSync(tmp, { recursive: true, force: true }); delete globalThis.toronSwap
+  }
 })
