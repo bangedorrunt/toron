@@ -36,6 +36,12 @@ priv fn stands_finder(side: str, words: str, top: str, y: i64) -> str {
     "'$side' && document.querySelector('.comp textarea').value === ${std.json.encode(words)} && document.activeElement === document.querySelector('.veil input') && document.querySelector('.veil input').value === 'lim' && document.querySelector('.veil input').selectionStart === 2 && document.querySelector('.veil input').selectionEnd === 2 && (() => { const got = $TOP.split('|'); return got[0] === ${std.json.encode(top)} && Math.abs((Number(got[1]) ?? 0) - $y) <= 2 })()"
 }
 
+/// Print what stood on this side, not only what was wanted.
+priv fn reading(b: seen.Browser) -> str needs { std.sys.Stdio, std.sys.Net } fails { seen.Broken } {
+    b.js("const c = document.querySelector('.chat'), m = $TOP.split('|'); return [m[0], m[1], Math.round(c?.scrollTop ?? -1), Math.round(c?.scrollHeight ?? -1), Math.round(c?.clientHeight ?? -1)].join('|')")?
+}
+priv fn report(side: str, got: str) needs { std.sys.Stdio, std.sys.Net } { std.sys.Stdio.eprintln("$side $got") }
+
 test "a new build of the page takes over without losing your place or the feed" { provide { std.sys.Host } {
     let s = scene()?
     defer s.end()
@@ -62,11 +68,13 @@ test "a new build of the page takes over without losing your place or the feed" 
     s.b.types("hello world")?
     let _ = s.b.js("$field.setSelectionRange(5, 5); $WHEEL")?
     let first = s.b.js("return $TOP")?.split("|")
+    report("BEFORE 1", reading(s.b)?)
     let before1 = stands("before", "hello world", 5, none, first[0], std.text.parse_i64(first[1]) ?? 0)
     s.b.waits(before1)?
     let _ = s.b.js("await window.toronSwap(await (await fetch('app.wasm', { cache: 'no-store' })).arrayBuffer())")?
     let after1 = stands("after", "hello world", 5, none, first[0], std.text.parse_i64(first[1]) ?? 0)
     s.b.waits(after1)?
+    report("AFTER 1", reading(s.b)?)
     s.b.types(" there")?
     s.b.waits("'after' && $field.value === 'hello there world'")?
     let _ = s.h.now_at().call("/said", .Some(std.json.encode(core.Said { at: trials.now(), id: "m2", kind: "more", text: "During the swap" })), key)?
@@ -79,6 +87,7 @@ test "a new build of the page takes over without losing your place or the feed" 
     s.b.waits("document.querySelector('.veil input')")?
     let _ = s.b.js("const q = document.querySelector('.veil input'); q.value = 'lim'; q.dispatchEvent(new InputEvent('input', { bubbles: true, data: 'lim' })); q.focus({ preventScroll: true }); q.setSelectionRange(2, 2); $WHEEL")?
     let second = s.b.js("return $TOP")?.split("|")
+    report("BEFORE 2", reading(s.b)?)
     let before2 = stands_finder("before", "second draft", second[0], std.text.parse_i64(second[1]) ?? 0)
     s.b.waits(before2)?
     let _ = s.h.now_at().call("/said", .Some(std.json.encode(core.Said { at: trials.now(), id: "m3", kind: "more", text: "After the swap" })), key)?
@@ -86,6 +95,7 @@ test "a new build of the page takes over without losing your place or the feed" 
     let _ = s.b.js("await window.toronSwap(await (await fetch('app.wasm', { cache: 'no-store' })).arrayBuffer())")?
     let after2 = stands_finder("after", "second draft", second[0], std.text.parse_i64(second[1]) ?? 0)
     s.b.waits(after2)?
+    report("AFTER 2", reading(s.b)?)
     s.b.waits("'after' && document.querySelector('.chat')?.innerText.includes('After the swap')")?
     s.b.types("a")?
     s.b.waits("'after' && document.querySelector('.veil input')?.value === 'liam'")?

@@ -20,7 +20,7 @@ const { open, swap, set: setLive, record, give, put, places, watch, realAsk, get
 )()
 
 const node = () => ({
-  nodeType: 1, childNodes: [], parentNode: null, dataset: {}, style: {}, className: '', attrs: {}, tagName: 'DIV',
+  nodeType: 1, childNodes: [], parentNode: null, dataset: {}, style: {}, className: '', attrs: {}, tagName: 'DIV', scrollHeight: 0, clientHeight: 0,
   classList: { contains: () => false, add() {}, remove() {}, toggle: () => false },
   matches: () => false, getAttribute(k) { return this.attrs[k] ?? null }, setAttribute(k, v) { this.attrs[k] = v }, removeAttribute(k) { delete this.attrs[k] },
   append(...xs) { for (const x of xs) { x.parentNode = this; this.childNodes.push(x) } },
@@ -28,17 +28,17 @@ const node = () => ({
   insertBefore(x, at) { x.parentNode = this; const i = at ? this.childNodes.indexOf(at) : this.childNodes.length; this.childNodes.splice(i < 0 ? this.childNodes.length : i, 0, x) },
   replaceWith(...xs) { if (this.parentNode) { const i = this.parentNode.childNodes.indexOf(this); this.parentNode.childNodes.splice(i, 1, ...xs); for (const x of xs) x.parentNode = this.parentNode } },
   remove() { if (this.parentNode) this.parentNode.childNodes.splice(this.parentNode.childNodes.indexOf(this), 1) },
-  listeners: {}, addEventListener(k, f) { (this.listeners[k] ??= []).push(f) },
+  listeners: {}, addEventListener(k, f) { (this.listeners[k] ??= []).push(f) }, dispatchEvent() { return true },
   contains(n) { for (let c = n; c; c = c.parentNode) if (c === this) return true; return false },
   matches(sel) { return sel === 'textarea, input' && ['TEXTAREA', 'INPUT'].includes(this.tagName) },
   focus() { document.activeElement = this }, setSelectionRange(s, e) { this.selectionStart = s; this.selectionEnd = e },
   querySelector(sel) {
     const all = [...document.body.childNodes, ...this.childNodes].flatMap(n => [n, ...(n.querySelectorAll?.('*') ?? [])])
-    return sel === 'link[href*="app.css"]' ? globalThis.swap_link : all.find(n => sel === '.off-line' && n.className === 'off-line' || sel === '.veil, .menu, .dlg, .finder' && /veil|menu|dlg|finder/.test(n.className ?? '') || sel === '.page' && /(^| )page( |$)/.test(n.className ?? '')) ?? null
+    return sel === 'link[href*="app.css"]' ? globalThis.swap_link : all.find(n => sel === '.off-line' && n.className === 'off-line' || sel === '.veil, .menu, .dlg, .finder' && /veil|menu|dlg|finder/.test(n.className ?? '') || sel === '.page' && /(^| )page( |$)/.test(n.className ?? '') || sel === '.chat' && /(^| )chat( |$)/.test(n.className ?? '')) ?? null
   },
   querySelectorAll(sel) {
     const out = []
-    const walk = n => { for (const c of n.childNodes ?? []) { if (c.nodeType === 1 && (sel === '*' || /^(textarea|input), (textarea|input)$/.test(sel) && ['TEXTAREA', 'INPUT'].includes(c.tagName))) out.push(c); walk(c) } }
+    const walk = n => { for (const c of n.childNodes ?? []) { if (c.nodeType === 1 && (sel === '*' || /^(textarea|input), (textarea|input)$/.test(sel) && ['TEXTAREA', 'INPUT'].includes(c.tagName) || /^\.[a-z-]+$/.test(sel) && (c.className ?? '').split(' ').includes(sel.slice(1)))) out.push(c); walk(c) } }
     walk(this); return out
   },
   get textContent() { return this._t ?? '' }, set textContent(v) { this._t = v },
@@ -281,6 +281,41 @@ test('only the short tail is played, and acts sent to toron are never sent twice
   assert.deepEqual(globalThis.swap_sends.slice(0, asks.length), asks)
 })
 
+
+test('a build whose first or second draw throws leaves the old page typing and fed', async () => {
+  setup(); stubs()
+  const root = node(), body = document.body
+  body.append(root)
+  const first = await played(root), seam = node(); seam.className = 'off-line'; body.append(seam)
+  setLive(first, root)
+  const before = html(root)
+  const orig = WebAssembly.instantiate
+  let calls = 0, failAt = 1
+  Object.defineProperty(WebAssembly, 'instantiate', { configurable: true, value: async (...a) => {
+    const r = await orig(...a)
+    const change = r.instance.exports.page_change
+    Object.defineProperty(r.instance.exports, 'page_change', { configurable: true, value: () => {
+      if (++calls === failAt) throw new Error('drawing broke')
+      return change()
+    } })
+    return r
+  } })
+  try {
+    for (const at of [1, 2]) {
+      calls = 0; failAt = at
+      seam.textContent = ''
+      await swap(wasm)
+      assert.ok(seam.textContent.includes('did not take'), `draw ${at} failed the swap`)
+      assert.equal(html(root), before, `draw ${at} left the page as it was`)
+      assert.equal(getLive(), first, `draw ${at} left the old app live`)
+      const box = root.querySelectorAll('textarea, input').find(n => n.tagName === 'TEXTAREA')
+      box.value = 'still typing'
+      assert.equal(first.event('input', box, 'still typing'), true)
+      assert.equal(box.value, 'still typing', 'the old field still takes words')
+      assert.ok(first.feed('1 @2'), `draw ${at} left the feed open`)
+    }
+  } finally { Object.defineProperty(WebAssembly, 'instantiate', { configurable: true, value: orig }) }
+})
 
 test('the new page is given the saved chat place once through app.back', async () => {
   setup(); stubs()

@@ -51,7 +51,7 @@ test('the joined app.js starts in a browser and swaps once', async () => {
     execFileSync(process.execPath, ['tools/dev.js', 'web/app.js', 'tools/dev-swap.js', `${tmp}/app.js`], { cwd: new URL('../../', import.meta.url).pathname })
     const joined = fs.readFileSync(`${tmp}/app.js`, 'utf8').replace(/^import .*$/gm, '').replace(/^export /gm, '')
     const node = () => ({
-      nodeType: 1, childNodes: [], parentNode: null, dataset: {}, style: {}, className: '', attrs: {}, tagName: 'DIV',
+      nodeType: 1, childNodes: [], parentNode: null, dataset: {}, style: {}, className: '', attrs: {}, tagName: 'DIV', scrollHeight: 0, clientHeight: 0,
       classList: { contains: () => false, add() {}, remove() {}, toggle: () => false },
       matches: () => false, getAttribute(k) { return this.attrs[k] ?? null }, setAttribute(k, v) { this.attrs[k] = v }, removeAttribute(k) { delete this.attrs[k] },
       append(...xs) { for (const x of xs) { x.parentNode = this; this.childNodes.push(x) } },
@@ -61,7 +61,8 @@ test('the joined app.js starts in a browser and swaps once', async () => {
       replaceWith(...xs) { if (this.parentNode) { const i = this.parentNode.childNodes.indexOf(this); this.parentNode.childNodes.splice(i, 1, ...xs); for (const x of xs) x.parentNode = this.parentNode } },
       remove() { if (this.parentNode) this.parentNode.childNodes.splice(this.parentNode.childNodes.indexOf(this), 1) },
       addEventListener() {}, contains: () => false, focus() {}, setSelectionRange() {},
-      querySelector: () => null, querySelectorAll: () => [],
+      querySelector(sel) { if (sel !== '.chat') return null; const walk = n => { for (const c of n?.childNodes ?? []) { if (c.className?.includes?.('chat')) return c; const got = walk(c); if (got) return got } }; return walk(this) },
+      querySelectorAll: () => [],
       get textContent() { return this._t ?? '' }, set textContent(v) { this._t = v },
       get innerHTML() { return this._h ?? '' }, set innerHTML(v) { this._h = v },
       get value() { return this._v ?? '' }, set value(v) { this._v = v },
@@ -69,10 +70,11 @@ test('the joined app.js starts in a browser and swaps once', async () => {
     const doc = Object.assign(node(), { body: null, activeElement: null, hidden: false, title: '' })
     doc.body = Object.assign(node(), { dataset: {} })
     const store = {}
+    const realTimeout = globalThis.setTimeout
     Object.assign(globalThis, {
       ICONS: {}, move: { left() {}, calm: () => true }, moves: () => {}, reads: () => {}, edge: () => {}, edits: () => {}, writes: () => {},
       laid: () => [], says: () => {}, likes: () => {}, had: () => {}, keeps: () => {}, document: doc,
-      addEventListener() {}, requestAnimationFrame: () => 0, setInterval: () => 0, setTimeout: () => 0, clearTimeout() {},
+      addEventListener() {}, requestAnimationFrame: () => 0, setInterval: () => 0, setTimeout: realTimeout, clearTimeout() {},
       location: { pathname: '/', href: 'http://localhost/', hostname: 'localhost', hash: '' },
       history: { replaceState() {} }, localStorage: { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = String(v) }, removeItem: k => { delete store[k] } },
       fetch: async () => ({ ok: true, status: 200, arrayBuffer: async () => wasm, text: async () => '', json: async () => ({}), headers: { get: () => null }, body: { pipeThrough: () => ({ getReader: () => ({ read: async () => ({ done: true }) }) }) } }),
@@ -80,7 +82,7 @@ test('the joined app.js starts in a browser and swaps once', async () => {
     Object.defineProperty(globalThis, 'navigator', { value: { platform: '' }, configurable: true })
     doc.createElement = tag => Object.assign(node(), { tagName: tag.toUpperCase() })
     doc.createTextNode = t => ({ nodeType: 3, data: t, parentNode: null, replaceWith() {}, remove() {} })
-    doc.querySelector = sel => sel === '.off-line' ? doc.body.childNodes.find(n => n.className === 'off-line') ?? null : null
+    doc.querySelector = sel => { if (sel === '.off-line') return doc.body.childNodes.find(n => n.className === 'off-line') ?? null; if (sel === '.chat') { const walk = n => { for (const c of n?.childNodes ?? []) { if (c.className?.includes?.('chat')) return c; const got = walk(c); if (got) return got } }; return walk(doc.body) }; return null }
     await new Function(`return (async () => { 'use strict'; ${joined} })()`)()
     assert.equal(typeof globalThis.toronSwap, 'function', 'the joined page started and installed the swap')
     assert.ok(doc.body.childNodes.length >= 2, 'the page drew its root and status line')
