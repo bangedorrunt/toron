@@ -37,6 +37,8 @@ pub enum Msg {
     /// Takes back what you put by, or lets it go.
     Unstash { to: To, i: u64 }
     Unput { i: u64 }
+    /// Takes the sentence that another screen wrote over the field, or lets it go.
+    Settle { to: To, take: bool }
     /// Says what waits its turn in other words, or leaves it as it is.
     Reword { room: str, ask: u64 }
     Asis
@@ -171,6 +173,8 @@ pub enum Msg {
     /// Takes back what waits to be sent, or has it go although it was said long ago.
     Unsend(str)
     Resend(str)
+    /// What this screen is to your other screens, made up by the page, where this browser kept none.
+    Screen(str)
     /// toron can be reached again, or may be: what waits goes.
     Sends
     /// Looks for a newer toron, gets it, or puts the one before back.
@@ -482,6 +486,7 @@ fn Model.misread(m: Model, field: str) -> Option<str> { m.unread.find({ x => x.0
 fn Model.go(mut m: Model, move place: Place) {
     let same = m.at == place
     if !same { m.leaves(m.at.clone()); m.unread = []; m.typed = .None; m.drafts_go() }
+    if !same { m.offer = false; m.says_where() }
     m.coming = .None
     // A thread you follow by link or back-history is in view, whatever the saved scope was.
     if place.clone() is .Thread { room, .. } && !m.in_view(m.room_of(room)) {
@@ -680,6 +685,8 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Unclip { to, i } => m.without(to, i)
         .Unstash { to, i } => m.unstashes(to, i)
         .StashPick(i) => m.by = if m.kept.aside.is_empty() { 0 } else { i % m.kept.aside.len() }
+        .Settle { to, take } => m.settles_other(to, 0, take)
+        .Screen(id) => if m.kept.screen == "" { m.kept.screen = id }
         .Unput(i) => { if i < m.kept.aside.len() { let _ = try m.kept.aside.remove(i) }; m.by = m.by % std.num.max(1, m.kept.aside.len()); if m.kept.aside.is_empty() { m.menu = .None } }
         .Reword { room, ask } => m.rewords(room, ask)
         .Asis => {

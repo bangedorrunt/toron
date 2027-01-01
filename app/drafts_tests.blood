@@ -251,3 +251,87 @@ test "an older hearing after a newer one changes no box" {
     s.tells(0); s.feeds(0)
     assert s.screens[0].m.draft(.New) == "ship it"
 }
+
+/// This screen, in a project with one thread, hears `all` from the hub.
+fn Model.hub_says(mut m: Model, all: Vec<core.Held>, last: Option<core.Last> = .None) {
+    m.set_state("", core.State { drafts: all.clone(), last: last.clone(), ..state(["lantern"]) })
+}
+
+
+fn Model.words_said(mut m: Model) -> Vec<core.Word> {
+    let out = [std.json.decode<core.Word>(o.body ?? "") ?? core.Word { to: "" } for o in m.out if o.path == "draft"]
+    m.out = []
+    out
+}
+
+fn threaded() -> Model fails { std.json.Bad } {
+    let m = started("Fix the login")?
+    m.kept.screen = "me"
+    m.on(.New)
+    m.out = []
+    m
+}
+
+test "a sentence that another screen wrote is counted in the row, stands over the box, and can be taken" {
+    let m = threaded()?
+    let to = To.Thread { room: "1", ask: 0 }
+    m.hub_says([core.Held { to: std.json.encode(to), n: 1, v: 2, words: core.Sentence { text: "mine first" }, others: [core.Other { words: core.Sentence { text: "then theirs" }, from: "iPhone", screen: "p" }] }])
+    assert m.says("1 put by")
+    m.on(.Go(.Thread { room: "1", ask: 0 }))
+    assert m.draft(to) == "mine first" && m.says("Another sentence of yours from iPhone is put by: then theirs") && !m.says("1 put by")
+    m.out = []
+    assert m.press("Take it")?
+    let w = m.words_said()
+    assert w.len() == 1 && w[0].take == .Some(core.Sentence { text: "then theirs" }) && w[0].words.text == "mine first"
+}
+
+test "letting the other sentence go says so, and it is the hub that takes it away" {
+    let m = threaded()?
+    m.hub_says([core.Held { to: std.json.encode(To.New), n: 1, v: 2, others: [core.Other { words: core.Sentence { text: "left over" }, from: "iPhone", screen: "p" }] }])
+    assert m.says("Another sentence of yours from iPhone is put by")
+    assert m.press("Let it go")?
+    assert m.words_said()[0].drop == .Some(core.Sentence { text: "left over" })
+}
+
+test "words go when you pause, leave or hide the page, and a sent one is said to be gone" {
+    let m = threaded()?
+    m.on(.Draft { to: .New, text: "half" })
+    m.sends()
+    assert m.words_said().is_empty()
+    m.now += 1600
+    m.sends()
+    assert m.words_said()[0].words.text == "half"
+    let m = threaded()?
+    m.on(.Draft { to: .New, text: "half" })
+    m.sight(false)
+    assert m.words_said()[0].words.text == "half"
+    let m = threaded()?
+    m.on(.Draft { to: .New, text: "half" })
+    m.go(.Inbox)
+    assert m.words_said()[0].words.text == "half"
+    let m = threaded()?
+    m.on(.Draft { to: .New, text: "do it" })
+    m.on(.Send(.New))
+    assert m.words_said()[0].gone == .Some(core.Sentence { text: "do it" })
+}
+
+test "a field with a key in it says nothing to the other screens" {
+    let m = threaded()?
+    m.on(.Draft { to: .New, text: "The word sk-demo-0123456789abcdefgh is made up" })
+    m.sight(false)
+    assert m.words_said().is_empty()
+}
+
+test "the thread another screen was at is offered until you go anywhere, and again when you come back" {
+    let m = threaded()?
+    let at = core.Last { screen: "p", from: "iPhone", at: std.json.encode(Place.Thread { room: "1", ask: 0 }) }
+    m.offer = true
+    m.hub_says([], .Some(at.clone()))
+    assert m.says("Go on from iPhone: Fix the login")
+    m.on(.Go(.Inbox))
+    assert !m.says("Go on from") && m.out.any({ o => o.path == "here" })
+    m.sight(false)
+    m.sight(true)
+    assert m.press("Go on from iPhone: Fix the login")?
+    assert m.at == .Thread { room: "1", ask: 0 } && !m.says("Go on from")
+}

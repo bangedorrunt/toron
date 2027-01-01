@@ -209,7 +209,7 @@ pub enum Stand { Up, Coming, No { why: str } }
 /// All that one machine's app looks after. `build` tells the program it runs from any
 /// other, and `now` is what its clock shows.
 @derive(std.Json, Eq)
-pub struct State { pub name: str, pub projects: Vec<Project>, pub machines: Vec<Reached>, pub marks: Vec<Mark> = [], pub guests: Vec<Guest> = [], pub version: str = "", pub build: str = "", pub now: i64 = 0, pub newer: Newer = Newer {}, pub fetches: Vec<Fetch> = [], pub signs: Vec<Signing> = [], pub drafts: Vec<Held> = [] }
+pub struct State { pub name: str, pub projects: Vec<Project>, pub machines: Vec<Reached>, pub marks: Vec<Mark> = [], pub guests: Vec<Guest> = [], pub version: str = "", pub build: str = "", pub now: i64 = 0, pub newer: Newer = Newer {}, pub fetches: Vec<Fetch> = [], pub signs: Vec<Signing> = [], pub drafts: Vec<Held> = [], pub last: Option<Last> = .None }
 
 /// Somebody signs in to `to`. It `starts`, then waits for you to `open` the address, where `code` is to be typed and from
 /// where you may have something to `paste`; and in the end you are `in`, or `no` and why.

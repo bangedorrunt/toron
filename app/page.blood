@@ -30,15 +30,6 @@ pub fn made_by(handle: u64, build: [u8]) -> bool {
     true
 }
 
-/// What this screen is to your other screens, when this browser did not keep one: `id` is made up by the page.
-@export("page_screen")
-pub fn screen(handle: u64, id: [u8]) -> bool {
-    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return false }
-    defer { std.hot.box_put<Page>(handle, move p) }
-    if p.model.kept.screen == "" { p.model.kept.screen = std.text.from_utf8_lossy(id) }
-    true
-}
-
 /// All that is known here, for `recall` when the page is opened again.
 @export("page_saved")
 pub fn saved(handle: u64) -> u32 { says(handle, { p => p.model.saved() }) }
@@ -161,7 +152,7 @@ pub fn event(handle: u64, name: [u8], place: [u8], value: [u8], at: u32 = 0) -> 
     let place = std.json.decode_bytes<Vec<u64>>(place) ?? return false
     if name == "input" { p.shown = std.mem.replace(mut p.shown, Node.Text("")).typed(place.view_of(), value) }
 
-    let msg = p.shown.meant(place.view_of(), name) ?? match name { "key" => p.model.key(value) ?? return false, "recent" => { let k = p.model.key(value) ?? return false; if !(k is .Recent(_)) { return false }; k }, "open" => .Open(""), "sends" => .Sends, "unrest" => .Over(.None), "marked" => .Within(""), "file" => .File { to: .New, said: "" }, "ref" => .Ref(""), "diff" => .Change(value.clone()), "edit" => .Edit(value.clone()), "run" => .RunLine(""), "linked" => .Linked { text: "", project: "" }, "side" => .Side(.Changes), "aside" => .Aside(""), "spoken" => .Aloud { of: "", does: "over" }, "menu" => if value == "" { return false } else { .Menu(.File { room: "", path: value.clone() }) }, "word" => .SayWord(""), "files" => .FilesOf, "walk" => .Walk(if value == "back" { -1 } else { 1 }), _ => return false }
+    let msg = p.shown.meant(place.view_of(), name) ?? match name { "key" => p.model.key(value) ?? return false, "recent" => { let k = p.model.key(value) ?? return false; if !(k is .Recent(_)) { return false }; k }, "open" => .Open(""), "sends" => .Sends, "screen" => .Screen(value.clone()), "unrest" => .Over(.None), "marked" => .Within(""), "file" => .File { to: .New, said: "" }, "ref" => .Ref(""), "diff" => .Change(value.clone()), "edit" => .Edit(value.clone()), "run" => .RunLine(""), "linked" => .Linked { text: "", project: "" }, "side" => .Side(.Changes), "aside" => .Aside(""), "spoken" => .Aloud { of: "", does: "over" }, "menu" => if value == "" { return false } else { .Menu(.File { room: "", path: value.clone() }) }, "word" => .SayWord(""), "files" => .FilesOf, "walk" => .Walk(if value == "back" { -1 } else { 1 }), _ => return false }
     let msg = msg.with_caret(at.to_u64())
     p.model.on(if ["input", "change", "drop", "rowdrop", "wide", "open", "quote", "place", "marked", "file", "linked", "ref", "run", "aside", "diff", "edit", "dollar", "skill", "word"].any({ x => x == name }) { msg.saying(value) } else { msg })
 

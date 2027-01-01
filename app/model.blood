@@ -166,6 +166,8 @@ priv const SEEN: i64 = 700
 pub struct Model {
     /// The field that was typed in last, and when.
     typed: Option<(To, i64)> = .None
+    /// Whether to offer to go on where another screen of yours is: until you go anywhere here.
+    offer: bool = true
     /// Fields whose words could not be read, with those words.
     pub unread: Vec<(str, str)> = []
     pub hubs: Vec<Hub> = [Hub { label: "" }]
@@ -667,7 +669,7 @@ fn Model.look(mut m: Model) {
 }
 
 /// The page comes into sight, or goes out of it.
-pub fn Model.sight(mut m: Model, on: bool) { m.hidden = !on; if on { m.look_limits() } else { m.typed = .None; m.drafts_go() }; m.look() }
+pub fn Model.sight(mut m: Model, on: bool) { if on && m.hidden { m.offer = true }; m.hidden = !on; if on { m.look_limits() } else { m.typed = .None; m.drafts_go() }; m.look() }
 
 /// Asks once every five minutes, only when somebody looks, on the owner's own device.
 fn Model.look_limits(mut m: Model) {

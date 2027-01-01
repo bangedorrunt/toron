@@ -81,3 +81,50 @@ fn Model.drafted(mut m: Model, text: str) {
     m.hubs[0].holds(s)
     m.drafts_go()
 }
+
+/// What is put by for `to`, as this screen shows it.
+fn Model.others(m: Model, to: To) -> Vec<core.Other> {
+    let key = std.json.encode(to)
+    for x in m.kept.minds { if x.to == key { return x.others.clone() } }
+    []
+}
+
+/// How many sentences are put by in the thread `t`.
+fn Model.others_in(m: Model, r: Room, t: Vec<u64>) -> u64 {
+    let n: u64 = 0
+    for x in m.kept.minds {
+        let there = match std.json.decode<To>(x.to) ?? continue { .Thread { room, ask } | .Answer { room, ask } => room == r.who && t.contains(r.world.root(ask)), _ => false }
+        if there { n += x.others.len() }
+    }
+    n
+}
+
+/// The line over the field where another screen wrote something else.
+fn Model.other_line(m: Model, to: To) -> Option<Node> {
+    let all = m.others(to)
+    if all.is_empty() { return .None }
+    let from = if all[0].from == "" { "another screen" } else { all[0].from.clone() }
+    .Some(el("div", "keyed", [icon("bookmark"), words("span", "grow", "Another sentence of yours from $from is put by: ${first_line(all[0].words.text.trim())}"), btn("Take it", "sm", .Settle { to: to.clone(), take: true }), btn("Let it go", "sm ghost", .Settle { to: to.clone(), take: false })]).keyed("other"))
+}
+
+/// Tells your other screens where you are.
+fn Model.says_where(mut m: Model) {
+    if m.kept.screen == "" { return }
+    let at = if m.at is .Thread { .. } { std.json.encode(m.at) } else { "" }
+    m.send("here", .Some(std.json.encode(core.Last { screen: m.kept.screen.clone(), at })), .Any)
+}
+
+/// The thread that another screen of yours was at last, for as long as you have gone nowhere.
+fn Model.goes_on(m: Model) -> Option<Node> {
+    if !m.offer { return .None }
+    let s = m.hubs[0].state.clone() ?? return .None
+    let last = s.last ?? return .None
+    if last.screen == m.kept.screen { return .None }
+    let place = std.json.decode<Place>(last.at) ?? return .None
+    if place == m.at { return .None }
+    let .Thread { room, ask } = place else { return .None }
+    let i = m.room(room) ?? return .None
+    let t = m.rooms[i].thread(ask) ?? return .None
+    let from = if last.from == "" { "another screen" } else { last.from.clone() }
+    .Some(el("button", "card go-on", [icon("arrow-right"), words("span", "grow cut", "Go on from $from: ${m.title(m.rooms[i], t)}")]).when("click", .Go(place.clone())).keyed("go-on"))
+}

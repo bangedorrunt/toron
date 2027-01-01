@@ -479,8 +479,9 @@ fn side(m: Model) -> Node {
         open.push(card(m, r, t, how, mark, chosen))
     }
     if open.is_empty() { open.push(words("div", "faint none", "None yet")) }
-    if (m.draft(.New).trim() != "" || !m.files_to(.New).is_empty()) && !(m.at is .Home { .. }) { let _ = try open.insert(0, begun(m)) }
+    if (m.draft(.New).trim() != "" || !m.files_to(.New).is_empty() || !m.others(.New).is_empty()) && !(m.at is .Home { .. }) { let _ = try open.insert(0, begun(m)) }
     for n in unsent_cards(m) { let _ = try open.insert(0, n.clone()) }
+    if m.goes_on() is .Some(n) { let _ = try open.insert(0, n) }
     for n in fetch_cards(m) { let _ = try open.insert(0, n.clone()) }
     for (hub, key, back) in m.returned() {
         let one = el("div", "card back-again", [
@@ -584,7 +585,7 @@ fn Model.unsent(m: Model, r: Room, t: Vec<u64>) -> str {
 priv fn begun(m: Model) -> Node {
     el("div", "swipe", [el("div", "acts", []), el("div", "card", [
         el("div", "top-of", [stood("faint", "pencil", "Not sent yet"), el("span", "grow", []), tool("x", "Let these words go", .Discard, "little")])
-        words("button", "t cut", if m.draft(.New).trim() == "" { count(m.files_to(.New).len(), "file", "files") } else { first_line(m.draft(.New).trim()) }).when("click", .New)
+        words("button", "t cut", if m.blank(.New) { "${m.others(.New).len()} put by" } else if m.draft(.New).trim() == "" { count(m.files_to(.New).len(), "file", "files") } else { first_line(m.draft(.New).trim()) }).when("click", .New)
     ])]).keyed("begun")
 }
 
@@ -641,6 +642,8 @@ priv fn card(m: Model, r: Room, t: Vec<u64>, how: How, mark: str, chosen: std.Se
         title: m.title(r, t)
         pin: note.pin
     }
+    let put = if m.at == place { 0u64 } else { m.others_in(r, t) }
+    if put > 0 { unsent = if unsent == "" { "$put put by" } else { "$unsent · $put put by" } }
     let unsent_node = if unsent != "" { el("div", "unsent", [icon("pencil"), words("span", "grow cut", unsent)]) } else { text("") }
     let kids = row_body(m, l, sample.clone(), stand, unsent_node)
     let on: Vec<(str, Msg)> = [

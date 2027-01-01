@@ -11,7 +11,7 @@ pub struct Far { pub label: str, pub name: str = "", pub off: bool = false, pub 
 
 /// What is kept in `~/.toron` between runs: the projects, and the machines by the name rex has for them.
 @derive(std.Json)
-pub struct Shelf { pub next: u64 = 1, pub projects: Vec<Kept> = [], pub machines: Vec<Far> = [], pub marks: Vec<core.Mark> = [], pub guests: Vec<Kin> = [] }
+pub struct Shelf { pub next: u64 = 1, pub projects: Vec<Kept> = [], pub machines: Vec<Far> = [], pub marks: Vec<core.Mark> = [], pub guests: Vec<Kin> = [], pub drafts: Vec<core.Held> = [], pub last: Option<core.Last> = .None }
 
 /// One project or machine, and the last look at its door.
 struct Watched {
@@ -90,7 +90,8 @@ priv struct Hub {
 }
 
 /// A reply that goes on.
-priv struct Stream { request: u64, by: u64 = 0, what: Going, packs: Vec<std.compress.zstd.Encoder> = [] }
+/// `tool` is one that showed the key as no page can: a terminal, or a toron that reaches here.
+priv struct Stream { request: u64, by: u64 = 0, tool: bool = false, what: Going, packs: Vec<std.compress.zstd.Encoder> = [] }
 /// A file of the app, packed for a browser that is not on this machine: `tag` is which one it was made of.
 priv struct Packed { name: str, tag: str, bytes: Vec<u8> }
 priv enum Going {
@@ -120,7 +121,7 @@ priv fn now_ms() -> i64 needs { std.sys.Clock } { std.time.wall_ns() / 1_000_000
 fn Hub.save(h: Hub) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.write_atomic("${h.home}/projects", std.bytes.of_str(std.json.encode(h.shelf)))? }
 
 fn Hub.state(h: Hub, now: i64) -> core.State {
-    let s = core.State { name: h.name.clone(), projects: [], machines: [], marks: h.shelf.marks.clone(), version: core.VERSION, build: h.build.clone(), now, newer: (try std.json.decode<core.Newer>(h.newer)).ok() ?? core.Newer {}, fetches: h.fetches.clone(), signs: h.signs.clone() }
+    let s = core.State { name: h.name.clone(), projects: [], machines: [], marks: h.shelf.marks.clone(), version: core.VERSION, build: h.build.clone(), now, newer: (try std.json.decode<core.Newer>(h.newer)).ok() ?? core.Newer {}, fetches: h.fetches.clone(), signs: h.signs.clone(), drafts: h.shelf.drafts.clone(), last: h.shelf.last.clone() }
     for g in h.shelf.guests { s.guests.push(core.Guest { id: g.id, name: g.name.clone(), since: g.since, used: g.used }) }
     for i in 0..h.shelf.projects.len() { let p = h.shelf.projects[i]; s.projects.push(core.Project { id: p.id, path: p.path.clone(), name: p.name.clone(), stand: h.projects[i].stand.clone() }) }
     for i in 0..h.shelf.machines.len() { let f = h.shelf.machines[i]; let up = h.machines[i].stand is .Up; s.machines.push(core.Reached { name: f.name.clone(), off: f.off, seen: f.seen, stand: if f.off { .No("") } else if up { .Up } else if h.machines[i].trip.stand is .Up { .Coming } else { h.machines[i].trip.stand.clone() }, ..h.machines[i].trip.clone() }) }
@@ -169,6 +170,23 @@ fn Hub.mark(mut h: Hub, m: core.Mark) needs { std.sys.Fs } fails { std.sys.IoErr
     }
     h.shelf.marks.retain({ x => x.key != m.key })
     if value != "" { h.shelf.marks.push(core.Mark { key: m.key.clone(), value }) }
+    h.turn += 1
+    h.save()?
+}
+
+/// A word about a draft of yours; answers how the draft is now.
+fn Hub.drafts(mut h: Hub, w: core.Word, from: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let at = h.shelf.drafts.len()
+    for i in 0..h.shelf.drafts.len() { if h.shelf.drafts[i].to == w.to { at = i } }
+    if at == h.shelf.drafts.len() { h.shelf.drafts.push(core.Held { to: w.to.clone() }) }
+    h.shelf.drafts[at].takes(w, from)
+    h.turn += 1
+    h.save()?
+    std.json.encode(h.shelf.drafts[at])
+}
+
+fn Hub.here(mut h: Hub, last: core.Last) needs { std.sys.Fs } fails { std.sys.IoError } {
+    h.shelf.last = .Some(last.clone())
     h.turn += 1
     h.save()?
 }
@@ -505,12 +523,14 @@ priv fn find(text: [u8], from: u64, what: [u8]) -> Option<u64> {
 }
 
 /// Brings on what a feed has. The state of everything comes first, and again whenever it changes.
-priv fn Hub.pump(h: Hub, mut told: u64, mut beat: i64, mut lines: Vec<Line>, now: i64, mut out: std.bytes.Bytes) -> bool needs { std.sys.Net } {
+priv fn Hub.pump(h: Hub, tool: bool, mut told: u64, mut beat: i64, mut lines: Vec<Line>, now: i64, mut out: std.bytes.Bytes) -> bool needs { std.sys.Net } {
     let some = false
     if told != h.turn {
         told = h.turn
         some = true
-        out.push_str("0 ${std.json.encode(h.state(now))}\n")
+        // Your drafts and where you are go to your screens alone.
+        let s = h.state(now)
+        out.push_str("0 ${std.json.encode(if tool { core.State { drafts: [], last: .None, ..s } } else { s })}\n")
         for p in h.shelf.projects { let who = "${p.id}"; if !lines.any({ l => l.who == who }) { lines.push(Line { who, got: std.bytes.Bytes.new() }) } }
         for m in h.shelf.machines { if !lines.any({ l => l.who == m.label }) { lines.push(Line { who: m.label.clone(), got: std.bytes.Bytes.new() }) } }
         for i in 0..lines.len() { if !h.shelf.projects.any({ p => "${p.id}" == lines[i].who }) && !h.shelf.machines.any({ m => m.label == lines[i].who }) { lines[i].close() } }
@@ -545,6 +565,8 @@ priv const H_PACK: u32 = 17
 priv const H_COMING: u32 = 18
 priv const H_SIGNED: u32 = 19
 priv const H_BROKE: u32 = 20
+priv const H_DRAFT: u32 = 21
+priv const H_HERE: u32 = 22
 priv const H_SAID: u32 = 114
 priv const H_ALERT: u32 = 115
 priv const H_LIMITS: u32 = 116
@@ -573,6 +595,8 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
         b.add(.Post, "/broke", H_BROKE)?
         b.add(.Post, "/down", H_DOWN)?
         b.add(.Post, "/mark", H_MARK)?
+        b.add(.Post, "/draft", H_DRAFT, big)?
+        b.add(.Post, "/here", H_HERE)?
         b.add(.Post, "/pair", H_PAIR)?
         b.add(.Post, "/enter", H_ENTER)?
         b.add(.Get, "/need", H_NEED)?
@@ -654,7 +678,7 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
                     lines[k].at.push((rest, n))
                 }
                 let packs = goes_far(req) && takes(req, "zstd")
-                hub.with_mutex({ mut h => h.streams.push(Stream { request: meta.request_id, by, what: .Feed { turn: 0, beat: 0, lines }, packs: if packs { [std.compress.zstd.Encoder.new()] } else { [] } }) })
+                hub.with_mutex({ mut h => h.streams.push(Stream { request: meta.request_id, by, tool: by == HOST && !(req.bearer() is .None), what: .Feed { turn: 0, beat: 0, lines }, packs: if packs { [std.compress.zstd.Encoder.new()] } else { [] } }) })
                 let head = http.ResponseHead.ok()
                 if packs { head.headers.set("Content-Encoding", "zstd") catch { _ => return .Reply(http.Response.status(500)) } }
                 .Pull { head, flight: http.FlightId.new(meta.request_id) }
@@ -701,6 +725,16 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
             H_MARK => {
                 let mark = std.json.decode_bytes<core.Mark>(req.body_bytes()) ?? return .Reply(http.Response.text(400, "remember what?"))
                 .Reply(http.Response.status(if hub.with_mutex({ mut h => (try h.mark(mark)) is .Ok(_) }) { 200 } else { 503 }))
+            }
+            H_DRAFT | H_HERE => {
+                // A terminal, a tool or another machine has no drafts of yours.
+                if by == HOST && !(req.bearer() is .None) { return .Reply(http.Response.status(403)) }
+                if req.route_id() == H_HERE {
+                    let last = std.json.decode_bytes<core.Last>(req.body_bytes()) ?? return .Reply(http.Response.text(400, "where?"))
+                    return .Reply(http.Response.status(if hub.with_mutex({ mut h => (try h.here(core.Last { from: who.clone(), ..last.clone() })) is .Ok(_) }) { 200 } else { 503 }))
+                }
+                let word = std.json.decode_bytes<core.Word>(req.body_bytes()) ?? return .Reply(http.Response.text(400, "say what?"))
+                .Reply(match hub.with_mutex({ mut h => match (try h.drafts(word, who.clone())) { .Ok(said) => said, .Err(_) => "" } }) { "" => http.Response.status(503), said => http.Response.text(200, said) })
             }
             H_PACK => {
                 let id = std.text.parse_u64(req.param(0) ?? "") ?? 0
@@ -837,7 +871,7 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
                     .Feed { turn, beat, lines } => {
                         let (turn, beat, lines) = (turn, beat, lines.clone())
                         let plain = std.bytes.Bytes.new()
-                        let some = h.pump(mut turn, mut beat, mut lines, now, mut plain)
+                        let some = h.pump(h.streams[i].tool, mut turn, mut beat, mut lines, now, mut plain)
                         h.streams[i].what = .Feed { turn, beat, lines }
                         if !h.streams[i].packs.is_empty() {
                             // Each part is whole by itself, so that it is read as soon as it comes.
