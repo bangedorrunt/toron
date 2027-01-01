@@ -1,3 +1,46 @@
+namespace toron
+
+priv fn said_in(line: str) -> Vec<core.Said> fails { std.json.Bad } {
+    let row = std.json.decode<Row>(line)?
+    row.said()
+}
+
+test "what you type at Claude Code's pane is yours, and what toron puts there is nobody's" {
+    let at = "\"timestamp\":\"2026-12-23T20:00:00.000Z\""
+    let one = said_in("{\"type\":\"user\",\"promptSource\":\"typed\",\"promptId\":\"p1\",$at,\"message\":{\"role\":\"user\",\"content\":\"are you there\"}}")?
+    assert one.len() == 1 && one[0].kind == "you" && one[0].text == "are you there" && one[0].id == "p1"
+    let parts = said_in("{\"type\":\"user\",\"promptSource\":\"typed\",\"promptId\":\"p2\",$at,\"message\":{\"content\":[{\"type\":\"image\"},{\"type\":\"text\",\"text\":\"look at this\"}]}}")?
+    assert parts.len() == 1 && parts[0].text == "look at this"
+    let queued = said_in("{\"type\":\"attachment\",$at,\"attachment\":{\"type\":\"queued_command\",\"commandMode\":\"prompt\",\"prompt\":\"and be quick\",\"origin\":{\"kind\":\"human\"}}}")?
+    assert queued.len() == 1 && queued[0].kind == "you" && queued[0].text == "and be quick"
+    for (source, text) in [("typed", START), ("typed", "<command-name>/model</command-name>"), ("system", "There is news."), ("typed", " ")] {
+        assert said_in("{\"type\":\"user\",\"promptSource\":\"$source\",\"promptId\":\"p\",$at,\"message\":{\"content\":${std.json.encode(text)}}}")?.is_empty()
+    }
+    assert said_in("{\"type\":\"attachment\",$at,\"attachment\":{\"type\":\"queued_command\",\"commandMode\":\"task-notification\",\"prompt\":\"There is news.\"}}")?.is_empty()
+}
+
+test "a tool of Claude Code that failed says so" {
+    for (flag, bad) in [(",\"is_error\":true", true), (",\"is_error\":false", false), ("", false)] {
+        let one = said_in("{\"type\":\"user\",\"timestamp\":\"2026-12-23T20:00:00.000Z\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"t1\",\"content\":\"no such file\"$flag}]}}")?
+        assert one.len() == 1 && one[0].id == "t1" && one[0].text == "no such file" && one[0].bad == bad
+    }
+}
+
+test "an older Claude Code is not told of the moment that it does not know, and a newer one hands over what it writes" {
+    let all = claude_settings("/toron", true)
+    assert all.contains("\"MessageDisplay\":[{\"hooks\"") && all.contains("hook claude more")
+    for v in ["2.1.152 (Claude Code)", "2.1.358 (Claude Code)", "2.2.0", "3.0.1 (Claude Code)"] { assert settings_for(all, v) == all }
+    // Also when it does not say which it is.
+    for v in ["2.1.151 (Claude Code)", "2.0.999", "1.9.200", "", "not found"] {
+        let old = settings_for(all, v)
+        assert !old.contains("MessageDisplay") && !old.contains("claude more") && !old.contains(",,") && (try std.json.decode<std.json.Value>(old)).is_ok()
+        for (word, moment) in [("start", "UserPromptSubmit"), ("tool", "PostToolUse"), ("rest", "Stop"), ("fail", "StopFailure"), ("wait", "SessionStart")] {
+            assert old.contains("\"$moment\":[{") && old.contains("hook claude $word\"")
+        }
+    }
+    assert settings_for("{}", "1.0.0") == "{}"
+}
+
 /// The three bells of a resting seat, as Claude Code's hook and `toron turn` hear them.
 namespace toron
 

@@ -90,16 +90,13 @@ pub fn chair(c: Caller, args: Vec<str>) -> u8 needs { std.sys.Host } {
         w.stands("rests")
         std.sys.Fs.write_atomic(w.own("chair"), std.bytes.of_str(std.json.encode(vars))) catch { e => return failed("toron: $e") }
         let news = if std.sys.Env.var("TORON_RESTS") is .Some(_) { (try { c.waits()? }).ok() ?? Rest.Gone } else { Rest.News { text: "" } }
-        loop {
-            match news {
-                .News { .. } => w.stands("there")
-                .Gone => w.stands("rests")
-                .Taken { .. } => return 0
-            }
-            if !(news is .News) { return 0 }
+        while news is .News {
+            w.stands("there")
             if !w.awaits("over", 0) { return 0 }
+            w.stands("rests")
             news = (try { c.rest()? }).ok() ?? Rest.Gone
         }
+        return 0
     }
     if args[0] == "help" { say(chair_help(w.name, (try c.call("POST", "/tools", "")) is .Ok(said) && said == LEADS)); return 0 }
     if args[0] == "news" {

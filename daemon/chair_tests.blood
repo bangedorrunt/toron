@@ -44,11 +44,10 @@ test "a chair told its place was taken does not write there over the new chair's
                 }
                 assert port != 0
                 let c = Caller { port, key: "seat-key" }
-                let env = (try { std.sys.EnvMap.from([("TORON_RESTS", "1"), ("TORON_HOUSE", "$dir/house"), ("TORON_SEAT", "duet"), ("TORON_REPO", "$dir/repo"), ("TORON_PID", "99999999")])? }).ok() ?? std.sys.EnvMap.empty()
+                let env = (try { std.sys.EnvMap.from([("TORON_RESTS", "1"), ("TORON_HOUSE", "$dir/house"), ("TORON_SEAT", "duet"), ("TORON_REPO", "$dir/repo")])? }).ok() ?? std.sys.EnvMap.empty()
                 provide { std.sys.SystemFs, std.sys.SystemStdio, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.Tty.Live, std.sys.Unix.Live, std.sys.Random.Live, std.sys.TlsRoots.Empty, std.sys.Dns.Memory, std.sys.Env = std.sys.Env.Fixed(env) } {
                     let _ = chair(c, [])
                 }
-                provide { std.sys.SystemFs } { assert w.stand() == "rests" }
                 info.with_mutex({ mut v => match v { .Some((_, h)) => h.shutdown(), Option.None => {} } })
                 let _ = carrier.join()
             }
@@ -92,6 +91,76 @@ test "two chairs of one seat never write over one another, in any order" {
             assert new.stand() == "rests"
             let (file, epoch) = newest_own("$dir/house", "duet", "chair")
             assert epoch == 2 && (std.sys.Fs.read_text(file) ?? "") == live
+        }
+    }
+}
+
+/// A made-up daemon that ends the turn with nothing waiting and holds `/wait` open.
+priv layer Holds(whose: str, seen: std.sync.Shared<std.sync.Mutex<str>>): http.Exchange needs { std.sys.Clock, std.sys.Fs } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {}
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        let path = std.text.from_utf8_slice(req.path()) ?? ""
+        if path.contains("/turn/end") { return .Reply(http.Response.text(409, "")) }
+        // While `/wait` is held open, the seat's file already says what the chair is at.
+        let _ = seen.with_mutex({ mut s => s = std.sys.Fs.read_text(whose) ?? "" })
+        std.time.sleep(std.time.seconds(6))
+        .Reply(http.Response.text(200, "no"))
+    }
+}
+
+priv fn serve_holds(info: std.sync.Shared<std.sync.Mutex<Option<(u16, http.ServerHandle)>>>, seen: std.sync.Shared<std.sync.Mutex<str>>, whose: str) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.tasks.Tasks, http.Exchange, http.WorkerLane, http.SseHub, http.Ticker, http.PipeLane } fails { std.sys.IoError } {
+    let (server, handle) = http.BoundServer.bind(.{ port: 0u16 })?
+    defer handle.release()
+    let _ = info.with_mutex({ mut v =>
+        let was = std.mem.replace(mut v, .Some((server.port(), handle.share())))
+        match was { .Some((_, h)) => h.release(), Option.None => {} }
+    })
+    let _: Option<()> = try { server.run()? }
+}
+
+priv fn say_over(whose: str) needs { std.sys.Clock, std.sys.Fs } {
+    std.time.sleep(std.time.millis(200))
+    let _ = try std.sys.Fs.write_atomic(whose, std.bytes.of_str("over"))
+}
+
+test "the chair says rests while the daemon holds the wait open" {
+    let td = provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("toron-chair-rests")?
+        t
+    }
+    defer provide { std.sys.Host } { std.r#test.TempDir.close_quiet(move td) }
+    let dir = provide { std.sys.Host } { std.r#test.TempDir.path(td) }
+    provide { std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let info = std.sync.Shared.new_mutex(Option<(u16, http.ServerHandle)>.None)
+        defer info.release_mutex_with({ move v => match v { .Some((_, h)) => h.release(), Option.None => {} } })
+        let seen = std.sync.Shared.new_mutex("")
+        defer seen.release_mutex()
+        let w = Works { repo: "$dir/repo", house: "$dir/house", name: "duet", epoch: 3 }
+        provide { std.sys.SystemFs, std.sys.SystemEnv } {
+            let _ = try std.sys.Fs.make_dir_all("$dir/house/seats/duet")
+        }
+        scope {
+            provide { std.sys.SystemFs, Holds(w.own("whose"), seen), http.WorkerLane.None, http.SseHub.None, http.Ticker.None, http.PipeLane.None } {
+                let carrier = fork { let _: Option<()> = try { serve_holds(info, seen, w.own("whose"))? } }
+                let port = 0u16
+                for _ in 0..100u64 {
+                    let got = info.with_mutex({ mut v => match v { .Some((p, _)) => p, Option.None => 0u16 } })
+                    if got != 0 { port = got; break }
+                    std.time.sleep(std.time.millis(20))
+                }
+                assert port != 0
+                let c = Caller { port, key: "seat-key" }
+                let poking = fork { say_over(w.own("whose")) }
+                let env = (try { std.sys.EnvMap.from([("TORON_HOUSE", "$dir/house"), ("TORON_SEAT", "duet"), ("TORON_REPO", "$dir/repo"), ("TORON_EPOCH", "3")])? }).ok() ?? std.sys.EnvMap.empty()
+                provide { std.sys.SystemFs, std.sys.SystemStdio, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.Tty.Live, std.sys.Unix.Live, std.sys.Random.Live, std.sys.TlsRoots.Empty, std.sys.Dns.Memory, std.sys.Env = std.sys.Env.Fixed(env) } {
+                    let _ = chair(c, [])
+                }
+                let _ = poking.join()
+                provide { std.sys.SystemFs } { assert w.stand() == "rests" }
+                assert seen.with_mutex({ mut s => s.clone() }) == "rests"
+                info.with_mutex({ mut v => match v { .Some((_, h)) => h.shutdown(), Option.None => {} } })
+                let _ = carrier.join()
+            }
         }
     }
 }
