@@ -34,27 +34,28 @@ export function moves(root, app) {
   // ---- around a change of the page
   let field // Where you were typing before something was laid over it.
   let came = 0 // When this thread came up: what still loads then moves nothing, it just is there.
-  let sliding = false // A smooth follow is on its way to the end.
+  let following = true // Whether the thread follows its live end; only a hand scrolling away lets go.
+  const at_end = n => Math.abs(n.scrollTop - (n.scrollHeight - n.clientHeight)) <= 8
+  app.follow = () => { following = true }
   app.before = () => {
     const rows = new Map([...$$('.swipe')].map(n => [n, n.getBoundingClientRect().top]))
     const comp = $('.page .comp')?.getBoundingClientRect()
-    const chat = $('.chat'), low = chat && chat.scrollHeight - chat.scrollTop - chat.clientHeight < 90
-    const high = chat?.scrollHeight
+    const chat = $('.chat'), high = chat?.scrollHeight
     const veil = $('.veil'), at = document.activeElement
     return () => {
       for (const [n, top] of rows) { if (!n.isConnected) continue; const d = top - n.getBoundingClientRect().top; if (d) glide(n, `translateY(${d}px)`) }
       const box = $('.page .comp')
       if (comp?.width && box) { const r = box.getBoundingClientRect(), dy = comp.top - r.top; if (Math.abs(dy) > 60) glide(box, `translate(${comp.left - r.left}px,${dy}px)`, 560) }
       const now = $('.chat')
-      if (now !== chat) came = performance.now()
-      if (now && now !== chat && app.back?.(now)) { /* where you were in it */ }
+      if (now !== chat) { came = performance.now(); following = true }
+      if (now && now !== chat && app.back?.(now)) { following = at_end(now) }
       else if (now && now !== chat && root.dataset.land === 'mine') { const say = [...now.querySelectorAll('.say')].pop(); if (say) now.scrollTop = say.offsetTop - 80 }
-      // Whoever stands near the end goes along with what comes, and stays where they are while nothing does.
-      // With a hand resting on a button at the end, new words are followed in this same frame so the
-      // button does not slip away under the finger; away from the end nothing is scrolled.
-      else if (now && (now !== chat || low && now.scrollHeight !== high)) {
-        if (aiming) { if (low && now.scrollHeight !== high) { now.scrollTop = now.scrollHeight; sliding = false } }
-        else { sliding = performance.now() - came > 1500 && !move.calm(); now.scrollTo({ top: now.scrollHeight, behavior: sliding ? 'smooth' : 'auto' }) }
+      else if (now && now !== chat) now.scrollTop = now.scrollHeight
+      // One who follows the end goes along with what comes. With a hand resting on a button,
+      // new words are followed in this same frame so the button does not slip away under the finger.
+      else if (now && following && now.scrollHeight !== high) {
+        if (aiming) now.scrollTop = now.scrollHeight
+        else now.scrollTo({ top: now.scrollHeight, behavior: performance.now() - came > 1500 && !move.calm() ? 'smooth' : 'auto' })
       }
       const over = $('.veil')
       if (over && !veil) { field = at; if (!move.keys()) at?.blur?.() }
@@ -104,12 +105,20 @@ export function moves(root, app) {
   }
   // Only a hand going up lets go of the end: new output makes scrollHeight grow, not scrollTop shrink.
   root.addEventListener('scroll', ev => {
-    const p = ev.target.closest?.('.gave'); if (!p) return
-    const now = p.scrollTop, was = +(p.dataset.top ?? now)
-    const end = p.scrollHeight - p.clientHeight, drawnEnd = +(p.dataset.end ?? end)
-    p.dataset.top = String(now)
-    if (Math.abs(now - end) <= 8 || Math.abs(now - drawnEnd) <= 8) p.dataset.follow = ''
-    else if (now < was - 1) p.dataset.follow = 'no'
+    const p = ev.target
+    if (p === $('.chat')) {
+      const now = p.scrollTop, was = +(p.dataset.top ?? now)
+      p.dataset.top = String(now)
+      if (at_end(p)) following = true
+      else if (now < was - 1) following = false
+      return
+    }
+    const gave = p.closest?.('.gave'); if (!gave) return
+    const now = gave.scrollTop, was = +(gave.dataset.top ?? now)
+    const end = gave.scrollHeight - gave.clientHeight, drawnEnd = +(gave.dataset.end ?? end)
+    gave.dataset.top = String(now)
+    if (at_end(gave) || Math.abs(now - drawnEnd) <= 8) gave.dataset.follow = ''
+    else if (now < was - 1) gave.dataset.follow = 'no'
   }, true)
   const fades = () => { for (const n of $$('.tool-calls, .list')) { n.classList.toggle('fade-top', n.scrollTop > 1); n.classList.toggle('fade-bottom', n.scrollHeight - n.clientHeight - n.scrollTop > 1) } }
   root.addEventListener('scroll', ev => { if (ev.target.closest?.('.tool-calls, .list')) fades() }, true)
@@ -272,18 +281,10 @@ export function moves(root, app) {
   // ---- drag: pages go back to the right, sheets go down, a thread slides aside to show what can be
   // done with it. Each can be caught while it still moves, and speed counts as much as distance.
   let drag = null, moved = false, stays = 0, held = false, aiming = false
-  // A smooth slide is over when it arrives, or as soon as a hand scrolls on its own.
-  root.addEventListener('scroll', ev => {
-    const p = ev.target
-    if (p === $('.chat') && p.scrollHeight - p.scrollTop - p.clientHeight < 8) sliding = false
-  }, true)
-  root.addEventListener('scrollend', ev => { if (ev.target === $('.chat')) sliding = false }, true)
-  for (const e of ['wheel', 'touchmove']) root.addEventListener(e, () => { sliding = false }, { passive: true, capture: true })
-  addEventListener('keydown', () => { sliding = false }, { passive: true })
-  // When a hand comes onto a button during a smooth follow, that slide ends at its goal at once.
+  // When a hand comes onto a button while following, a slide under way ends at its goal at once.
   root.addEventListener('pointermove', ev => {
     const over = !!ev.target.closest?.('button'), chat = $('.chat')
-    if (over && !aiming && chat && sliding) { chat.scrollTop = chat.scrollHeight; sliding = false }
+    if (over && !aiming && chat && following && !at_end(chat)) chat.scrollTop = chat.scrollHeight
     aiming = over
   }, { passive: true })
   const unaim = () => { aiming = false }
