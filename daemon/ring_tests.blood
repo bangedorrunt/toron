@@ -51,3 +51,14 @@ test "the two numbers of a signature are 32 bytes each, out of what openssl writ
     }
     assert nums.len() == 2 && core.hex(got[..]) == "${nums[0]}${nums[1]}"
 } }
+
+test "a fresh home gets its ring key, name and ticket from openssl" { provide { std.sys.Host } {
+    let home = ran("/", ["mktemp", "-d", "/tmp/toron-key-XXXXXX"], 10)?
+    defer { let _ = try std.sys.Fs.remove_tree(home.clone()) }
+    let key = ring_key(home.clone())?
+    assert (try { std.sys.Fs.exists(key)? } catch { _ => false })
+    let name = ring_name(home.clone())?
+    assert name.len() == 87
+    let ticket = ticket_for(home.clone(), "fcm.googleapis.com", 1_700_000_000)?
+    assert ticket.split(".").len() == 3 && ticket.split(".")[2].len() == 86
+} }
