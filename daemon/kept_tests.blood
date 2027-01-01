@@ -37,7 +37,7 @@ priv fn walk_step(n: u64, keys: Vec<str>) -> Step {
         ("GET", "/keys"), ("GET", "/code"), ("GET", "/launch"), ("GET", "/life"),
         ("GET", "/wait"), ("GET", "/tools"), ("GET", "/files/words.txt"), ("GET", "/files/nope.txt"),
         ("GET", "/shown/0/0"), ("GET", "/unknown"),
-        ("POST", "/tell"), ("POST", "/tools"), ("POST", "/turn/end"), ("POST", "/turn/tool"),
+        ("POST", "/tell"), ("POST", "/tell?words=0123456789abcdef"), ("POST", "/said"), ("POST", "/tools"), ("POST", "/turn/end"), ("POST", "/turn/tool"),
         ("POST", "/said"), ("POST", "/letters"), ("POST", "/replies"), ("POST", "/files/words.txt"),
         ("POST", "/code"), ("POST", "/grep"), ("POST", "/act"), ("POST", "/key/theme"),
         ("POST", "/servers"), ("POST", "/when"), ("POST", "/back/name"), ("POST", "/shut/1"),
@@ -51,10 +51,12 @@ priv fn walk_step(n: u64, keys: Vec<str>) -> Step {
         "${"x".repeat(400)}",
     ]
     let r = routes[(n * 7 + 3) % routes.len()]
-    let body = if r.1 == "/tell" {
+    let body = if r.1 == "/tell" || r.1.starts_with("/tell?") {
         if n % 3 == 0 { "{\"Ask\":{\"by\":0,\"epoch\":0,\"parent\":null,\"to\":null,\"kind\":{\"Note\":{}},\"text\":\"note\",\"after\":[]}}" }
         else if n % 3 == 1 { std.json.encode(core.In.Go(0)) }
-        else { "{\"Broken\":true}" }
+        else { std.json.encode(core.In.Drop { by: core.YOU, epoch: 0, ask: 99, why: "" }) }
+    } else if r.1 == "/said" {
+        "{\"at\":1,\"id\":\"p\",\"kind\":\"tool\",\"text\":\"make\"}"
     } else { bodies[(n * 11 + 5) % bodies.len()].clone() }
     let auth = keys[(n * 5 + 1) % keys.len()].clone()
     let header = if n % 7 == 0 { "If-None-Match" } else if n % 11 == 0 { "X-Unknown" } else { "" }
