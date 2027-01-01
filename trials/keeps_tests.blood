@@ -200,3 +200,18 @@ test "what toron did and what it turned away is written down, for the app and fo
     let core.Done.Health { health } = std.json.decode<core.Done>(how.trim())? else { fail broken(how) }
     assert health.log.contains("a page broke: it ended")
 } }
+
+test "a play that is killed takes its rex, programs and folder with it" { provide { std.sys.Host } {
+    let h = House.new()?
+    h.terminal("rex")
+    let bo = h.join("bo")?
+    let _ = h.ask(.Some(1), "goal")?
+    let _ = bo.start()?
+    let rex = 0u64
+    for _ in 0..100u64 { rex = h.rex(); if rex != 0 { break }; rest(50) }
+    assert rex > 1 && !procs(h.top).is_empty()
+    slay(h.pid())
+    assert until(15_000, { =>
+        h.rex() == 0 && procs(h.top).is_empty() && !there(h.top)
+    })
+} }

@@ -82,6 +82,7 @@ pub fn House.new() -> House needs { std.sys.Host } fails { Broken } {
 
 /// The same with nothing in it yet, and not up, in a folder with `word` in its name.
 pub fn House.bare(toron: str, word: str = "") -> House needs { std.sys.Host } fails { Broken } {
+    sweep()
     // As the machine itself names it: on a Mac /tmp is another folder's second name.
     let top = runs("/", [], ["sh", "-c", "cd \"$$(mktemp -d \"/tmp/toron-trial-$$0XXXXXX\")\" && pwd -P", word.clone()]).said.trim()
     if top == "" { fail broken("no folder to work in") }
@@ -113,10 +114,12 @@ pub fn House.up(h: House, from: str = "") needs { std.sys.Host } fails { Broken 
     if !until(20_000, { => (try h.call("/world")) is .Ok(_) }) { fail broken("toron does not come up: ${read("${h.top}/up")}") }
 }
 /// Only starts it, after a while.
-pub fn House.back(h: House, ms: i64, from: str = "") -> Ended needs { std.sys.Process, std.sys.Clock } {
+pub fn House.back(h: House, ms: i64, from: str = "") -> Ended needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     rest(ms)
     let argv: Vec<str> = ["sh", "-c", "toron serve --port ${h.port} --panes ${h.panes} </dev/null >/dev/null 2>\"${h.top}/up\" & echo $$! > \"${h.top}/pid\""]
     runs(if from == "" { h.repo } else { from }, h.vars, argv)
+    watch(h.top)
+    runs("/", [], ["sh", "-c", "until [ -s \"$1/pid\" ]; do sleep 0.05; done", "sh", h.top.clone()])
 }
 pub fn House.pid(h: House) -> u64 needs { std.sys.Fs } { std.text.parse_u64(read("${h.top}/pid").trim()) ?? 0 }
 /// Ends it without a word, as a cut of the power would; also the one that it runs itself anew as, to
@@ -131,10 +134,7 @@ pub fn slay(pid: u64) needs { std.sys.Process } { if pid > 1 { let _ = try std.s
 /// Shuts it down and takes everything away.
 pub fn House.end(h: House) needs { std.sys.Host } {
     let _ = h.cmd(["down"])
-    for p in h.pids("") { slay(p) }
-    if !h.top.starts_with("/tmp/toron-trial-") && !h.top.starts_with("/private/tmp/toron-trial-") { return }
-    slay(h.rex())
-    let _ = runs("/", [], ["rm", "-r", "-f", "--", h.top.clone()])
+    clean(h.top)
 }
 
 /// The project as it is at the door it has now.
@@ -318,17 +318,66 @@ pub fn House.told(h: House) -> core.World needs { std.sys.Stdio, std.sys.Net, st
     w
 }
 
-/// The stand of the newest chair of a seat, from its epoch's `whose` file.
-pub fn whose_at(dir: str) -> str needs { std.sys.Fs } {
-    let best = ""
-    let epoch = 0u64
-    for e in std.sys.Fs.list(dir) ?? [] {
-        let parts = e.name.split(".")
-        if parts.len() != 2 || parts[0] != "whose" { continue }
-        let at = std.text.parse_u64(parts[1]) ?? continue
-        if at >= epoch { epoch = at; best = read("$dir/${e.name}") }
+/// All the processes of a play: those whose own line names its folder, and every child of theirs.
+/// Never reaches a process outside that tree, so the Rex this crew sits in is not touched.
+pub fn procs(top: str) -> Vec<u64> needs { std.sys.Process } {
+    let all: Vec<(u64, u64, str)> = []
+    for l in runs("/", [], ["ps", "-Awwo", "pid=,ppid=,command="]).said.split("\n") {
+        let line = l.trim()
+        let i = std.text.find(line, " ") ?? continue
+        let j = std.text.find(line[i + 1..], " ") ?? continue
+        let p = std.text.parse_u64(line[..i]) catch { _ => continue }
+        let pp = std.text.parse_u64(line[i + 1..i + 1 + j]) ?? 0u64
+        all.push((p, pp, line[i + 2 + j..].clone()))
     }
-    best.trim()
+    let out: Vec<u64> = []
+    let grew = true
+    while grew {
+        grew = false
+        for x in all {
+            if out.contains(x.0) { continue }
+            if x.2.contains(top.clone()) || out.any({ p => p == x.1 }) { out.push(x.0); grew = true }
+        }
+    }
+    out
+}
+
+/// Whether `top` is one of the plays' own folders, never the home this crew sits in.
+priv fn own_folder(top: str) -> bool {
+    top.starts_with("/tmp/toron-trial-") || top.starts_with("/private/tmp/toron-trial-")
+}
+
+/// Takes a play's own Rex, programs and folder away. Only processes whose own command names the
+/// play's folder (and their children) are killed, so the Rex this crew sits in is never touched.
+pub fn clean(top: str) needs { std.sys.Process } {
+    if !own_folder(top) { return }
+    let dead = procs(top)
+    for p in dead { slay(p) }
+    let _ = runs("/", [], ["rm", "-r", "-f", "--", top.clone()])
+}
+
+/// Clears what belongs to plays whose own process is gone, when a next play begins.
+pub fn sweep() needs { std.sys.Fs, std.sys.Process } {
+    let dirs = runs("/", [], ["sh", "-c", "for d in /tmp/toron-trial-* /private/tmp/toron-trial-*; do [ -d \"$$d\" ] && echo \"$$d\"; done"]).said
+    for d in dirs.split("\n") {
+        let top = d.trim()
+        if !own_folder(top) { continue }
+        let pid = std.text.parse_u64(read("$top/pid").trim()) ?? 0u64
+        if pid > 1 && (try std.sys.Process.kill(pid, 0)) is .Ok(_) { continue }
+        let live = procs(top)
+        if live.any({ p => (runs("/", [], ["sh", "-c", "ps -p $1 -o command=", "sh", "${p}"]).said.contains("toron serve")) }) { continue }
+        clean(top)
+    }
+}
+
+/// A watcher tied to the play's main process: if that process dies without House.end,
+/// the play's own Rex, programs and folder go with it.
+priv fn watch(top: str) needs { std.sys.Stdio, std.sys.Fs, std.sys.Process } {
+    if !own_folder(top) { return }
+    let script = "#!/bin/sh\ntop=\"$$1\"\npid=\"$$(cat \"$$top/pid\" 2>/dev/null)\"\nwhile [ -n \"$$pid\" ] && kill -0 \"$$pid\" 2>/dev/null; do sleep 0.2; pid=\"$$(cat \"$$top/pid\" 2>/dev/null)\"\ndone\nrm -rf -- \"$$top\"\nfor p in $$(ps -Awwo pid=,command= | grep -F \"$$top\" | awk '{print $$1}'); do kill -9 \"$$p\" 2>/dev/null; done\n"
+    let _: Option<()> = try { write("$top/.guard", script)? }
+    let _ = runs("/", [], ["chmod", "755", "$top/.guard"])
+    let _ = runs("/", [], ["sh", "-c", "if command -v setsid >/dev/null; then setsid nohup \"$1/.guard\" \"$1\" </dev/null >/dev/null 2>&1 & else nohup \"$1/.guard\" \"$1\" </dev/null >/dev/null 2>&1 & fi", "sh", top.clone()])
 }
 
 /// What the newest epoch of `name` says in its `whose` file.
