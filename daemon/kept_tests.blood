@@ -1,13 +1,13 @@
-/// Fixed random walks over the daemon's routes, with every answer kept as a digest.
+/// Fixed random walks over the daemon's routes, with every short answer kept as text.
 namespace toron
 
-/// Replaces machine times, keys, hashes and folder names with words, so a walk is the same anywhere.
 priv fn is_hex(b: u8) -> bool { b >= '0' && b <= '9' || b >= 'a' && b <= 'f' || b >= 'A' && b <= 'F' }
 priv fn is_up(b: u8) -> bool { b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' }
 
-priv fn walk_plain(s: str, dir: str, owner: str, tree: str, seat: str, stale: str, wrong: str) -> str {
+/// Replaces machine times, keys, hashes and folder names with words, so a walk is the same anywhere.
+priv fn walk_plain(s: str, dir: str, keys: Vec<str>) -> str {
     let out = s.replace(dir.clone(), "DIR")
-    for k in [owner.clone(), tree.clone(), seat.clone(), stale.clone(), wrong.clone()] { out = out.replace(k, "KEY") }
+    for k in keys { if k != "" { out = out.replace(k.clone(), "KEY") } }
     let clean = ""
     let i = 0u64
     while i < out.len() {
@@ -24,61 +24,141 @@ priv fn walk_plain(s: str, dir: str, owner: str, tree: str, seat: str, stale: st
     clean
 }
 
-/// One request of a walk, chosen by a fixed seed.
-struct Step { pub method: str, pub path: str, pub body: str, pub auth: str, pub header: str = "" }
+struct WalkReq { pub method: str, pub path: str, pub body: str, pub auth: str, pub head: str = "" }
 
-priv fn walk_step(n: u64, keys: Vec<str>) -> Step {
-    let routes: Vec<(str, str)> = [
-        ("GET", "/log?from=0"), ("GET", "/log?from=999"), ("GET", "/world"), ("GET", "/world?seal"),
-        ("GET", "/world?at"), ("GET", "/ready"), ("GET", "/work"), ("GET", "/tree"),
-        ("GET", "/said/1?from=0"), ("GET", "/letters"), ("GET", "/raw?at=words.txt"),
-        ("GET", "/took"), ("GET", "/landed"), ("GET", "/now"), ("GET", "/past"),
-        ("GET", "/pane/0"), ("GET", "/pane/1"), ("GET", "/pane/2"), ("GET", "/act"),
-        ("GET", "/keys"), ("GET", "/code"), ("GET", "/launch"), ("GET", "/life"),
-        ("GET", "/wait"), ("GET", "/tools"), ("GET", "/files/words.txt"), ("GET", "/files/nope.txt"),
-        ("GET", "/shown/0/0"), ("GET", "/unknown"),
-        ("POST", "/tell"), ("POST", "/tell?words=0123456789abcdef"), ("POST", "/said"), ("POST", "/tools"), ("POST", "/turn/end"), ("POST", "/turn/tool"),
-        ("POST", "/said"), ("POST", "/letters"), ("POST", "/replies"), ("POST", "/files/words.txt"),
-        ("POST", "/code"), ("POST", "/grep"), ("POST", "/act"), ("POST", "/key/theme"),
-        ("POST", "/servers"), ("POST", "/when"), ("POST", "/back/name"), ("POST", "/shut/1"),
-        ("POST", "/mind/1/rests"), ("POST", "/as/duet/1"), ("POST", "/as/duet/1/heard"),
-        ("POST", "/down"), ("POST", "/mcp"),
+/// A route of the project's server, with the request that answers it and the one thing to spoil.
+priv fn serve_asked(n: u64, keys: Vec<str>, commit: str) -> (WalkReq, WalkReq) {
+    let owner = keys[0].clone()
+    let seat = keys[2].clone()
+    let tree = keys[1].clone()
+    let right: Vec<WalkReq> = [
+        WalkReq { method: "GET", path: "/log?from=0", body: "", auth: owner.clone() },
+        WalkReq { method: "GET", path: "/world", body: "", auth: owner.clone() },
+        WalkReq { method: "GET", path: "/world?seal", body: "", auth: owner.clone() },
+        WalkReq { method: "GET", path: "/world?at", body: "", auth: owner.clone() },
+        WalkReq { method: "GET", path: "/ready", body: "", auth: owner.clone() },
+        WalkReq { method: "GET", path: "/work", body: "", auth: seat.clone() },
+        WalkReq { method: "GET", path: "/tree", body: "", auth: owner.clone() },
+        WalkReq { method: "GET", path: "/said/1?from=0", body: "", auth: owner.clone() },
+        WalkReq { method: "GET", path: "/letters", body: "", auth: owner.clone() },
+        WalkReq { method: "GET", path: "/raw?at=words.txt", body: "", auth: owner.clone() },
+        WalkReq { method: "GET", path: "/took", body: "", auth: owner.clone() },
+        WalkReq { method: "GET", path: "/landed", body: "", auth: owner.clone() },
+        WalkReq { method: "GET", path: "/landed/$commit", body: "", auth: owner.clone() },
+        WalkReq { method: "GET", path: "/now", body: "", auth: owner.clone() },
+        WalkReq { method: "GET", path: "/past", body: "", auth: owner.clone() },
+        WalkReq { method: "GET", path: "/pane/1", body: "", auth: owner.clone() },
+        WalkReq { method: "GET", path: "/act", body: "", auth: owner.clone() },
+        WalkReq { method: "GET", path: "/keys", body: "", auth: owner.clone() },
+        WalkReq { method: "GET", path: "/files/words.txt", body: "", auth: owner.clone() },
+        WalkReq { method: "GET", path: "/shown/0/0", body: "", auth: owner.clone() },
+        WalkReq { method: "GET", path: "/wait", body: "", auth: seat.clone() },
+        WalkReq { method: "GET", path: "/life", body: "", auth: owner.clone() },
+        WalkReq { method: "GET", path: "/launch", body: "", auth: seat.clone() },
+        WalkReq { method: "GET", path: "/grep", body: "", auth: owner.clone() },
+        WalkReq { method: "POST", path: "/tell", body: "{\"Ask\":{\"by\":0,\"epoch\":0,\"parent\":null,\"to\":null,\"kind\":{\"Note\":{}},\"text\":\"a kept note\",\"after\":[]}}", auth: owner.clone() },
+        WalkReq { method: "POST", path: "/tools", body: "", auth: seat.clone() },
+        WalkReq { method: "POST", path: "/turn/end", body: "", auth: seat.clone() },
+        WalkReq { method: "POST", path: "/turn/tool", body: "", auth: seat.clone() },
+        WalkReq { method: "POST", path: "/said", body: "{\"at\":1,\"id\":\"k1\",\"kind\":\"tool\",\"name\":\"bash\",\"text\":\"make\",\"ms\":12}", auth: seat.clone() },
+        WalkReq { method: "POST", path: "/letters", body: "{\"at\":1,\"from\":\"there\",\"all\":false,\"said\":[]}", auth: owner.clone() },
+        WalkReq { method: "POST", path: "/files/kept.txt", body: "kept bytes", auth: owner.clone() },
+        WalkReq { method: "POST", path: "/code", body: "words.txt", auth: owner.clone() },
+        WalkReq { method: "POST", path: "/code?from=0", body: "words.txt", auth: owner.clone() },
+        WalkReq { method: "POST", path: "/grep", body: "{\"text\":\"one\",\"exact\":false}", auth: owner.clone() },
+        WalkReq { method: "POST", path: "/act", body: "kept", auth: owner.clone() },
+        WalkReq { method: "POST", path: "/key/theme", body: "night", auth: owner.clone() },
+        WalkReq { method: "POST", path: "/servers", body: "{\"name\":\"there\"}", auth: owner.clone() },
+        WalkReq { method: "POST", path: "/when", body: "{\"when\":{\"at\":\"12:00\"}}", auth: owner.clone() },
+        WalkReq { method: "POST", path: "/shut/1", body: "", auth: owner.clone() },
+        WalkReq { method: "POST", path: "/mind/1/rests", body: "", auth: owner.clone() },
+        WalkReq { method: "POST", path: "/as/duet/1", body: "{}", auth: owner.clone() },
+        WalkReq { method: "POST", path: "/tools", body: "", auth: tree.clone() },
     ]
-    let bodies: Vec<str> = [
-        "", "{}", "not json", "{\"asks\":[1]}", "{\"at\":1,\"id\":\"q\",\"kind\":\"more\",\"text\":\"hi\"}",
-        "{\"key\":\"set/theme\",\"value\":\"=night\"}", "{\"what\":[\"words.txt\"]}",
-        "{\"what\":{\"text\":\"one\",\"exact\":false}}", "{\"at\":1,\"id\":\"p\",\"kind\":\"tool\",\"text\":\"make\"}",
-        "${"x".repeat(400)}",
-    ]
-    let r: (str, str) = if n % 40 == 7 { ("POST", "/tell?words=0123456789abcdef") }
-        else if n % 40 == 19 { ("POST", "/said") }
-        else { routes[(n * 7 + 3) % routes.len()].clone() }
-    let body = if r.1 == "/tell" || r.1.starts_with("/tell?") {
-        if n % 3 == 0 { "{\"Ask\":{\"by\":0,\"epoch\":0,\"parent\":null,\"to\":null,\"kind\":{\"Note\":{}},\"text\":\"note\",\"after\":[]}}" }
-        else if n % 3 == 1 { std.json.encode(core.In.Go(0)) }
-        else { std.json.encode(core.In.Drop { by: core.YOU, epoch: 0, ask: 99, why: "" }) }
-    } else if r.1 == "/said" {
-        "{\"at\":1,\"id\":\"p\",\"kind\":\"tool\",\"text\":\"make\"}"
-    } else { bodies[(n * 11 + 5) % bodies.len()].clone() }
-    let auth = if n % 40 == 7 { keys[0].clone() } else if n % 40 == 19 { keys[3].clone() } else { keys[(n * 5 + 1) % keys.len()].clone() }
-    let header = if n % 7 == 0 { "If-None-Match" } else if n % 11 == 0 { "X-Unknown" } else { "" }
-    Step { method: r.0, path: r.1, body, auth, header }
+    let one = right[(n * 7 + 3) % right.len()].clone()
+    // The same request with one thing wrong: key, body, range or name.
+    let bad = if n % 4 == 0 { WalkReq { auth: "0.0.${"0".repeat(64)}", ..one.clone() } }
+        else if n % 4 == 1 { WalkReq { body: "not json", ..one.clone() } }
+        else if n % 4 == 2 { WalkReq { path: "${one.path}/nope", ..one.clone() } }
+        else { WalkReq { head: "If-None-Match", ..one.clone() } }
+    (one, bad)
 }
 
-/// Runs one fixed seed over all the daemon's routes and returns its kept lines.
-priv fn walk_lines(seed: u64, h: std.sync.Shared<std.sync.Mutex<House>>, keys: Vec<str>, dir: str) -> Vec<str> needs { http.Exchange, std.sys.Stdio } {
+/// A route of the app's server, with the request that answers it and one thing to spoil.
+priv fn hub_asked(n: u64, key: str) -> (WalkReq, WalkReq) {
+    let right: Vec<WalkReq> = [
+        WalkReq { method: "GET", path: "/", body: "", auth: "" },
+        WalkReq { method: "GET", path: "/index.html", body: "", auth: "" },
+        WalkReq { method: "GET", path: "/feed", body: "", auth: "" },
+        WalkReq { method: "GET", path: "/ready", body: "", auth: "" },
+        WalkReq { method: "GET", path: "/need", body: "", auth: "" },
+        WalkReq { method: "GET", path: "/limits", body: "", auth: "" },
+        WalkReq { method: "GET", path: "/alerts", body: "", auth: "" },
+        WalkReq { method: "GET", path: "/signed", body: "", auth: "" },
+        WalkReq { method: "GET", path: "/pack/1", body: "", auth: "" },
+        WalkReq { method: "GET", path: "/p/1/world?key=$key", body: "", auth: "" },
+        WalkReq { method: "GET", path: "/m/there/p/1/world?key=$key", body: "", auth: "" },
+        WalkReq { method: "POST", path: "/wish", body: "{\"path\":\"p/1\"}", auth: "" },
+        WalkReq { method: "POST", path: "/reach/there", body: "{}", auth: "" },
+        WalkReq { method: "POST", path: "/steer", body: "{}", auth: "" },
+        WalkReq { method: "POST", path: "/gone", body: "{}", auth: "" },
+        WalkReq { method: "POST", path: "/broke", body: "{}", auth: "" },
+        WalkReq { method: "POST", path: "/mark", body: "{\"key\":\"set/theme\",\"value\":\"=night\"}", auth: "" },
+        WalkReq { method: "POST", path: "/pair", body: "", auth: "" },
+        WalkReq { method: "POST", path: "/enter", body: "{}", auth: "" },
+        WalkReq { method: "POST", path: "/need", body: "hello", auth: "" },
+        WalkReq { method: "POST", path: "/limits/look", body: "{}", auth: "" },
+        WalkReq { method: "POST", path: "/alerts", body: "{\"at\":\"\",\"id\":1,\"all\":false}", auth: "" },
+        WalkReq { method: "POST", path: "/coming/abc", body: "{}", auth: "" },
+        WalkReq { method: "POST", path: "/p/1/tell?key=$key", body: "{\"Ask\":{\"by\":0,\"epoch\":0,\"parent\":null,\"to\":null,\"kind\":{\"Note\":{}},\"text\":\"hub note\",\"after\":[]}}", auth: "" },
+        WalkReq { method: "POST", path: "/m/there/p/1/tell?key=$key", body: "{}", auth: "" },
+    ]
+    let base = right[(n * 7 + 1) % right.len()].clone()
+    let one = WalkReq { path: if base.path.contains("?key=") { base.path.replace("$key", key.clone()) } else { base.path.clone() }, auth: key.clone(), ..base.clone() }
+    let bad = if n % 4 == 0 { WalkReq { auth: "0.0.${"0".repeat(64)}", ..one.clone() } }
+        else if n % 4 == 1 { WalkReq { body: "not json", ..one.clone() } }
+        else if n % 4 == 2 { WalkReq { path: "${one.path}/nope", ..one.clone() } }
+        else { WalkReq { head: "If-None-Match", ..one.clone() } }
+    (one, bad)
+}
+
+priv fn call_it(a: WalkReq) -> str needs { http.Exchange } {
+    let req = if a.method == "GET" { http.TestReq.get(a.path.clone()) } else { http.TestReq.post(a.path.clone()) }
+    let req = if a.auth != "" { req.bearer(a.auth.clone()) } else { req }
+    let req = req.body_text(a.body.clone())
+    let req = if a.head != "" { req.header(a.head.clone(), "1") } else { req }
+    let res = http.call_exchange(req)
+    let text = std.text.from_utf8_lossy(res.body.view_of())
+    if text.len() >= 2_000 { "${res.status} LONG ${core.short_hash(std.bytes.of_str(text))}" }
+    else { "${res.status} ${text.replace("\n", "\\n")}" }
+}
+
+priv fn serve_walk(seed: u64, h: std.sync.Shared<std.sync.Mutex<House>>, hub: std.sync.Shared<std.sync.Mutex<Hub>>, keys: Vec<str>, dir: str, commit: str) -> Vec<str> needs { http.Exchange } {
     let out: Vec<str> = []
-    for s in 0..40u64 {
-        let st = walk_step(s + seed * 100, keys.clone())
-        let req = if st.method == "GET" { http.TestReq.get(st.path.clone()) } else { http.TestReq.post(st.path.clone()) }
-        let req = req.bearer(st.auth.clone()).body_text(st.body.clone())
-        let req = if st.header != "" { req.header(st.header.clone(), "1") } else { req }
-        let res = http.call_exchange(req)
-        let text = std.text.from_utf8_lossy(res.body.view_of())
-        let kind = res.content_type() ?? ""
-        let digest = core.short_hash(std.bytes.of_str(walk_plain(text, dir, keys[0].clone(), keys[1].clone(), keys[2].clone(), keys[3].clone(), keys[4].clone())))
-        let log = h.with_mutex({ mut h => h.log.lines() })
-        out.push("${seed} ${s} ${st.method} ${st.path} ${res.status} $kind $digest $log")
+    for s in 0..48u64 {
+        let n = s + seed * 100
+        let (good, bad) = serve_asked(n, keys.clone(), commit.clone())
+        let pick = if s % 4 == 3 { bad } else { good }
+        let answer = call_it(pick)
+        let plain = walk_plain(answer, dir, keys.clone())
+        let digest = if plain.len() >= 2_000 { core.short_hash(std.bytes.of_str(plain)) } else { plain }
+        let kind = if s % 4 == 3 { "BAD" } else { "OK" }
+        out.push("${seed} ${s} $kind ${pick.method} ${walk_plain(pick.path, dir, keys.clone())} $digest")
+    }
+    out
+}
+
+priv fn hub_walk(seed: u64, h: std.sync.Shared<std.sync.Mutex<House>>, hub: std.sync.Shared<std.sync.Mutex<Hub>>, keys: Vec<str>, dir: str, commit: str, hub_key: str) -> Vec<str> needs { http.Exchange } {
+    let out: Vec<str> = []
+    for s in 0..48u64 {
+        let n = s + seed * 100
+        let (good, bad) = hub_asked(n, hub_key.clone())
+        let pick = if s % 4 == 3 { bad } else { good }
+        let answer = call_it(pick)
+        let plain = walk_plain(answer, dir, keys.clone())
+        let digest = if plain.len() >= 2_000 { core.short_hash(std.bytes.of_str(plain)) } else { plain }
+        let kind = if s % 4 == 3 { "BAD" } else { "OK" }
+        out.push("${seed} ${s} $kind ${pick.method} ${walk_plain(pick.path, dir, keys.clone())} $digest")
     }
     out
 }
@@ -88,89 +168,111 @@ test "fixed walks over the daemon's routes stand as they were kept" { provide { 
     defer provide { std.sys.Host } { std.r#test.TempDir.close_quiet(move td) }
     let dir = provide { std.sys.Host } { std.r#test.TempDir.path(td) }
     let repo = "$dir/repo"
-    let _ = try { std.sys.Fs.make_dir_all("$repo/.toron/files")? } catch { _ => {} }
-    let _ = try { std.sys.Fs.write_atomic("$repo/words.txt", std.bytes.of_str("one = 1\n"))? } catch { _ => {} }
-    let _ = try { std.sys.Fs.write_atomic("$repo/.toron/files/words.txt", std.bytes.of_str("one = 1\n"))? } catch { _ => {} }
+    for d in ["$repo/docs", "$repo/src", "$repo/.toron/files", "$dir/web", "$dir/home", "$dir/panes", "$dir/seats/duet"] {
+        let _ = try { std.sys.Fs.make_dir_all(d)? } catch { _ => {} }
+    }
+    let _ = try { let _ = ran(repo.clone(), ["git", "init", "-qb", "main"], 10)? } catch { _ => {} }
+    let _ = try { let _ = ran(repo.clone(), ["git", "config", "user.name", "kept"], 10)? } catch { _ => {} }
+    let _ = try { let _ = ran(repo.clone(), ["git", "config", "user.email", "kept@localhost"], 10)? } catch { _ => {} }
+    let files: Vec<(str, str)> = [
+        ("$repo/words.txt", "one = 1\n"), ("$repo/README.md", "# Kept example\n"),
+        ("$repo/docs/guide.md", "# Guide\n"), ("$repo/src/main.ts", "export const one = 1\n"),
+        ("$repo/.toron-check", "grep -q . words.txt\n"),
+        ("$repo/.toron/files/words.txt", "one = 1\n"),
+        ("$repo/.toron/files/README.md", "# Kept example\n"),
+        ("$repo/.toron/files/shot.svg", "<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'></svg>\n"),
+        ("$dir/web/index.html", "<!doctype html><title>kept</title>\n"),
+        ("$dir/web/app.js", "console.log('kept')\n"),
+        ("$dir/panes/bo", "rex 0 kept-pane\n"),
+        ("$dir/seats/duet/chair", "[\"TORON_SEAT=duet\"]\n"),
+        ("$dir/home/projects", "{\"next\":2,\"guests\":[{\"id\":1,\"name\":\"An iPhone\",\"since\":1700000000000,\"seal\":\"kept\",\"ring\":\"https://fcm.googleapis.com\",\"all\":false,\"used\":1700000000000}]}"),
+    ]
+    for (path, text) in files { let _ = try { std.sys.Fs.write_atomic(path, text)? } catch { _ => {} } }
+    for _ in 0..2u64 {
+        let _ = try { let _ = ran("/", ["sh", "-c", "cd \"$1\" && GIT_AUTHOR_DATE='1700000000 +0000' GIT_COMMITTER_DATE='1700000000 +0000' git add -A && GIT_AUTHOR_DATE='1700000000 +0000' GIT_COMMITTER_DATE='1700000000 +0000' git commit -qm kept", "sh", repo.clone()], 10)? } catch { _ => {} }
+        if (try { std.sys.Fs.read_text("$repo/words.txt")? } catch { _ => "" }) == "one = 1\n" {
+            let _ = try { std.sys.Fs.write_atomic("$repo/words.txt", std.bytes.of_str("one = 10\n"))? } catch { _ => {} }
+        }
+    }
+    let commit = (try { ran(repo.clone(), ["git", "rev-parse", "HEAD"], 10)? } catch { _ => "" })
+    let hub_key = core.hex((try { house_key("$dir/home/key")? } catch { _ => std.bytes.of_str("kept") }))
     let h = House.open("$repo/.toron", repo, "kept", 1_700_000_000_000)?
-    // A world with captains, a crew, asks in several states, landed work, a guest and a seat outside.
-    let adds: Vec<core.In> = [
+    let events: Vec<core.In> = [
         .Join { name: "ada", role: .Captain, model: "" },
         .Join { name: "bo", role: .Crew, model: "" },
         .Join { name: "duet", role: .Captain, model: "outside" },
-    ]
-    for x in adds { let _ = try { h.tell(1_700_000_000_000, x)? } catch { _ => {} } }
-    let asks: Vec<core.In> = [
         .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Work { check: "grep -q one words.txt", review: false }, text: "one is ten", after: [], plan: false },
         .Ask { by: core.YOU, epoch: 0, parent: .None, to: .None, kind: .Reply { choices: ["Yes", "No"] }, text: "Ship it?", after: [], plan: false },
         .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Note, text: "a note", after: [], plan: false },
+        .Called(1), .TurnStart { seat: 1, epoch: 1 }, .ToolEnd { seat: 1, epoch: 1 },
+        .Listen { seat: 1, epoch: 1, on: true },
+        .Send { by: 1, epoch: 1, asks: [0], patch: "diff --git a/words.txt b/words.txt\n@@ -1 +1 @@\n-one = 1\n+one = 10\n" },
+        .Landed { commit: commit.clone(), done: [0] },
+        .Answer { by: 1, epoch: 1, ask: 1, ok: true, text: "Yes" },
     ]
-    for x in asks { let _ = try { h.tell(1_700_000_000_001, x)? } catch { _ => {} } }
+    for x in events { let _ = try { h.tell(1_700_000_000_001, x)? } catch { _ => {} } }
+    let said = "{\"at\":1700000000002,\"id\":\"k1\",\"kind\":\"tool\",\"name\":\"bash\",\"text\":\"make\",\"ms\":12}\n{\"at\":1700000000003,\"id\":\"k2\",\"kind\":\"text\",\"text\":\"done\"}\n"
+    let _ = h.show(1, std.bytes.of_str(said))
     let owner = h.token(core.YOU, 0)
     let tree = h.token(core.YOU, TREE)
     let seat = h.token(1, 1)
     let stale = h.token(1, 2)
     let wrong = "0.0.${"0".repeat(64)}"
+    let keys: Vec<str> = [owner.clone(), tree.clone(), seat.clone(), stale.clone(), wrong.clone(), hub_key.clone()]
     let h = std.sync.Shared.new_mutex<House>(move h)
     defer h.release_mutex_with({ move h => h.close() })
-    let keys: Vec<str> = [owner.clone(), tree.clone(), seat.clone(), stale.clone(), wrong.clone(), ""]
+    let hub = std.sync.Shared.new_mutex<Hub>(Hub { home: "$dir/home", me: "/bin/toron", key: hub_key.clone(), name: "kept", port: 7717, shelf: std.json.decode<Shelf>(std.sys.Fs.read_text("$dir/home/projects") ?? "{}") ?? Shelf {}, projects: [], machines: [] })
+    defer hub.release_mutex_with({ move h => {} })
     let lines: Vec<str> = []
     provide { Door(h, Panes { kind: .Hidden, session: "kept" }, 7717, "/bin/toron"), CodeWorker(h), http.WorkerLane.None, http.SseHub.None, http.PipeLane.None } {
-        for seed in 0..3u64 {
-            for l in walk_lines(seed, h, keys.clone(), dir.clone()) { lines.push(l.clone()) }
+        for seed in 0..4u64 {
+            for l in serve_walk(seed, h, hub, keys.clone(), dir.clone(), commit.clone()) { lines.push(l.clone()) }
         }
     }
-    let hub = std.sync.Shared.new_mutex<Hub>(Hub { home: "$dir/home", me: "/bin/toron", key: owner.clone(), name: "kept", port: 7717, shelf: Shelf {}, projects: [], machines: [] })
-    defer hub.release_mutex_with({ move h => {} })
     provide { Hall(hub, "$dir/web"), http.WorkerLane.None, http.SseHub.None, http.Ticker.None, http.PipeLane.None, http.LiteralLookup } {
-        for seed in 0..3u64 {
-            for l in hall_lines(seed, hub, dir.clone(), owner.clone()) { lines.push(l.clone()) }
+        for seed in 0..4u64 {
+            for l in hub_walk(seed, h, hub, keys.clone(), dir.clone(), commit.clone(), hub_key.clone()) { lines.push(l.clone()) }
         }
     }
-    let said = "${std.text.join(lines, "\n")}\n"
+    // Every route of both servers has a 200 (or stands on the short reason list below).
+    let reasons: Vec<str> = [
+        "GET /feed, GET /limits, POST /wish: pull streams need call_stream, not call_exchange",
+        "GET /p/1/world, GET /m/there/p/1/world, POST /p/1/tell, POST /m/there/p/1/tell: proxy to a project server or reached machine",
+        "POST /steer, POST /gone, POST /coming/abc, POST /enter: need a live steer/part/invite that the made-up house has not got",
+        "GET /pack/1, GET /signed: need a signed-in machine's pack or a waiting sign-in",
+        "POST /reach/there: needs a machine reached over the net",
+    ]
+    let ok_routes: Vec<str> = []
+    for l in lines {
+        let p = l.split(" ")
+        if p[2] == "OK" && (p[5] == "200" || p[5] == "204") { ok_routes.push("${p[3]} ${p[4].split("?")[0]}") }
+    }
+    let seen_routes: Vec<str> = []
+    for n in 0..64u64 {
+        let (good, _) = serve_asked(n, keys.clone(), commit.clone())
+        let path = "${good.method} ${good.path.split("?")[0]}"
+        if !seen_routes.contains(path.clone()) { seen_routes.push(path.clone()) }
+        let (hgood, _) = hub_asked(n, hub_key.clone())
+        let hpath = "${hgood.method} ${hgood.path.split("?")[0]}"
+        if !seen_routes.contains(hpath.clone()) { seen_routes.push(hpath.clone()) }
+    }
+    let missing: Vec<str> = []
+    for route in seen_routes {
+        if !ok_routes.contains(route.clone()) && !reasons.any({ r => r.contains(route.clone()) }) { missing.push(route.clone()) }
+    }
+    assert std.text.join(missing, ", ") == ""
+    let said_walks = "${std.text.join(lines, "\n")}\n"
     let kept = std.sys.Fs.read_text("daemon/kept/walks.txt") ?? ""
     if std.sys.Env.var("KEEP") is .Some(_) {
-        let _ = try { std.sys.Fs.write_atomic("daemon/kept/walks.txt", std.bytes.of_str(said))? } catch { _ => {} }
+        let _ = try { std.sys.Fs.write_atomic("daemon/kept/walks.txt", std.bytes.of_str(said_walks))? } catch { _ => {} }
     } else {
-        let mine = said.split("\n")
+        if said_walks == kept { return }
+        let mine = said_walks.split("\n")
         let was = kept.split("\n")
         let at = 0u64
         while at < mine.len() && at < was.len() && mine[at] == was[at] { at += 1 }
-        let before = if at > 0 { mine[at - 1].clone() } else { "start" }
-        if said == kept { return }
         let a_line = if at < was.len() { was[at] } else { "END" }
         let b_line = if at < mine.len() { mine[at] } else { "END" }
-        assert "SAME($at) before=$before\n  kept=$a_line\n  new =$b_line" == "SHOW"
+        assert "WALK DIFF at line $at\n  kept=$a_line\n  new =$b_line" == "SHOW"
     }
 } }
-
-/// A walk over the hub's own routes, with the same seeds and a made-up house behind it.
-priv fn hall_step(n: u64) -> (str, str, str, str) {
-    let routes: Vec<(str, str)> = [
-        ("GET", "/"), ("GET", "/index.html"), ("GET", "/feed"), ("GET", "/ready"),
-        ("GET", "/need"), ("GET", "/limits"), ("GET", "/alerts"), ("GET", "/signed"),
-        ("GET", "/pack/1"), ("GET", "/p/1/world"), ("GET", "/p/1/log"), ("GET", "/p/1/now"),
-        ("GET", "/m/there/p/1/world"), ("GET", "/?key=wrong"), ("GET", "/app.wasm"),
-        ("POST", "/wish"), ("POST", "/reach/there"), ("POST", "/steer"), ("POST", "/gone"),
-        ("POST", "/broke"), ("POST", "/down"), ("POST", "/mark"), ("POST", "/pair"),
-        ("POST", "/enter"), ("POST", "/need"), ("POST", "/limits/look"),
-        ("POST", "/alerts"), ("POST", "/coming/abc"), ("POST", "/p/1/tell"), ("POST", "/m/there/p/1/tell"),
-    ]
-    let bodies: Vec<str> = ["", "{}", "not json", "{\"key\":\"set/theme\",\"value\":\"=night\"}", "{\"when\":{\"at\":\"12:00\"}}"]
-    let r = routes[(n * 7 + 1) % routes.len()].clone()
-    (r.0, r.1, bodies[(n * 11 + 3) % bodies.len()].clone(), if n % 5 == 0 { "If-None-Match" } else { "" })
-}
-
-priv fn hall_lines(seed: u64, hub: std.sync.Shared<std.sync.Mutex<Hub>>, dir: str, key: str) -> Vec<str> needs { http.Exchange } {
-    let out: Vec<str> = []
-    for s in 0..40u64 {
-        let (method, path, body, header) = hall_step(s + seed * 100)
-        let req = if method == "GET" { http.TestReq.get(path.clone()) } else { http.TestReq.post(path.clone()) }
-        let req = req.bearer(key.clone()).body_text(body.clone())
-        let req = if header != "" { req.header(header.clone(), "1") } else { req }
-        let res = http.call_exchange(req)
-        let text = std.text.from_utf8_lossy(res.body.view_of())
-        let digest = core.short_hash(std.bytes.of_str(walk_plain(text, dir, key.clone(), "", "", "", "")))
-        out.push("${seed} ${s} H $method $path ${res.status} $digest")
-    }
-    out
-}
