@@ -203,13 +203,15 @@ test "what toron did and what it turned away is written down, for the app and fo
 
 test "a dead play's rex, programs and folder go when the next play starts" { provide { std.sys.Host } {
     let h = House.new()?
-    h.terminal("rex")
+    // A machine without Rex, as GitHub's Mac is, has its programs and folder to lose all the same.
+    let with = h.run(["sh", "-c", "command -v rex"]).ok
+    if with { h.terminal("rex") }
     let bo = h.join("bo")?
     let _ = h.ask(.Some(1), "goal")?
     let _ = bo.start()?
     let rex = 0u64
-    for _ in 0..100u64 { rex = h.rex(); if rex != 0 { break }; rest(50) }
-    assert rex > 1 && !procs(h.top).is_empty()
+    for _ in 0..100u64 { rex = h.rex(); if !with || rex != 0 { break }; rest(50) }
+    assert (!with || rex > 1) && !procs(h.top).is_empty()
     slay(h.pid())
     let _ = try std.sys.Fs.write_atomic("${h.top}/play", std.bytes.of_str("99999999 ${now()}\n"))
     let next = House.bare(toron()?)?

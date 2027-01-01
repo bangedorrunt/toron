@@ -338,7 +338,7 @@ pub fn House.whose(h: House, name: str) -> str needs { std.sys.Fs } {
 }
 
 /// The processes of a play that is gone: pids it wrote down in `pid` or `rex.pid` that are
-/// really its own (its toron, or its Rex with that play's HOME), and every descendant of theirs.
+/// really its own (its toron, also as your PATH finds it, or its Rex, by that play's HOME), and every descendant of theirs.
 /// A number reused by another program, or a stranger that only mentions the folder, is never touched.
 pub fn procs(top: str) -> Vec<u64> needs { std.sys.Fs, std.sys.Process } {
     let written: Vec<u64> = []
@@ -363,7 +363,7 @@ pub fn procs(top: str) -> Vec<u64> needs { std.sys.Fs, std.sys.Process } {
         let own = all.any({ x =>
             x.0 == p && (
                 x.2.trim().starts_with("$top/bin/toron")
-                || (x.2.trim().starts_with("rex server run") && (runs("/", [], ["sh", "-c", "if [ -r /proc/$$1/environ ]; then tr '\\0' '\\n' < /proc/$$1/environ; else ps eww -p $$1 2>/dev/null; fi", "sh", "${p}"]).said.contains("HOME=$top/home")))
+                || ((x.2.trim().starts_with("rex server run") || x.2.trim().starts_with("toron serve ")) && (runs("/", [], ["sh", "-c", "if [ -r /proc/$$1/environ ]; then tr '\\0' '\\n' < /proc/$$1/environ; else ps eww -p $$1 2>/dev/null; fi", "sh", "${p}"]).said.contains("HOME=$top/home")))
                 || (x.2.trim().starts_with("sh -c") && x.2.contains("toron serve --port") && x.2.contains("$top/up"))
             )
         })
