@@ -70,6 +70,9 @@ export default { id: "toron", setup: async ({ event, mcp, session, tool }) => {
     "session.tool.failed": (d, at) => over(d, at, d.error.message, true),
     "session.step.started": (d) => { now.runs = `${d.model.providerID}/${d.model.id}`; },
     "session.step.ended": ({ assistantMessageID: id, tokens: t, cost }) => show(id, { kind: "use", name: now.runs ?? model, given: "opencode", read: t.input + t.cache.read + t.cache.write, wrote: t.output + t.reasoning, kept: t.cache.read, put: t.cache.write, paid: cost }),
+    // A shortened memory is told with the tokens of the summary, or with why it failed.
+    "session.compaction.ended": (d, at) => show(`compact ${at}`, { at, kind: "use", name: "compact", text: d.reason ?? "manual", given: "opencode", read: d.tokens?.input ?? 0, wrote: d.tokens?.output ?? 0 }),
+    "session.compaction.failed": (d, at) => show(`compact ${at}`, { at, kind: "use", name: "compact", text: d.error?.message ?? "compaction failed", given: "opencode", bad: true }),
     // The turn is over: go on when something is left, otherwise wait for a ring.
     "session.execution.succeeded": async () => {
       const left = await tell("/turn/end").catch(() => "");

@@ -82,7 +82,9 @@ pub fn hook_claude(c: Caller, word: str) -> u8 needs { std.sys.Host } {
 // What it did, for the eye
 
 @derive(std.Json)
-struct Row { type: str = "", timestamp: str = "", message: Option<Message> = .None, promptId: str = "", promptSource: str = "", attachment: Option<Queued> = .None }
+struct Row { type: str = "", subtype: str = "", timestamp: str = "", uuid: str = "", message: Option<Message> = .None, promptId: str = "", promptSource: str = "", attachment: Option<Queued> = .None, content: str = "", compactMetadata: Option<Compact> = .None }
+@derive(std.Json)
+struct Compact { trigger: str = "", preTokens: u64 = 0, postTokens: u64 = 0 }
 /// Words that were typed while it was at work.
 @derive(std.Json)
 struct Queued { type: str = "", prompt: Option<std.json.Value> = .None, commandMode: str = "", origin: Option<Origin> = .None }
@@ -122,6 +124,13 @@ priv fn Caller.mirror(c: Caller, path: str) needs { std.sys.Host } {
 fn Row.said(r: Row) -> Vec<core.Said> {
     let out: Vec<core.Said> = []
     let at = (std.time.parse_rfc3339(r.timestamp) ?? return out).ns / 1_000_000
+    // Claude Code writes a compact_boundary system line with the token counts around the summary.
+    if r.type == "system" && r.subtype == "compact_boundary" {
+        let m = r.compactMetadata ?? Compact {}
+        let why = if r.content != "" { r.content.clone() } else { "Conversation compacted" }
+        out.push(core.Said { at, id: r.uuid.clone(), kind: "use", name: "compact", text: why, given: "claude", read: m.preTokens, wrote: m.postTokens })
+        return out
+    }
     if r.attachment is .Some(q) && q.type == "queued_command" && q.commandMode == "prompt" && (q.origin ?? Origin { kind: "human" }).kind == "human" && q.prompt is .Some(p) && typed(p) is .Some(text) { out.push(core.Said { at, id: "typed $at", kind: "you", text }) }
     let .Some(m) = r.message else { return out }
     if r.type == "user" && r.promptSource == "typed" { if m.content is .Some(p) && typed(p) is .Some(text) { out.push(core.Said { at, id: r.promptId.clone(), kind: "you", text }) }; return out }

@@ -91,6 +91,23 @@ test "a queue longer than three folds behind Show all N queued, and each waiting
     assert stands_there(view(m), { e => e.attr("aria-label") == .Some("Queued message 4 of 4, not sent") }) is .Some(_)
     assert m.press("Show fewer")?
     assert !(stands_there(view(m), { e => e.attr("data-name") == .Some("ask 3") }) is .Some(_)) && m.says("Show all 4 queued")
+    // The second moved down goes below the fold, which opens for it.
+    m.on(.Reorder { room: "1", ask: 2, after: [3], words: core.short_hash(std.bytes.of_str("Second wait")) })
+    assert m.says("Show fewer")
+}
+
+test "a long queue can be opened when the start of the thread is too far back to be drawn" {
+    let m = started("Say hello")?
+    m.on(.Go(ASKED))
+    let _ = m.wakes(1)
+    let to = To.Thread { room: "1", ask: 0 }
+    for i in 0..24i64 {
+        m.on(.Draft { to: to.clone(), text: "Wait $i" })
+        m.out = []
+        m.on(.Other(to.clone()))
+        m.sent(5000 + i * 1000)?
+    }
+    assert m.says("Show all 24 queued")
 }
 
 test "a limit banner holds only this seat, puts the thread off until the reset, and wakes it once" {
@@ -550,7 +567,7 @@ test "an agent's memory is shortened or begun afresh from its thread, and only w
     assert m.says("Shorten its memory") && m.says("Begin afresh")
     m.out = []
     m.on(.Mind { room: "1", seat: 1, how: "less" })
-    assert m.out[0].path == "p/1/mind/1/less" && m.find is .None
+    assert m.out.any({ o => o.path == "p/1/mind/1/less" }) && m.find is .None
     m.reply(m.out[0].id, true, "")
     assert m.says("ada shortens its memory")
     // To let it go is asked first.
@@ -906,4 +923,105 @@ test "ANSI styles and ink match each escape, and plain words carry no style" {
     assert ansi_words("$esc[38;2;1;2mrgb") == "rgb"
     // A final byte at the low edge of a two-byte escape ends it and keeps the next word.
     assert ansi_words("$esc(0plain") == "plain"
+}
+
+/// A thread in which a harness told of one shortened memory, as read.
+priv fn shortened(move said: core.Said) -> str fails { std.json.Bad } {
+    let m = started("Do it")?
+    let _ = m.wakes(1)
+    m.on(.Go(ASKED))
+    let _ = m.wants()
+    m.hear("p/1/said/1", move said)
+    m.readies()
+    read_all(view(m))
+}
+
+test "a compaction divider says what was before and after, as far as the harness told it" {
+    // Claude Code and OpenCode give both; Pi may leave out what it wrote, and any of them all of it.
+    assert shortened(core.Said { at: 4000, id: "c", name: "compact", kind: "use", read: 40000, wrote: 12000, text: "manual" })?.contains("Context compacted (40k \u{2192} 12k tokens)")
+    assert shortened(core.Said { at: 4000, id: "c", name: "compact", kind: "use", read: 40000 })?.contains("Context compacted (40k tokens before)")
+    assert shortened(core.Said { at: 4000, id: "c", name: "compact", kind: "use", wrote: 12000 })?.contains("Context compacted (12k tokens after)")
+    let bare = shortened(core.Said { at: 4000, id: "c", name: "compact", kind: "use" })?
+    assert bare.contains("Context compacted") && !bare.contains("tokens")
+    // A failed one: OpenCode and Pi send the reason and no numbers.
+    let failed = shortened(core.Said { at: 5000, id: "c", name: "compact", kind: "use", bad: true, text: "Nothing to compact yet" })?
+    assert failed.contains("Compaction failed \u{00b7} Nothing to compact yet") && !failed.contains("compacted") && !failed.contains("tokens")
+}
+
+test "a live Compacting label stands while the memory call is on its way, and goes when it is drained" {
+    let m = started("Do it")?
+    let _ = m.wakes(1)
+    m.on(.Go(ASKED))
+    m.on(.Mind { room: "1", seat: 1, how: "less" })
+    assert m.out.any({ o => o.path == "p/1/mind/1/less" })
+    assert m.says("Compacting...")
+    assert stands_there(view(m), { e => e.attr("role") == .Some("status".clone()) && e.attr("aria-live") == .Some("polite".clone()) && read_all(.El(e.clone())).contains("Compacting...") }) is .Some(_)
+    m.out = []
+    assert !m.says("Compacting...")
+}
+
+test "the collapsed side panel is inert, and the open one is not" {
+    let m = started("Say hello")?
+    m.on(.Go(.Thread { room: "1", ask: 0 }))
+    assert view(m).all_of("beside")[0].attr("inert") == .Some("")
+    m.on(.Panel)
+    assert view(m).all_of("beside")[0].attr("inert") is .None
+    m.on(.Panel)
+    assert view(m).all_of("beside")[0].attr("inert") == .Some("")
+}
+
+test "a compaction divider stands once in its own turn, not once on every turn" {
+    let m = some_said([("First thing", "First"), ("Second thing", "Second")])?
+    let _ = m.wants()
+    m.hear("p/1/said/1", core.Said { at: 5000, id: "for0", kind: "for", text: "0" })
+    m.hear("p/1/said/1", core.Said { at: 5500, id: "c1", kind: "use", name: "compact", text: "Context compacted", read: 40000, wrote: 12000 })
+    m.readies()
+    let word = "Context compacted"
+    let times = read_all(view(m))
+    assert (times.len() - times.replace(word, "").len()) / word.len() == 1
+}
+
+test "a stream entry of another kind is not drawn as a compaction divider" {
+    let m = some_said([("First thing", "First"), ("Second thing", "Second")])?
+    let _ = m.wants()
+    m.hear("p/1/said/1", core.Said { at: 5000, id: "for0", kind: "for", text: "0" })
+    m.hear("p/1/said/1", core.Said { at: 5100, id: "t1", kind: "tool", name: "bash", given: "make", text: "no" })
+    m.hear("p/1/said/1", core.Said { at: 5200, id: "w1", kind: "text", name: "say", text: "ordinary words" })
+    m.hear("p/1/said/1", core.Said { at: 5500, id: "c1", kind: "use", name: "compact", text: "Context compacted", read: 40000, wrote: 12000 })
+    m.readies()
+    let word = "Context compacted"
+    let times = read_all(view(m))
+    assert (times.len() - times.replace(word, "").len()) / word.len() == 1 && !times.contains("0 -> 0 tokens")
+}
+
+test "Compacting... stands once, and only for an agent of the thread you read" {
+    let m = started("Do it")?
+    let _ = m.wakes(1)
+    m.on(.Go(ASKED))
+    m.on(.Draft { to: .Thread { room: "1", ask: 0 }, text: "And then this" })
+    m.out = []
+    m.on(.Other(.Thread { room: "1", ask: 0 }))
+    m.sent(5000)?
+    m.on(.Mind { room: "1", seat: 2, how: "less" })
+    assert !m.says("Compacting...")
+    m.on(.Mind { room: "1", seat: 1, how: "less" })
+    assert read_all(view(m)).split("Compacting...").len() == 2
+}
+
+test "opening another thread reads nothing of what was already said there" {
+    let m = started("Say hello")?
+    let _ = m.wakes(1)
+    m.on(.Put { spot: .Here, key: "announce", value: "messages" })
+    m.on(.New)
+    m.types(.New, "Something else")
+    m.sent(3000)?
+    m.on(.Go(ASKED))
+    m.readies()
+    m.hear("p/1/said/1", core.Said { kind: "for", id: "1" })
+    m.hear("p/1/said/1", core.Said { at: 4100, id: "a1", kind: "text", text: "Old words" })
+    m.hear("p/1/said/1", core.Said { at: 4150, id: "t1", kind: "tool", name: "bash", given: "make" })
+    m.on(.Go(.Thread { room: "1", ask: 1 }))
+    m.now = 5000
+    m.readies()
+    assert m.message_call == "" && m.status_call == ""
 }

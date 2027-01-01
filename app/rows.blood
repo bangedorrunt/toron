@@ -201,7 +201,7 @@ pub fn row_editor(m: Model) -> Node {
     let kids: Vec<Node> = [el("div", "row-preview", [words("span", "small mute", "Preview"), el("div", "card preview", row_body(m, l.clone(), preview_sample(), stood("ok", "circle-check", "Done"), text("")))])]
     kids.push(el("div", "row-head", [
         words("span", "small mute", "Layout · drag a part, or lift it with Space and use the arrow keys")
-        btn("Spacer", "sm", .RowAddSpace), btn("Reset", "sm", .RowReset)
+        btn("Spacer", "sm", .RowAddSpace), if row_encode(l) == row_encode(row_default()) { btn("Reset", "sm", .RowReset).with("disabled", "") } else { btn("Reset", "sm", .RowReset) }
     ]))
     for (lane, label) in LANES {
         let tokens = l.lane(lane.clone())

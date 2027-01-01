@@ -29,3 +29,12 @@ test('typing a letter after a bare dollar offers skills, while $5 stays words', 
   input({ target: box('Pay $5 and $d'), data: 'd' })
   assert.deepEqual(events, [['input', 'Pay $5 and $d', 0], ['dollar', 'd', 13]])
 })
+
+test('$ and : are heard right after full-width punctuation, not after a full-width letter', () => {
+  const listeners = {}, events = []
+  const root = { dataset: {}, classList: { contains: () => false }, addEventListener(k, f) { (listeners[k] ??= []).push(f) }, querySelector: () => null }
+  listen(root, { event(name, el, value) { if (name !== 'input') events.push([name, value]); return true } })
+  const type = (value, data) => listeners.input[0]({ target: { tagName: 'TEXTAREA', value, selectionStart: value.length }, data })
+  type('请用，$r', 'r'); type('请用，:r', 'r'); type('请用，:review ', ' '); type('价格，$5', '5'); type('Ａ$r', 'r'); type('a,$r', 'r')
+  assert.deepEqual(events, [['dollar', 'r'], ['files', ''], ['skill', 'review']])
+})

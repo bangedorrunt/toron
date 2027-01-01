@@ -46,7 +46,8 @@ pub fn speak_as(args: Vec<str>) -> u8 needs { std.sys.Host } {
         loop {
             let (file, _) = newest_own(house.clone(), name.clone(), "chair")
             seat = if file == "" { "" } else { std.sys.Fs.read_text(file) ?? "" }
-            if seat != gone { break }
+            // While the next pane comes there is for a moment no file at all, which is no seat.
+            if seat != "" && seat != gone { break }
             if now_ms() > ends { return failed(if gone == "" { "toron: nobody from outside is called $name here: toron captain $name $OUTSIDE" } else { "toron: the pane of $name is gone, and what comes waits: try again later" }) }
             std.time.sleep(std.time.millis(200))
         }

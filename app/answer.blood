@@ -445,8 +445,10 @@ priv fn code_of(inner: str, shown: str, mut pages: u64, base: str, files: Vec<st
     let run = if shell && lines.len() == 1 && lines[0].trim() != "" && !lines[0].ends_with("\\") && seen_words(lines[0]).1 == 0 { does("run", "play", "Run it in a pane") } else { "" }
     let preview = if low == "markdown" || low == "md" {
         let rendered = html_of(mask_frontmatter(text), base, files, shown, offset)
-        ("<div class=\"rolls rendered\">$rendered</div>", does("preview", "eye", "Show rendered markdown"))
+        ("<div class=\"rolls rendered\">$rendered</div>", preview_button())
     } else { ("", "") }
     "<div class=\"code\" dir=\"ltr\"><div class=\"cap\"><span class=\"grow cut\">${escaped(if title != "" { title } else if lang != "" { lang } else { "text" })}</span>${preview.1}$run${does("wrap", "text-wrap", "Break long lines, or not")}$copy</div><pre><code>$shown</code></pre>${preview.0}</div>"
 }
+fn preview_button() -> str { does("preview", "eye", "Show rendered markdown") }
+fn unpreviewed(html: str) -> str { html.replace(preview_button(), "") }
 fn ending_of(path: str) -> str { let p = path.split("."); p[p.len() - 1].clone() }

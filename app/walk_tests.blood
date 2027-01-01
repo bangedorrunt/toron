@@ -107,10 +107,11 @@ fn open_windows(m: Model) -> u64 {
 }
 
 fn draft_held(m: Model, els: Vec<El>, text: str) -> bool {
-    if text == "" { return true }
-    if m.kept.drafts.any({ d => d.text == text.clone() }) || m.kept.aside.any({ a => a.text == text.clone() }) || m.kept.out.any({ o => o.text == text.clone() }) { return true }
+    let want = text.trim()
+    if want == "" { return true }
+    if m.kept.drafts.any({ d => d.text.trim() == want }) || m.kept.aside.any({ a => a.text.trim() == want }) || m.kept.out.any({ o => o.text.trim() == want }) { return true }
     for e in els {
-        if e.tag == "textarea" && (e.attr("value") ?? "") == text {
+        if e.tag == "textarea" && (e.attr("value") ?? "").trim() == want {
             for (name, msg) in e.on.clone() { if name == "input" && msg is .Draft { .. } { return true } }
         }
     }
@@ -302,9 +303,11 @@ fn Walk.step(mut w: Walk, mut t: std.Tape) -> str {
         }
     }
     let held = draft_held(w.m, els.clone(), w.draft.clone())
-    if !held && current.starts_with(w.draft.clone()) && current != w.draft { w.draft = current }
-    else if w.draft != "" && !w.sent && !held { return walk_broke(mut t, w, "what you wrote is gone") }
-    else if current.starts_with(w.draft.clone()) { w.draft = current }
+    let want = w.draft.trim()
+    let now = current.trim()
+    if !held && now.starts_with(want) && now != want { w.draft = current }
+    else if want != "" && !w.sent && !held { return walk_broke(mut t, w, "what you wrote is gone") }
+    else if now.starts_with(want) { w.draft = current }
     let dup = keys_apart(v.clone())
     if dup != "" { return walk_broke(mut t, w, "keys are not apart ($dup)") }
     if !named_els(els.clone()) { return walk_broke(mut t, w, "a button or field has no name") }
@@ -320,7 +323,7 @@ fn Walk.step(mut w: Walk, mut t: std.Tape) -> str {
         }
         copy.on(msg)
         if open_windows(copy) != open - 1 { return walk_broke(mut t, w, "Escape does not take one cover") }
-        if w.draft != "" && !(copy.kept.drafts.any({ d => d.text == w.draft.clone() }) || copy.kept.aside.any({ a => a.text == w.draft.clone() }) || copy.kept.out.any({ o => o.text == w.draft.clone() })) {
+        if !draft_held(copy, els.clone(), w.draft.clone()) {
             return walk_broke(mut t, w, "Escape took what you wrote")
         }
     }
@@ -350,7 +353,7 @@ test "a walk over the whole page by chance keeps the laws after every step" { pr
         let w = walk_filled(mut t)
         for _ in 0..WALK_STEPS {
             let broke = w.step(mut t)
-            if broke != "" { return false }
+            if broke != "" { std.test.fail_msg("walk broke on '$broke' after:\n${std.text.join(w.log, "\n")}") }
         }
         walk_merge(cover, w)
         true

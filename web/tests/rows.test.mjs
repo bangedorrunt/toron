@@ -132,3 +132,18 @@ test('every icon a row chip names is in icons.js', () => {
   assert.ok(names.length >= 8)
   for (const name of names) assert.match(icons, new RegExp(`^\\s*['"]?${name}['"]?:\\s*'`, 'm'), name)
 })
+
+// A name spelled where the app asks for an icon: alone, or as the arms of an `if`.
+test('every icon the app asks for is in icons.js', () => {
+  const dir = new URL('../../app/', import.meta.url)
+  const icons = fs.readFileSync(new URL('../icons.js', import.meta.url), 'utf8')
+  const asked = new Set()
+  for (const file of fs.readdirSync(dir).filter(f => f.endsWith('.blood') && !f.endsWith('_tests.blood'))) {
+    for (const [, arg] of fs.readFileSync(new URL(file, dir), 'utf8').matchAll(/\b(?:icon|tool)\(("[^"]+"|if [^{]*(?:\{ "[^"]+" \}(?: else (?:if [^{]*)?)?)+)/g)) {
+      for (const [, name] of arg.startsWith('"') ? arg.matchAll(/"([^"]+)"/g) : arg.matchAll(/\{ "([^"]+)" \}/g)) asked.add(name)
+    }
+  }
+  for (const [, name] of fs.readFileSync(new URL('rows.blood', dir), 'utf8').matchAll(/fn row_icon\(.*; "([a-z-]+)" \}/g)) asked.add(name)
+  assert.ok(asked.has('grip-vertical') && asked.size >= 40)
+  assert.deepEqual([...asked].filter(name => !new RegExp(`^\\s*'?${name}'?:\\s*'<`, 'm').test(icons)), [])
+})

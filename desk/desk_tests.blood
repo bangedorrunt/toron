@@ -440,3 +440,17 @@ test "a press is meant for what lay under it, and marks stay on their words, tho
         assert d.marked() == marked
     } }
 }
+
+// web/tests/rows.test.mjs holds that icons.js has every icon that is asked for.
+test "the window draws every icon of icons.js" { provide { std.sys.Host } {
+    let js = std.sys.Fs.read_text("web/icons.js")?
+    let icons = Icons.new(js)
+    let seen: u64 = 0
+    for line in js.split("\n") {
+        if !line.starts_with("  ") || !line.contains(": '<") { continue }
+        let name = std.text.trim(line[..std.text.find_from(line, ": '<", 0) ?? 0]).replace("'", "")
+        if icons.of(name).is_empty() { std.test.fail_msg("$name draws nothing") }
+        seen += 1
+    }
+    assert seen >= 80
+} }

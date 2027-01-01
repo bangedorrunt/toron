@@ -664,8 +664,10 @@ test "somebody from outside leads, looks in when they like, and misses nothing" 
     rest(500)
     for p in h.pids("toron seat") { slay(p) }
     rest(500)
-    assert h.cmd(["ask", "and one for the dog", "--to", "duet"]).ok && until(20_000, { => read("${h.top}/heard").contains("and one for the dog") })
-    assert h.cmd(["as", "duet", "answer", "{\"ask\":3,\"ok\":true,\"text\":\"done\"}"]).ok
+    let asked = h.cmd(["ask", "and one for the dog", "--to", "duet"])
+    assert if asked.ok && until(20_000, { => read("${h.top}/heard").contains("and one for the dog") }) { "ok" } else { "${asked.said}${asked.complained}; heard: ${read("${h.top}/heard")}; seats: ${h.pids("toron").len()}; status: ${h.status()}" } == "ok"
+    let done = h.cmd(["as", "duet", "answer", "{\"ask\":3,\"ok\":true,\"text\":\"done\"}"])
+    assert if done.ok { "ok" } else { "${done.said}${done.complained}; heard: ${read("${h.top}/heard")}" } == "ok"
     assert h.cmd(["as", "duet", "news", "1"]).said.contains("Nothing for you yet") && !h.cmd(["as", "duet", "fly", "{}"]).ok
 } }
 

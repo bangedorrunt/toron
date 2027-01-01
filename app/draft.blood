@@ -124,7 +124,7 @@ fn Model.clips(m: Model, to: To, base: str) -> Vec<Node> {
 /// Puts what is in the field by; with nothing in it, shows what there is.
 fn Model.puts_by(mut m: Model, to: To) {
     let (text, files) = (m.draft(to), m.files_to(to))
-    if text.trim() == "" && files.is_empty() { m.uncover(if m.menu is .Some(.Aside) || m.kept.aside.is_empty() { Cover.None } else { .Menu(.Aside) }); return }
+    if text.trim() == "" && files.is_empty() { m.by = 0; m.uncover(if m.menu is .Some(.Aside) || m.kept.aside.is_empty() { Cover.None } else { .Menu(.Aside) }); return }
     let _ = try m.kept.aside.insert(0, Aside { at: m.now, text, files })
     while m.kept.aside.len() > ASIDES { let _ = try m.kept.aside.pop() }
     m.writes(to, "", [])
@@ -327,3 +327,6 @@ pub fn Model.follows_dialog(mut m: Model, room: str) {
         _ => {}
     }
 }
+
+/// Whether a link with these words would be taken by whoever opens it.
+fn linkable(text: str) -> bool { letters_in(text.trim()) <= LINKED && seen_words(text).0 != "" }

@@ -291,3 +291,24 @@ test "short numbers never show four digits before their unit and stay in order" 
         short_scaled(text) <= n && n - short_scaled(text) < step && short_scaled(short(later)) >= short_scaled(text)
     }
 }
+
+test "usage tells a machine that does not answer from one still counting, and says when none is picked or none has come" {
+    let m = eaten()?
+    m.out = []
+    assert m.feed("attic/0 ${std.json.encode(state(["attic"]))}")
+    for r in 0..m.rooms.len() { m.rooms[r].took = [] }
+    let s = m.hubs[0].state.clone() ?? return
+    s.machines = [core.Reached { label: "attic", stand: .Up }]
+    assert m.feed("0 ${std.json.encode(s)}")
+    m.asked = [(m.next, .Spent { room: "attic/1" })]
+    assert m.says("Counting what your agents took")
+    assert !m.says("Nothing yet")
+    m.asked = []
+    m.rooms[m.room("attic/1") ?? 0].took = [core.Took { at: m.now - 1000, ask: 0, harness: "claude", model: "opus", calls: 1, fresh: 1000, cost: 3.0 }]
+    let gone = m.hubs[0].state.clone() ?? return
+    gone.machines = [core.Reached { label: "attic", stand: .No { why: "off" } }]
+    assert m.feed("0 ${std.json.encode(gone)}")
+    assert m.says("partial: no answer from") && !m.says("while machines scan")
+    for h in m.took_machines() { m.on(.TookHub { label: h.clone(), on: false }) }
+    assert m.says("Select a machine to see usage.")
+}

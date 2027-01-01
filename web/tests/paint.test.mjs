@@ -282,3 +282,28 @@ test('a touch tap on Undo acts once even when the click never comes, and never t
   undo.listeners.click({ detail: 1 })
   assert.equal(w.p.marks().length, 0)
 })
+
+test('words still being typed go onto the picture at the next press, Add to chat or Done', () => {
+  const press = (w, what) => w.buttons.find(b => b.dataset.paint === what).listeners.click()
+  const down = (w, x) => w.buttons.find(b => b.tag === 'canvas').listeners.pointerdown({ clientX: x, clientY: 40, pointerId: 1, stopPropagation() {} })
+  for (const what of ['add', 'done', 'save']) {
+    const w = scene(800)
+    press(w, 'text')
+    down(w, 40); w.inputs[0].value = 'First'
+    down(w, 90); w.inputs[1].value = 'Second'
+    assert.equal(w.inputs[0].gone, true)
+    press(w, what)
+    assert.deepEqual(w.p.marks().map(m => m.text), ['First', 'Second'], what)
+  }
+})
+
+test('Undo is greyed while there is nothing to take back', () => {
+  const w = scene()
+  const undo = w.buttons.find(b => b.dataset.paint === 'undo'), canvas = w.buttons.find(b => b.tag === 'canvas')
+  assert.equal(undo.disabled, true)
+  canvas.listeners.pointerdown({ clientX: 10, clientY: 10, pointerId: 1, stopPropagation() {} })
+  canvas.listeners.pointerup({ pointerId: 1, stopPropagation() {} })
+  assert.equal(undo.disabled, false)
+  w.p.undo()
+  assert.equal(undo.disabled, true)
+})

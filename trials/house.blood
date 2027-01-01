@@ -82,9 +82,12 @@ pub fn House.new() -> House needs { std.sys.Host } fails { Broken } {
 
 /// The same with nothing in it yet, and not up, in a folder with `word` in its name.
 pub fn House.bare(toron: str, word: str = "") -> House needs { std.sys.Host } fails { Broken } {
+    sweep()
     // As the machine itself names it: on a Mac /tmp is another folder's second name.
     let top = runs("/", [], ["sh", "-c", "cd \"$$(mktemp -d \"/tmp/toron-trial-$$0XXXXXX\")\" && pwd -P", word.clone()]).said.trim()
     if top == "" { fail broken("no folder to work in") }
+    // Who plays, written complete before anything else is in the folder: no half folder is ever seen.
+    let _ = try std.sys.Fs.write_atomic("$top/play", std.bytes.of_str("${std.sys.Process.pid()} ${now()}\n"))
     let h = House { top: top.clone(), repo: "$top/repo", port: free_port()?, vars: ["TORON_PATH=1", "PATH=$top/bin:${std.sys.Env.var("PATH") ?? ""}", "HOME=$top/home", "XDG_CONFIG_HOME=$top/home/.config", "XDG_STATE_HOME=$top/home/.local/state", "XDG_DATA_HOME=$top/home/.local/share", "XDG_CACHE_HOME=$top/home/.cache"] }
     let _ = runs("/", [], ["mkdir", "-p", "$top/bin", "$top/home", h.repo.clone()])
     let _ = runs("/", [], ["cp", toron.clone(), "$top/bin/toron"])
@@ -113,10 +116,11 @@ pub fn House.up(h: House, from: str = "") needs { std.sys.Host } fails { Broken 
     if !until(20_000, { => (try h.call("/world")) is .Ok(_) }) { fail broken("toron does not come up: ${read("${h.top}/up")}") }
 }
 /// Only starts it, after a while.
-pub fn House.back(h: House, ms: i64, from: str = "") -> Ended needs { std.sys.Process, std.sys.Clock } {
+pub fn House.back(h: House, ms: i64, from: str = "") -> Ended needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     rest(ms)
     let argv: Vec<str> = ["sh", "-c", "toron serve --port ${h.port} --panes ${h.panes} </dev/null >/dev/null 2>\"${h.top}/up\" & echo $$! > \"${h.top}/pid\""]
-    runs(if from == "" { h.repo } else { from }, h.vars, argv)
+    let out = runs(if from == "" { h.repo } else { from }, h.vars, argv)
+    out
 }
 pub fn House.pid(h: House) -> u64 needs { std.sys.Fs } { std.text.parse_u64(read("${h.top}/pid").trim()) ?? 0 }
 /// Ends it without a word, as a cut of the power would; also the one that it runs itself anew as, to
@@ -131,10 +135,7 @@ pub fn slay(pid: u64) needs { std.sys.Process } { if pid > 1 { let _ = try std.s
 /// Shuts it down and takes everything away.
 pub fn House.end(h: House) needs { std.sys.Host } {
     let _ = h.cmd(["down"])
-    for p in h.pids("") { slay(p) }
-    if !h.top.starts_with("/tmp/toron-trial-") && !h.top.starts_with("/private/tmp/toron-trial-") { return }
-    slay(h.rex())
-    let _ = runs("/", [], ["rm", "-r", "-f", "--", h.top.clone()])
+    clean(h.top)
 }
 
 /// The project as it is at the door it has now.
@@ -285,7 +286,11 @@ pub fn House.shift(h: House, p: Pane, name: str) needs { std.sys.Process } {
 }
 /// Somebody ends the terminal `kind`: its first session, or all of it, kindly or not.
 /// The process of the Rex that is here; 0 for none.
-pub fn House.rex(h: House) -> u64 needs { std.sys.Process } { number_after(h.run(["rex", "server", "status", "--json", "--autostart=false"]).said, "\"pid\": ") ?? 0 }
+pub fn House.rex(h: House) -> u64 needs { std.sys.Fs, std.sys.Process } {
+    let pid = number_after(h.run(["rex", "server", "status", "--json", "--autostart=false"]).said, "\"pid\": ") ?? 0u64
+    if pid > 1 { let _ = try std.sys.Fs.write_atomic("${h.top}/rex.pid", std.bytes.of_str("$pid\n")) }
+    pid
+}
 pub fn House.quit(h: House, kind: str, how: u64) needs { std.sys.Host } {
     match kind {
         "rex" => {
@@ -318,19 +323,6 @@ pub fn House.told(h: House) -> core.World needs { std.sys.Stdio, std.sys.Net, st
     w
 }
 
-/// The stand of the newest chair of a seat, from its epoch's `whose` file.
-pub fn whose_at(dir: str) -> str needs { std.sys.Fs } {
-    let best = ""
-    let epoch = 0u64
-    for e in std.sys.Fs.list(dir) ?? [] {
-        let parts = e.name.split(".")
-        if parts.len() != 2 || parts[0] != "whose" { continue }
-        let at = std.text.parse_u64(parts[1]) ?? continue
-        if at >= epoch { epoch = at; best = read("$dir/${e.name}") }
-    }
-    best.trim()
-}
-
 /// What the newest epoch of `name` says in its `whose` file.
 pub fn House.whose(h: House, name: str) -> str needs { std.sys.Fs } {
     let dir = "${h.repo}/.toron/seats/$name"
@@ -344,3 +336,76 @@ pub fn House.whose(h: House, name: str) -> str needs { std.sys.Fs } {
     }
     best.trim()
 }
+
+/// The processes of a play that is gone: pids it wrote down in `pid` or `rex.pid` that are
+/// really its own (its toron, also as your PATH finds it, or its Rex, by that play's HOME), and every descendant of theirs.
+/// A number reused by another program, or a stranger that only mentions the folder, is never touched.
+pub fn procs(top: str) -> Vec<u64> needs { std.sys.Fs, std.sys.Process } {
+    let written: Vec<u64> = []
+    for name in ["pid", "rex.pid"] {
+        for line in read("$top/$name").split("\n") {
+            let p = (try { std.text.parse_u64(line.trim())? }).ok() ?? continue
+            if !written.contains(p) { written.push(p) }
+        }
+    }
+    let all: Vec<(u64, u64, str)> = []
+    for l in runs("/", [], ["ps", "-Awwo", "pid=,ppid=,command="]).said.split("\n") {
+        let line = l.trim()
+        let i = std.text.find(line, " ") ?? continue
+        let p = std.text.parse_u64(line[..i]) ?? continue
+        let rest = line[i + 1..].trim()
+        let j = std.text.find(rest, " ") ?? continue
+        let pp = std.text.parse_u64(rest[..j]) ?? 0u64
+        all.push((p, pp, rest[j + 1..].trim().clone()))
+    }
+    let out: Vec<u64> = []
+    for p in written {
+        let own = all.any({ x =>
+            x.0 == p && (
+                x.2.trim().starts_with("$top/bin/toron")
+                || ((x.2.trim().starts_with("rex server run") || x.2.trim().starts_with("toron serve ")) && (runs("/", [], ["sh", "-c", "if [ -r /proc/$$1/environ ]; then tr '\\0' '\\n' < /proc/$$1/environ; else ps eww -p $$1 2>/dev/null; fi", "sh", "${p}"]).said.contains("HOME=$top/home")))
+                || (x.2.trim().starts_with("sh -c") && x.2.contains("toron serve --port") && x.2.contains("$top/up"))
+            )
+        })
+        if own { out.push(p) }
+    }
+    let grew = true
+    while grew {
+        grew = false
+        for x in all {
+            if out.contains(x.0) { continue }
+            if out.any({ p => p == x.1 }) { out.push(x.0); grew = true }
+        }
+    }
+    out
+}
+
+/// Whether `top` is one of the plays' own folders, never the home this crew sits in.
+priv fn own_folder(top: str) -> bool {
+    top.starts_with("/tmp/toron-trial-") || top.starts_with("/private/tmp/toron-trial-")
+}
+
+/// Ends what the play wrote down as its own and takes its folder away.
+pub fn clean(top: str) needs { std.sys.Host } {
+    if !own_folder(top) { return }
+    for p in procs(top) { slay(p) }
+    let _ = runs("/", [], ["rm", "-r", "-f", "--", top.clone()])
+}
+
+/// A next play clears what belongs to plays whose own process is gone.
+pub fn sweep() needs { std.sys.Host } {
+    let dirs = runs("/", [], ["sh", "-c", "for d in /tmp/toron-trial-* /private/tmp/toron-trial-*; do [ -d \"$$d\" ] && echo \"$$d\"; done"]).said
+    for d in dirs.split("\n") {
+        let top = d.trim()
+        if !own_folder(top) { continue }
+        let play = read("$top/play").trim().split(" ")
+        let player = if play.len() > 0 { std.text.parse_u64(play[0]) ?? 0u64 } else { 0u64 }
+        if player > 1 && (try std.sys.Process.kill(player, 0)) is .Ok(_) { continue }
+        if player <= 1 {
+            let made = (std.sys.Fs.stat(top) catch { _ => continue }).modified.ns
+            if std.time.wall_ns() - made < 3_600_000_000_000 { continue }
+        }
+        clean(top)
+    }
+}
+

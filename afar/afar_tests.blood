@@ -5,7 +5,7 @@ namespace afar
 struct Scene { h: trials.House, app: trials.App, b: seen.Browser }
 
 /// Ada is asked to build a log, and her thread is open in a browser.
-priv fn scene(phone: bool = false) -> Scene needs { std.sys.Host } fails { trials.Broken, seen.Broken } {
+pub fn scene(phone: bool = false) -> Scene needs { std.sys.Host } fails { trials.Broken, seen.Broken } {
     let h = trials.House.new()?
     let _ = trials.runs(".", [], ["cp", "-r", "web", "${h.top}/bin/web"])
     // Each has a port of its own, which nobody else gets while its toron is gone.
@@ -22,7 +22,7 @@ priv fn scene(phone: bool = false) -> Scene needs { std.sys.Host } fails { trial
 }
 /// Where it is, with the key or without.
 priv fn address(a: trials.App, key: bool) -> str { "http://far.localhost:${a.house.port}/${if key { "?key=${a.key}" } else { "" }}" }
-priv fn Scene.end(s: Scene) needs { std.sys.Host } { s.b.close(); let _ = s.h.cmd(["app", "down"]); s.h.end() }
+pub fn Scene.end(s: Scene) needs { std.sys.Host } { s.b.close(); let _ = s.h.cmd(["app", "down"]); s.h.end() }
 /// Every process of the app gets this signal.
 priv fn Scene.signal(s: Scene, n: u64) needs { std.sys.Host } { for p in s.h.pids("toron app") { let _ = try std.sys.Process.kill(p, n.to_i32()) } }
 priv fn Scene.says(s: Scene, text: str) needs { std.sys.Host } fails { seen.Broken } {

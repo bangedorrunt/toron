@@ -14,6 +14,8 @@ pub enum Msg {
     Page { by: i64 }
     /// Find inside a rendered Markdown file preview.
     FileFind { text: str }
+    /// What the box for it says now, which may be nothing yet.
+    FileTyped { text: str }
     /// Include or leave out one machine's usage for now.
     TookHub { label: str, on: bool }
     /// Tick or untick every machine in usage.
@@ -435,6 +437,7 @@ pub fn Msg.saying(move msg: Msg, value: str) -> Msg {
         .AddKey { room, .. } => .AddKey { room, value: value.clone() }
         .GiveKey { room, name, .. } => .GiveKey { room, name, value: value.clone() }
         .Seek { .. } => .Seek { text: value.clone() }
+        .FileTyped(_) => .FileTyped(value.clone())
         .Type { .. } => .Type { text: value.clone() }
         .Pause { field, .. } => .Pause { field, value: value.clone() }
         .Drag { place, .. } => .Drag { place, by: std.text.parse_i64(value) ?? 0 }
@@ -775,7 +778,17 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
                 else { m.tell(room, .Uncap(s)) }
             }
         }
-        .Reorder { room, ask, after, words } => { m.hands("move"); m.tell_words(room, .Ask { by: core.YOU, epoch: 0, parent: .Some(ask), to: .None, kind: .Note, text: "", after }, words) }
+        .Reorder { room, ask, after, words } => {
+            m.hands("move")
+            // A message moved below the fold opens the queue, so it does not vanish from under your hand.
+            let r = m.room_of(room).to_owned()
+            if r.thread(ask) is .Some(t) {
+                let waits = r.waiting(t)
+                let key = "queue ${t[0]}"
+                if waits.len() > 3 && !after.is_empty() && !m.open.any({ k => k == key }) { for i in 1..waits.len() { if waits[i] == after[0] { m.open.push(key.clone()) } } }
+            }
+            m.tell_words(room, .Ask { by: core.YOU, epoch: 0, parent: .Some(ask), to: .None, kind: .Note, text: "", after }, words)
+        }
         .CapSeat { room, seats, until, why } => {
             m.menu = .None
             let r = m.room_of(room).to_owned()
@@ -818,7 +831,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Side(tab) => { m.chose(); m.tab = tab; m.one = .None; m.panel = true; if tab == .Files { let (room, _) = m.about(); m.loads(room, m.sight.path.clone()) } }
         .One(ask) => { m.chose(); m.one = ask; m.tab = .Crew; m.panel = true }
         .Full => m.full = !m.full
-        .Look { path, line } => { m.chose(); m.looks(path, line) }
+        .Look { path, line } => { m.chose(); m.file_find = .None; m.looks(path, line) }
         .Seeks { text, how } => if how == "open" { m.looks("", 0); m.hands("into hunt") } else { m.hunts(text, how) }
         .Aside(on) => m.aside = on == "yes"
         .MoreLanded => if m.at.clone() is .Landed { room, .. } { m.lands(room, false) }
@@ -836,21 +849,8 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             let (room, _) = m.about()
             m.load_page(room, p.path.clone(), from)
         }
-        .FileFind(text) => {
-            if text == "" { m.file_find = .None; m.hands("see mark"); return }
-            let found = m.file_found(text.clone())
-            let at = 0u64
-            // New words: count the new words, and stand on the first at or after where you were.
-            if m.file_find is .Some(q) {
-                let old = m.file_found(q.text.clone())
-                if q.at < old.len() && found.len() > 0 {
-                    let from = old[q.at].0
-                    for i in 0..found.len() { if found[i].0 >= from { at = i; break } }
-                }
-            }
-            m.file_find = .Some(Within { text: text.clone(), at })
-            m.hands("see mark")
-        }
+        .FileFind(text) => if text == "" { m.file_find = .None; m.hands("see mark") } else { m.file_typed(text) }
+        .FileTyped(text) => m.file_typed(text)
         .FileAlong(by) => if m.file_find is .Some(q) {
             let all = m.file_found(q.text.clone()).len()
             if all > 0 {
@@ -1237,7 +1237,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
                 let to_at = std.text.floor_char_boundary(draft, std.num.min(at, draft.len()))
                 if to_at < name.len() + 1 || !draft[..to_at].ends_with(":$name") { return }
                 let token = to_at - name.len() - 1
-                if token > 0 && draft.byte(token - 1) != ' ' && draft.byte(token - 1) != '\n' { return }
+                if token > 0 && !opens_name(draft[..token].clone()) { return }
                 let after = draft[to_at..].clone()
                 let words = if after.starts_with(" ") || after.starts_with("\n") { "Use the skill $name." } else { "Use the skill $name. " }
                 m.pending_skill = .None
@@ -1496,6 +1496,14 @@ priv fn Model.take(mut m: Model, f: Find, h: Hit) {
     m.set_draft(to, "${text[..from]}${h.called()}${gap}${if f.at > 0 { text[to_at..].clone() } else if from < text.len() { text[from + 1..].clone() } else { "" }}")
 }
 
+/// Whether a name may start right after `before`: after a space, or punctuation of CJK, full-width or Arabic writing.
+fn opens_name(before: str) -> bool {
+    let last: u32 = 0
+    for c in before[std.text.floor_char_boundary(before, before.len() - 1)..].chars() { let x: u32 = c; last = x }
+    let marks: Vec<(u32, u32)> = [(0x3001, 0x3004), (0x3008, 0x3020), (0xff01, 0xff0f), (0xff1a, 0xff20), (0xff3b, 0xff40), (0xff5b, 0xff65), (0xffe0, 0xffee), (0x60c, 0x60c), (0x61b, 0x61f), (0x6d4, 0x6d4)]
+    last == 32 || last == 10 || marks.any({ r => last >= r.0 && last <= r.1 })
+}
+
 // Keys
 
 /// A key in `text`, unless you said to leave that one in.
@@ -1556,4 +1564,19 @@ fn Model.row_put(mut m: Model, key: str, lane: str, at: u64) {
 
 fn row_name_of(l: RowLayout, key: str) -> str {
     match row_find(l, key) { .Some((_, _, tok)) => row_name(tok.id), .None => "Spacer" }
+}
+
+fn Model.file_typed(mut m: Model, text: str) {
+    let found = m.file_found(text.clone())
+    let at = 0u64
+    // New words: count the new words, and stand on the first at or after where you were.
+    if m.file_find is .Some(q) {
+        let old = m.file_found(q.text.clone())
+        if q.at < old.len() && found.len() > 0 {
+            let from = old[q.at].0
+            for i in 0..found.len() { if found[i].0 >= from { at = i; break } }
+        }
+    }
+    m.file_find = .Some(Within { text: text.clone(), at })
+    m.hands("see mark")
 }
