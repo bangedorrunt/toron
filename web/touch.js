@@ -81,7 +81,7 @@ export function moves(root, app) {
       // One who follows the end goes along with what comes. What lies under a resting hand
       // does not move: the shift after this draw cancels just the lines put above that button.
       else if (now && !aims() && following && now.scrollHeight !== high) {
-        { now.scrollTo({ top: now.scrollHeight, behavior: performance.now() - came > 1500 && !move.calm() ? 'smooth' : 'auto' }); chat_top = now.scrollHeight }
+        { now.scrollTo({ top: now.scrollHeight, behavior: performance.now() - came > 1500 && !move.calm() ? 'smooth' : 'auto' }); chat_top = now.scrollTop }
       }
       app.aim_after(aim_top)
       const over = $('.veil')
