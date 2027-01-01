@@ -257,29 +257,6 @@ pub fn Browser.press(b: Browser, find: str) needs { std.sys.Net, std.sys.Env, st
     b.check_hit(find)?
 }
 
-/// Like `press`, for a thing in a thread that is being written: press until `done` holds, aiming
-/// again when a new line moved the button under the pointer. Three tries at most; what the press
-/// brings is what counts, so a click that came through is enough even if its pointerdown missed.
-pub fn Browser.insists(b: Browser, find: str, done: str) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {
-    let left = 3u64
-    let nth = 1u64
-    loop {
-        if b.is(done)? { break }
-        let (x, y) = b.reach(find)?
-        let before = b.spot_report(find, x, y)?
-        b.acts(["{\"type\":\"pointerMove\",\"duration\":0,\"x\":$x,\"y\":$y}", DOWN, "{\"type\":\"pause\",\"duration\":40}", UP])?
-        let missed = b.js("return window.missed || ''")?
-        if missed != "" || !b.is(done)? {
-            let after = b.spot_report(find, x, y)?
-            let _ = std.sys.Stdio.eprintln("toron insists miss try $nth at $x/$y: $missed done=${b.is(done)?} ($find)\n  before $before\n  after  $after")
-        }
-        if b.is(done)? || left <= 1 { break }
-        left -= 1
-        nth += 1
-    }
-    if !b.is(done)? { b.check_hit(find)? }
-}
-
 /// Says at once when the last pointerdown fell outside the thing we aimed at.
 pub fn Browser.check_hit(b: Browser, find: str) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {
     let missed = b.js("return window.missed || ''")?
