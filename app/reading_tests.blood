@@ -942,3 +942,14 @@ test "the collapsed side panel is inert, and the open one is not" {
     m.on(.Panel)
     assert view(m).all_of("beside")[0].attr("inert") == .Some("")
 }
+
+test "a compaction divider stands once in its own turn, not once on every turn" {
+    let m = some_said([("First thing", "First"), ("Second thing", "Second")])?
+    let _ = m.wants()
+    m.hear("p/1/said/1", core.Said { at: 5000, id: "for0", kind: "for", text: "0" })
+    m.hear("p/1/said/1", core.Said { at: 5500, id: "c1", kind: "use", name: "compact", text: "Context compacted", read: 40000, wrote: 12000 })
+    m.readies()
+    let word = "Context compacted"
+    let times = read_all(view(m))
+    assert (times.len() - times.replace(word, "").len()) / word.len() == 1
+}

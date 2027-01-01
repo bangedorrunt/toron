@@ -183,7 +183,7 @@ priv fn turn(m: Model, r: Room, t: Vec<u64>, a: u64, mut out: Vec<Bit>) {
         if s.room != r.who { continue }
         for i in 0..s.acts.len() {
             let x = s.acts[i]
-            if x.said.name != "compact" { continue }
+            if x.root != a || x.said.name != "compact" || x.said.at < from { continue }
             let why = if x.said.bad && x.said.text.trim() != "" { " · ${x.said.text.trim()}" } else { "" }
             out.push(Bit { at: x.said.at, node: el("div", "who msg", [icon("brain"), words("span", "", "Context compacted"), words("span", "small mute", "(${tokens(x.said.read)} → ${tokens(x.said.wrote)} tokens)$why")]).keyed("compact${x.said.id}") })
         }
