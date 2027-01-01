@@ -735,3 +735,17 @@ test "jump numbers start at one and a shift press chooses the whole span" {
     m.on(shift ?? .Stay)
     assert m.several.len() == 3
 }
+
+test "a picked message match opens the find with words that the message has, without quotes" {
+    let m = some_threads(["One\n\nThe nightly job runs elsewhere now"])?
+    for (typed, found) in [("\"nightly job\"", "nightly job"), ("job elsewhere", "elsewhere"), ("nightly job", "nightly job")] {
+        m.on(.Find)
+        m.on(.Seek(typed.clone()))
+        let at = 0u64
+        if m.find is .Some(f) { for i in 0..f.hits.len() { if f.hits[i].seeks != "" { at = i; break } } }
+        if m.find is .Some(f) { for _ in 0..at { m.on(.Pick(1)) } }
+        m.on(.Take)
+        assert m.within is .Some(w) && w.text == found
+        m.on(.Hunt)
+    }
+}
