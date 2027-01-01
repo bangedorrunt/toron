@@ -129,3 +129,23 @@ test "a word to look for is long enough with three letters, or two of a script t
     let f = Finder.new()
     for (word, is) in [("ab", false), ("abc", true), ("a", false), ("漢字", true), ("かな", true), ("한글", true), ("éé", false), ("漢", false)] { assert "$word ${f.sought(word) is .Some(_)}" == "$word $is" }
 }
+
+test "a length of time and an age change their unit at the very second" {
+    let (m, h, d) = (60000i64, 3600000i64, 86400000i64)
+    for (ms, long, short) in [(999i64, "0 s", "now"), (m - 1000, "59 s", "now"), (m, "1 min", "1 min"), (h - 1000, "59 min", "59 min"), (h, "1 h 0 min", "1 h"), (h + 61 * 1000, "1 h 1 min", "1 h"), (d - 1000, "23 h 59 min", "23 h"), (d, "1 days", "1 d"), (3 * d, "3 days", "3 d")] {
+        assert "$ms ${span(ms)}" == "$ms $long"
+        assert "$ms ${ago(ms + 1, 1)}" == "$ms $short"
+    }
+    assert ago(100, 0) == "" && since(5000, 1) == "just now" && since(2 * m, 1) == "1 min ago"
+}
+
+test "a number in a chart is said as short as it can be, and a part of nothing is still a part" {
+    for n in 0..2000i64 {
+        let x = n.to_f64() / 100.0
+        let (whole_part, cents) = (n / 100, n % 100)
+        let tail = if cents == 0 { "" } else if cents % 10 == 0 { ".${cents / 10}" } else if cents < 10 { ".0$cents" } else { ".$cents" }
+        assert briefly(x) == "$whole_part$tail"
+        if n > 0 { assert briefly(-x) == "-$whole_part$tail" }
+    }
+    assert diagram("pie\n  \"none\" : 0\n  \"all\" : 2") is .Some(_)
+}

@@ -498,3 +498,14 @@ test "lives stand far enough apart that no words cross one that they are not abo
         }
     }
 }
+
+test "a plan is marked at days while there is room, then at weeks, then at the first of months" {
+    for (len, step) in [(2i64, 1i64), (9, 1), (10, 2), (20, 2), (21, 7), (80, 7), (81, 0), (500, 0)] {
+        let all = chart_of("gantt\n  dateFormat YYYY-MM-DD\n  x : 2026-03-01, ${len}d")
+        let marks = [p.clone() for p in all if p.tag == "path" && p.class == "life"]
+        let first = days_to(2026, 3, 1)
+        let every: i64 = std.num.max(len / 30 / 8, 1)
+        let days = [d - first for d in first..first + len + 1 if step > 0 && (d - first) % step == 0 || step == 0 && date_of(d).2 == 1 && (date_of(d).1 - 1) % every == 0]
+        assert "$len ${[m.x0 for m in marks]}" == "$len ${[along(0, len, 0, d) for d in days]}"
+    }
+}
