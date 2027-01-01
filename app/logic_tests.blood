@@ -140,3 +140,53 @@ test "a limit under a sign is said as a limit, and an accent over one is said as
     assert spoken_math("<math><munder><mo>lim</mo><mrow><mi>x</mi></mrow></munder></math>") == "the lim as x of"
     assert spoken_math("<math><mover><mi>x</mi><mo>^</mo></mover></math>").contains("hat")
 }
+
+test "a closed page answers false to being made and to its words" {
+    let h = std.hot.box_new<Page>(Page { model: Model {} })
+    let _ = std.hot.try_box_drop<Page>(h)
+    assert !made_by(h, std.bytes.of_str("1"))
+    assert !feed(h, std.bytes.of_str("0 {}"))
+}
+
+test "taking back words that got there keeps the other asides" {
+    let m = started("Say hello")?
+    m.on(.Draft { to: .New, text: "one" })
+    m.on(.Stash(.New))
+    m.on(.Draft { to: .New, text: "two" })
+    m.on(.Stash(.New))
+    let once = "once-1"
+    m.back.push(Sent { once: once.clone(), path: "p/1/tell", body: "", to: .New, text: "one", at: 0 })
+    m.arrived(once)
+    assert m.kept.aside.len() == 1 && m.kept.aside[0].text == "two"
+}
+
+test "a note with a name and words keeps its name apart from its words" {
+    let svg = diagram("stateDiagram-v2\n  state A\n  note right of A: hello there") ?? ""
+    assert svg.contains(">A<") && svg.contains(">hello there<") && !svg.contains(": hello there")
+}
+
+test "a harness a machine can run is offered until you turn it off there" {
+    let m = started()?
+    let s = state(["lantern"])
+    let x = core.Reached { label: "attic", stand: .Up, kind: "linux_arm64", rex: "1.1.0", ways: ["https://attic.t.ts.net"], way: "https://attic.t.ts.net" }
+    s.machines = [x.clone()]
+    assert m.feed("0 ${std.json.encode(s)}")
+    assert m.feed("attic/0 ${std.json.encode(core.State { name: "attic", projects: [], machines: [], version: "1.9.0" })}")
+    for i in 0..m.hubs.len() {
+        if m.hubs[i].label == "attic" { m.hubs[i].have = .Some(Ready { harnesses: ["opencode"], panes: [], github: false }) }
+    }
+    m.on(.Go(.Settings { tab: "agents", room: "" }))
+    let on: Vec<str> = []
+    for e0 in walk_els(view(m)) {
+        let e = e0.clone()
+        if e.attr("role") == .Some("switch") { on.push(e.attr("aria-checked") ?? "") }
+    }
+    let off_state = core.State { name: "attic", projects: [], machines: [], version: "1.9.0", marks: [core.Mark { key: core.set_key(0, "opencode/off"), value: "=yes" }] }
+    assert m.feed("attic/0 ${std.json.encode(off_state)}")
+    let off: Vec<str> = []
+    for e0 in walk_els(view(m)) {
+        let e = e0.clone()
+        if e.attr("role") == .Some("switch") { off.push(e.attr("aria-checked") ?? "") }
+    }
+    assert !off.contains("true")
+}
