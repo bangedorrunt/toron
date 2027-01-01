@@ -1,0 +1,99 @@
+/// What you owe and what others owe you: one list each, for the page, the terminal and the count alike.
+namespace core
+
+/// One thing you asked for that waits for your word, or a project in which nothing goes on.
+@derive(Eq)
+pub struct Owing {
+    /// The ask it all began with; none where the project stands.
+    pub thing: Option<u64> = .None
+    /// What of it waits for you, the longest waiting first: questions, and plans you wanted to see.
+    pub asks: Vec<u64> = []
+    /// The steps of its workflow that did not work and wait for a word: the job and the step.
+    pub steps: Vec<(u64, u64)> = []
+    /// Why nothing goes on in the project.
+    pub why: str = ""
+    /// Nothing in it goes on until you answer.
+    pub still: bool = false
+    pub since: i64 = 0
+}
+
+/// Something you asked that is still open: who has it now (nobody yet: a crew's), and since when.
+@derive(Eq)
+pub struct Owed { pub ask: u64, pub to: Option<u64>, pub since: i64 }
+
+/// Smaller stands higher: what stands still first, then whatever has waited longest.
+pub fn Owing.rank(o: Owing) -> (u8, i64) { (if o.still { 0 } else { 1 }, o.since) }
+
+/// Why nothing goes on here, empty when it does.
+pub fn World.blocked(w: World) -> str {
+    for s in 1..w.seats.len() { if w.unseen(s) { return w.seats[s].why.clone() } }
+    w.halt.clone()
+}
+
+priv fn Times.at(t: Times, a: u64) -> i64 { if a < t.raised.len() { t.raised[a] } else { 0 } }
+
+priv fn World.row(w: World, mut rows: Vec<Owing>, thing: u64) -> u64 {
+    for i in 0..rows.len() { if rows[i].thing == .Some(thing) { return i } }
+    rows.push(Owing { thing: .Some(thing), still: true })
+    rows.len() - 1
+}
+
+/// Whether the workflow of job `j` moves by itself: a script runs, or it waits for the time to pass.
+priv fn World.runs(w: World, j: u64) -> bool {
+    let r = w.jobs[j].run
+    if r.over is .Some(_) { return false }
+    for i in 0..r.at.len() {
+        if r.at[i] is .Rests { .. } { return true }
+        if r.at[i] is .On { .. } && r.recipe.steps[i].does is .Code { .. } | .Wait { .. } { return true }
+    }
+    false
+}
+
+/// What you owe, in the order you should get to it.
+pub fn World.owing(w: World, times: Times) -> Vec<Owing> {
+    let rows: Vec<Owing> = []
+    let waiting = w.duties(YOU)
+    for a in 0..w.asks.len() { if w.planned(a) { waiting.push(a) } }
+    waiting.sort_by_key() { a => (times.at(a), a) }
+    for a in waiting { let i = w.row(mut rows, w.root(a)); rows[i].asks.push(a) }
+    for (j, s) in w.stuck() { let i = w.row(mut rows, w.root(w.jobs[j].head)); rows[i].steps.push((j, s)) }
+    for a in 0..w.asks.len() {
+        // Work waiting for a crew goes on too: nothing of it waits for you.
+        if !w.open(a) || w.asks[a].kind is .Note || w.asks[a].to == .Some(YOU) || !(w.ready(a) && !w.planned(a) || w.in_flight(a)) { continue }
+        let top = w.root(a)
+        for i in 0..rows.len() { if rows[i].thing == .Some(top) { rows[i].still = false } }
+    }
+    for j in 0..w.jobs.len() {
+        if !w.runs(j) { continue }
+        let top = w.root(w.jobs[j].head)
+        for i in 0..rows.len() { if rows[i].thing == .Some(top) { rows[i].still = false } }
+    }
+    for i in 0..rows.len() {
+        rows[i].since = if !rows[i].asks.is_empty() { times.at(rows[i].asks[0]) } else {
+            // A step that did not work: since the last that happened for it.
+            let top = rows[i].thing ?? 0
+            let last: i64 = times.at(top)
+            for a in 0..w.asks.len() { if a < times.ended.len() && w.root(a) == top { last = std.num.max(last, std.num.max(times.raised[a], times.ended[a])) } }
+            last
+        }
+    }
+    let why = w.blocked()
+    if why != "" {
+        let first: Option<i64> = .None
+        for a in 0..w.asks.len() { if w.open(a) && first is .None { first = .Some(times.at(a)) } }
+        rows.push(Owing { why, still: true, since: first ?? 0 })
+    }
+    rows.sort_by_key() { o => (o.rank(), o.thing ?? 0) }
+    rows
+}
+
+/// What others owe you: every open ask of yours, the longest held first.
+pub fn World.owed(w: World, times: Times) -> Vec<Owed> {
+    let out: Vec<Owed> = []
+    for a in 0..w.asks.len() {
+        if !w.open(a) || w.asks[a].kind is .Note || w.asks[a].to == .Some(YOU) || w.asker(a) != .Some(YOU) { continue }
+        out.push(Owed { ask: a, to: w.asks[a].to, since: if a < times.since.len() { times.since[a] } else { 0 } })
+    }
+    out.sort_by_key() { o => (o.since, o.ask) }
+    out
+}

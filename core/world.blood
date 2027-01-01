@@ -333,7 +333,7 @@ pub fn World.steps(mut w: World, xs: Vec<In>) -> Option<No> {
 /// The world as it stood, and which build of toron says so. The first line of a log, and written
 /// again whenever a daemon starts: rules may change between builds, and what happened may not.
 @derive(std.Json)
-pub struct Snapshot { pub by: str, pub at: i64, pub world: World, pub raised: Vec<i64> = [], pub ended: Vec<i64> = [] }
+pub struct Snapshot { pub by: str, pub at: i64, pub world: World, pub raised: Vec<i64> = [], pub ended: Vec<i64> = [], pub since: Vec<i64> = [] }
 
 pub const SNAPSHOT_MARK: str = "{\"by\":"
 
