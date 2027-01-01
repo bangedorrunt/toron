@@ -305,14 +305,15 @@ fn Model.says_recent(mut m: Model, at: Place) {
 /// The thread the recent shortcut chose, or the one before where you are on its first press.
 fn Model.recent_step(mut m: Model, by: i64) {
     let all = m.latest()
-    if all.is_empty() { return }
+    if all.is_empty() || all.len() == 1 && m.at == all[0] { return }
     let n = all.len().to_i64()
     let k: i64 = if m.recent_at.clone() is .Some(at) {
         let i: i64 = 0
         while i < n && all[i.to_u64()] != at { i += 1 }
         i
-    } else if m.at == all[0] { 0 } else { -1 }
-    let next = ((k + by + n) % n).to_u64()
+    } else { 0 }
+    // From where no thread is read, either way leads to the last one that was.
+    let next = if m.recent_at is .None && m.at != all[0] { 0 } else { ((k + by + n) % n).to_u64() }
     m.uncover(if m.recent_shown { .Switcher(all[next].clone()) } else { .Chosen(all[next].clone()) })
     m.says_recent(all[next].clone())
 }

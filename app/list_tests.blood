@@ -749,3 +749,16 @@ test "a picked message match opens the find with words that the message has, wit
         m.on(.Hunt)
     }
 }
+
+test "the shortcut goes to the last thread from elsewhere either way, and does nothing when there is only this one" {
+    let m = some_threads(["One", "Two", "Three"])?
+    for a in [0u64, 1, 2] { m.on(.Go(at(a))) }
+    m.on(.Go(.Settings { tab: "general" }))
+    m.on(.Recent(-1))
+    assert m.recent_at == .Some(at(2))
+    m.on(.RecentCancel)
+    let one = some_threads(["One"])?
+    one.on(.Go(at(0)))
+    one.on(.Recent(1))
+    assert one.recent_at is .None
+}
