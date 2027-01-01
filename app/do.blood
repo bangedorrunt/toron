@@ -467,9 +467,19 @@ pub fn Msg.saying(move msg: Msg, value: str) -> Msg {
     }
 }
 
+/// Whether the words of a field that takes a number can be read. Where not, they stay in it for you to mend.
+fn Model.reads(mut m: Model, field: str, words: str, good: bool) -> bool {
+    m.unread.retain({ x => x.0 != field })
+    if !good { m.unread.push((field.clone(), words.clone())) }
+    good
+}
+
+/// What you typed in `field` that could not be read.
+fn Model.misread(m: Model, field: str) -> Option<str> { m.unread.find({ x => x.0 == field }).map({ move x => x.1.clone() }) }
+
 fn Model.go(mut m: Model, move place: Place) {
     let same = m.at == place
-    if !same { m.leaves(m.at.clone()) }
+    if !same { m.leaves(m.at.clone()); m.unread = [] }
     m.coming = .None
     // A thread you follow by link or back-history is in view, whatever the saved scope was.
     if place.clone() is .Thread { room, .. } && !m.in_view(m.room_of(room)) {
@@ -702,7 +712,12 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         }
         .Health(clear) => m.looks_after(clear, clear is .None)
         .Column(slot) => m.column = slot
-        .Price { model, part, value } => { let all = m.prices_with(model, part, value); for h in m.hubs.clone() { m.put(h.label, 0, "prices", if all == "" { .None } else { .Some(all.clone()) }, .Repriced) } }
+        .Price { model, part, value } => {
+            let all = m.prices_with(model, part, value)
+            // The fifth is the name of a model, the others are money.
+            let money = m.priced_as(value)
+            if m.reads("price $model $part", value, part == 4 || money == "" || core.dollars(money) is .Some(_)) { for h in m.hubs.clone() { m.put(h.label, 0, "prices", if all == "" { .None } else { .Some(all.clone()) }, .Repriced) } }
+        }
         .Well { night, key, color } => {
             let of = if night { "own_night" } else { "own_day" }
             let p = Paint.of(m.pref(of))

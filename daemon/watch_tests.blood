@@ -38,3 +38,18 @@ test "the terminal inbox shows what needs you, and a key answers it" {
     told(mut p, 7, .Answer { by: 1, epoch: 1, ask: 0, ok: true, text: "gone" })
     assert p.page(8, 80).contains("Done today") && !p.page(90_000_000, 80).contains("Done today")
 }
+
+test "a choice counts once it was on top long enough to be read, to the millisecond" {
+    let p = Watch {}
+    told(mut p, 1, .Join { name: "ada", role: .Captain, model: "claude" })
+    told(mut p, 2, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "go", after: [] })
+    told(mut p, 3, .Called { seat: 1 })
+    told(mut p, 3, .TurnStart { seat: 1, epoch: 1 })
+    told(mut p, 4, .Ask { by: 1, epoch: 1, parent: .Some(0), to: .Some(core.YOU), kind: .Reply { choices: ["left", "right"] }, text: "which", after: [] })
+    p.now = 1000
+    p.seen()
+    p.now = 1000 + SEEN - 1
+    assert p.key("2") is .None
+    p.now = 1000 + SEEN
+    assert p.key("2") is .Some(_) && p.key("1") is .Some(_)
+}

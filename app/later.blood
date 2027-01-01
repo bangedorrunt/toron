@@ -73,6 +73,8 @@ fn Model.sorted(m: Model, all: Vec<flow.Offer>) -> Vec<flow.Offer> {
 }
 
 fn Model.offering(mut m: Model, i: u64, field: str, value: str) {
+    // The rows move as they are sorted, so what was unread in one of them goes with any change of them.
+    m.unread.retain({ x => !x.0.starts_with("later ") })
     let all = m.offers()
     if field == "add" {
         let more = [x.clone() for x in flow.Offer.offered() if !all.contains(x)]
@@ -83,7 +85,11 @@ fn Model.offering(mut m: Model, i: u64, field: str, value: str) {
         let next: Option<flow.Offer> = match field {
             "when" => flow.Offer.read(if value == "after" { "after 60" } else { "$value ${if now is .At(_, _) { now.time() } else { "09:00" }}" })
             "time" => flow.Offer.read("${now.day()} $value")
-            "n" => .Some(.After(std.num.max(1, std.text.parse_i64(value.trim()) ?? n) * unit))
+            "n" => {
+                let typed: Option<i64> = try std.text.parse_i64(value.trim())
+                if !m.reads("later $i", value, typed is .Some(_)) { return }
+                .Some(.After(std.num.max(1, std.num.min(typed ?? n, LONGEST)) * unit))
+            }
             _ => { let to = now.clone(); for (key, _, k) in UNITS { if key == value { to = .After(n * k) } }; .Some(to) }
         }
         all[i] = match next { .Some(.After(k)) => .After(std.num.min(k, LONGEST)), .Some(o) => o, .None => return }
@@ -104,7 +110,9 @@ fn later_rows(m: Model) -> Node {
         let line: Vec<Node> = [listed("When", o.day(), whens, set(i, "when"))]
         if o is .After(_) {
             let (n, unit) = o.span()
-            line.push(typed_in("input", "$n", "2", "How many", set(i, "n")).with("inputmode", "numeric"))
+            let miss = m.misread("later $i")
+            line.push(typed_in("input", miss ?? "$n", "2", "How many", set(i, "n")).with("inputmode", "numeric"))
+            if miss is .Some(_) { line.push(words("small", "bad", "Say how many as a number, like 2.").with("role", "alert")) }
             for (key, _, k) in UNITS { if k == unit { line.push(listed("Of what", key, [(a.clone(), b.clone()) for (a, b, _) in UNITS], set(i, "unit"))) } }
         } else { line.push(.El(El { tag: "input", attrs: [("class", "inp"), ("type", "time"), ("aria-label", "Time"), ("value", o.time())], on: [("change", set(i, "time"))] })) }
         line.push(words("small", "grow cut", match o.row(m.clock, m.now) {

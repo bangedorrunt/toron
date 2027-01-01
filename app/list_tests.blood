@@ -773,3 +773,36 @@ test "a chosen thread that leaves the list is no longer chosen" {
     m.readies()
     assert m.row_places().len() < 2 && m.several == m.row_places()
 }
+
+test "how many, in the times of that menu, says when it is no number, and changes nothing" {
+    let m = started()?
+    m.now = MORNING
+    m.clock = flow.Zone.told("0 3600")
+    m.on(.Go(.Settings { tab: "general" }))
+    let had = m.pref("later")
+    for bad in ["two", "1.5", ""] {
+        m.on(Msg.Offer { i: 0, field: "n", value: "" }.saying(bad.clone()))
+        assert m.pref("later") == had && m.says("Say how many as a number, like 2.") && view(m).all_of("inp").any({ e => e.attr("value") == .Some(bad.clone()) })
+    }
+    // More than there can be is as much as there can be.
+    m.on(Msg.Offer { i: 0, field: "n", value: "" }.saying("9000000000000000000"))
+    assert m.pref("later") != had && !m.says("Say how many")
+}
+
+test "every so many of an automation says when it is no number, and a large one is not taken for a small one" {
+    let m = started()?
+    m.on(.Go(.Routine { room: "1", id: .None }))
+    m.on(Msg.Plot { field: "words", value: "" }.saying("See what broke"))
+    m.on(.Plot { field: "how", value: "each" })
+    let n = Msg.Plot { field: "n", value: "" }
+    for (typed, every) in [("two", "every 0"), ("", "every 0"), ("100001", "every 6000060"), ("3", "every 180")] {
+        m.on(n.clone().saying(typed.clone()))
+        m.on(.Plot { field: "unit", value: "hours" })
+        let .Some(p) = m.plot.clone() else { return }
+        assert "$typed ${p.when()} ${p.n}" == "$typed $every $typed"
+        // What toron says of a time it will not take.
+        for o in m.out.clone() { if o.path.ends_with("/when") { m.reply(o.id, false, "every takes from 1 minute to a year") } }
+        m.out = []
+        assert "$typed ${m.says("Say how many as a number, like 2.")}" == "$typed ${every == "every 0"}"
+    }
+}

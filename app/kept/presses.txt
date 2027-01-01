@@ -286,9 +286,9 @@ choose 'thursday' in select 'When' → set +laterafter 180,today 18:00,tomorrow 
 choose 'friday' in select 'When' → set +laterafter 180,today 18:00,tomorrow 09:00,monday 09:00,friday 09:00  @ 4,65,71
 choose 'saturday' in select 'When' → set +laterafter 180,today 18:00,saturday 09:00,tomorrow 09:00,monday 09:00  @ 4,65,71
 choose 'sunday' in select 'When' → set +laterafter 180,today 18:00,tomorrow 09:00,sunday 09:00,monday 09:00  @ 4,65,71
-change 'lantern' in input 'How many' → set +laterafter 60,after 180,today 18:00,tomorrow 09:00,monday 09:00  @ 4,65,71
-change 'queue' in input 'How many' → set +laterafter 60,after 180,today 18:00,tomorrow 09:00,monday 09:00  @ 4,65,71
-change 'zzqx' in input 'How many' → set +laterafter 60,after 180,today 18:00,tomorrow 09:00,monday 09:00  @ 4,65,71
+change 'lantern' in input 'How many' → unread=later 0 'lantern'  @ 4,65,71
+change 'queue' in input 'How many' → unread=later 0 'queue'  @ 4,65,71
+change 'zzqx' in input 'How many' → unread=later 0 'zzqx'  @ 4,65,71
 choose 'minutes' in select 'Of what' → set +laterafter 1,after 180,today 18:00,tomorrow 09:00,monday 09:00  @ 4,65,71
 choose 'days' in select 'Of what' → set +laterafter 180,today 18:00,tomorrow 09:00,after 1440,monday 09:00  @ 4,65,71
 click button 'Take it out' → set +laterafter 180,today 18:00,tomorrow 09:00,monday 09:00  @ 4,65,71
@@ -301,6 +301,9 @@ choose 'thursday' in select 'When' → set +laterafter 60,today 18:00,tomorrow 0
 choose 'friday' in select 'When' → set +laterafter 60,today 18:00,tomorrow 09:00,monday 09:00,friday 09:00  @ 4,65,71
 choose 'saturday' in select 'When' → set +laterafter 60,today 18:00,saturday 09:00,tomorrow 09:00,monday 09:00  @ 4,65,71
 choose 'sunday' in select 'When' → set +laterafter 60,today 18:00,tomorrow 09:00,sunday 09:00,monday 09:00  @ 4,65,71
+change 'lantern' in input 'How many' → unread=later 1 'lantern'  @ 4,65,71
+change 'queue' in input 'How many' → unread=later 1 'queue'  @ 4,65,71
+change 'zzqx' in input 'How many' → unread=later 1 'zzqx'  @ 4,65,71
 choose 'minutes' in select 'Of what' → set +laterafter 3,after 60,today 18:00,tomorrow 09:00,monday 09:00  @ 4,65,71
 choose 'days' in select 'Of what' → set +laterafter 60,today 18:00,tomorrow 09:00,monday 09:00,after 4320  @ 4,65,71
 click button 'Take it out' → set +laterafter 60,today 18:00,tomorrow 09:00,monday 09:00  @ 4,65,71

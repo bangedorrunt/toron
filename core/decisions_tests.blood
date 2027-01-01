@@ -101,3 +101,11 @@ test "a hole names a file and a line, and nothing is free when no place was trie
     does(mut w, .Routine(.Decided(.Weak { weak: Weak { ask: 0, tried: 0, free: [] } })))
     assert w.weak_of(0) is .Some(x) && x == Weak { ask: 0, tried: 0, free: [] }
 }
+
+test "what was settled is taken only with what was said and what it might have been" {
+    let w = team()
+    for (said, other, good) in [("", "b", false), ("a", "", false), (" ", "b", false), ("a", " ", false), ("a", "b", true)] {
+        let took = w.step(.Routine(.Decided(.Read { commit: "c", at: 1, found: [Settled { said: said.clone(), other: other.clone() }] }))) is .None
+        assert "'$said' '$other' ${took}" == "'$said' '$other' ${good}"
+    }
+}
