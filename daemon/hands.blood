@@ -283,7 +283,7 @@ fn Hands.quiet(d: Hands, seat: u64) -> i64 {
 
 /// While the machine slept, or its clock was set, nobody could have said a word: that time counts
 /// against no one.
-priv fn Hands.slept(mut d: Hands, now: i64) {
+fn Hands.slept(mut d: Hands, now: i64) {
     let gap = now - d.looked_at
     if d.looked_at == 0 || (gap >= 0 && gap < SLEPT_MS) { return }
     for i in 0..d.since.len() { d.since[i].1 = std.num.min(d.since[i].1 + gap, now) }
@@ -291,7 +291,7 @@ priv fn Hands.slept(mut d: Hands, now: i64) {
     for i in 0..d.asked.len() { d.asked[i].2 = std.num.min(d.asked[i].2 + gap, now) }
 }
 
-priv fn Hands.forget(mut d: Hands, seat: u64) { d.since.retain({ x => x.0 != seat }) }
+fn Hands.forget(mut d: Hands, seat: u64) { d.since.retain({ x => x.0 != seat }) }
 
 priv fn Hands.first_seen(mut d: Hands, seat: u64, now: i64) -> i64 {
     for (s, at) in d.since { if s == seat { return at } }
