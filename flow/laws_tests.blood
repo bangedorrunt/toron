@@ -1,0 +1,179 @@
+/// Laws over made-up lists and clocks.
+namespace flow
+
+priv struct Line { deep: u64, num: u64, text: str }
+
+/// The lines as a list is written: each under what the one above it says.
+priv fn listed_as(all: Vec<Line>, plain: bool) -> str {
+    let columns: Vec<u64> = []
+    let out: Vec<str> = []
+    for l in all {
+        while columns.len() > l.deep { let _ = try columns.pop() }
+        let indent = if columns.is_empty() { 0u64 } else { columns[columns.len() - 1] }
+        let mark = if plain { "-" } else { "${l.num}." }
+        columns.push(indent + mark.len() + 1)
+        out.push("${std.text.repeat(" ", indent)}$mark ${l.text}")
+    }
+    std.text.join(out, "\n")
+}
+/// A list and lists in it, each counted on from where it begins.
+priv fn made_list(mut r: std.rand.Rng) -> Vec<Line> {
+    let all: Vec<Line> = []
+    let next: Vec<u64> = []
+    for i in 0..1 + r.below(7) {
+        let deep = if next.is_empty() { 0 } else { r.below(next.len() + 1) }
+        if deep == next.len() { next.push([1u64, 2, 8, 9, 99][r.below(5)]) }
+        while next.len() > deep + 1 { let _ = try next.pop() }
+        all.push(Line { deep, num: next[deep], text: "t$i" })
+        next[deep] += 1
+    }
+    all
+}
+/// Counts the ones that follow `from` in its list on by one from `first`.
+priv fn counted(mut all: Vec<Line>, from: u64, deep: u64, first: u64) {
+    let n = first
+    for i in from..all.len() { if all[i].deep < deep { break }; if all[i].deep == deep { all[i].num = n; n += 1 } }
+}
+priv fn end_of(text: str, line: u64) -> u64 { let parts = text.split("\n"); let at: u64 = 0; for i in 0..line { at += parts[i].len() + 1 }; at + parts[line].len() }
+
+test "a new line in a list begins the next item and everything after it still hangs where it did" {
+    let r = std.rand.seeded(51)
+    for round in 0..600 {
+        let plain = round % 4 == 0
+        let all = made_list(mut r)
+        let k = r.below(all.len())
+        // Under a new item with a wider number the old children stay put, as with t3code.
+        if !plain && k + 1 < all.len() && all[k + 1].deep > all[k].deep && "${all[k].num + 1}".len() > "${all[k].num}".len() { continue }
+        let was = listed_as(all, plain)
+        let at = end_of(was, k)
+        let got = done_to(was, new_item(was, at))
+        let now = all.clone()
+        let _ = try now.insert(k + 1, Line { deep: all[k].deep, num: all[k].num + 1, text: "" })
+        counted(mut now, k + 2, all[k].deep, all[k].num + 2)
+        assert "$was\n@$k\n$got" == "$was\n@$k\n${listed_as(now, plain)}"
+        let e = new_item(was, at) ?? assert false
+        assert "$was\n@$k ${got[..e.at].clone().split("\n").len()}" == "$was\n@$k ${k + 2}"
+        assert e.at == end_of(got, k + 1)
+    }
+}
+
+test "a new line on an empty item of an inner list takes it out one level, with the numbers of both lists right" {
+    let r = std.rand.seeded(52)
+    let tried: u64 = 0
+    for round in 0..900 {
+        let plain = round % 4 == 0
+        let all = made_list(mut r)
+        let k = r.below(all.len())
+        if all[k].deep == 0 || k + 1 < all.len() && all[k + 1].deep > all[k].deep { continue }
+        tried += 1
+        all[k].text = ""
+        let was = listed_as(all, plain)
+        let got = done_to(was, new_item(was, end_of(was, k)))
+        let deep = all[k].deep - 1
+        let up: u64 = k
+        while all[up].deep != deep { up -= 1 }
+        let now = all.clone()
+        now[k] = Line { deep, num: all[up].num + 1, text: "" }
+        counted(mut now, k + 1, deep, all[up].num + 2)
+        counted(mut now, k + 1, deep + 1, 1)
+        assert "$was\n@$k\n$got" == "$was\n@$k\n${listed_as(now, plain)}"
+    }
+    assert tried > 50
+}
+
+test "a ticked item keeps its tick when a new one goes in above it, and words that only look like a box are none" {
+    for (was, at, now, cursor) in [("- [x] done", 6u64, "- [ ] \n- [x] done", 13u64), ("- [X] done", 6, "- [ ] \n- [X] done", 13), ("- [ ] open", 6, "- [ ] \n- [ ] open", 13), ("3. [x] done\n4. next", 7, "3. [ ] \n4. [x] done\n5. next", 15), ("- [x] done", 10, "- [x] done\n- [ ] ", 17), ("- [x] do it", 8, "- [x] do\n- [ ]  it", 15)] {
+        let e = new_item(was, at) ?? assert false
+        assert "$was ${done_to(was, .Some(e.clone()))} ${e.at}" == "$was $now $cursor"
+    }
+    for was in ["- [", "- [x", "- [é]", "- [y] no", "- [x]no"] {
+        let got = done_to(was, new_item(was, was.len()))
+        assert "$was|$got" == "$was|$was\n- "
+    }
+    for text in ["> a", "> a b c", "x\ny\n> z"] {
+        let e = new_quote(text, text.len()) ?? assert false
+        assert done_to(text, .Some(e.clone())) == "$text\n> " && e.at == text.len() + 3
+    }
+}
+
+/// The second, on the world's clock, of the `week`-th `day` (5 for the last) of a month, at `at` on a wall
+/// that is `ahead` of it.
+priv fn turn_at(year: i64, month: i64, week: i64, day: i64, at: i64, ahead: i64) -> i64 {
+    let found: Vec<i64> = []
+    let d = day_of(year, month, 1)
+    let end = if month == 12 { day_of(year + 1, 1, 1) } else { day_of(year, month + 1, 1) }
+    while d < end { if (d + 4) % 7 == day { found.push(d) }; d += 1 }
+    found[std.num.min(week.to_u64(), found.len()) - 1] * 86_400 + at - ahead
+}
+
+priv struct Place { line: str, plain: i64, summer: i64, from: (i64, i64, i64, i64), to: (i64, i64, i64, i64) }
+
+test "every year the clocks of a place turn at the very second its rule names, north or south of the line" {
+    let places: Vec<Place> = [
+        Place { line: "CET-1CEST,M3.5.0,M10.5.0/3", plain: 3600, summer: 7200, from: (3, 5, 0, 7200), to: (10, 5, 0, 10800) }
+        Place { line: "EST5EDT,M3.2.0,M11.1.0", plain: -18000, summer: -14400, from: (3, 2, 0, 7200), to: (11, 1, 0, 7200) }
+        Place { line: "AEST-10AEDT,M10.1.0,M4.1.0/3", plain: 36000, summer: 39600, from: (10, 1, 0, 7200), to: (4, 1, 0, 10800) }
+        Place { line: "<+0330>-3:30<+0430>,M3.1.6/24,M9.3.6/24", plain: 12600, summer: 16200, from: (3, 1, 6, 86400), to: (9, 3, 6, 86400) }
+        Place { line: "<-03>3<-02>,M12.5.4,M2.2.2/0:30:15", plain: -10800, summer: -7200, from: (12, 5, 4, 7200), to: (2, 2, 2, 1815) }
+        Place { line: "Zz-0:45:10Za,M12.1.1,M12.4.1", plain: 2710, summer: 6310, from: (12, 1, 1, 7200), to: (12, 4, 1, 7200) }
+    ]
+    for p in places {
+        let tail = Tail.of(p.line) ?? assert false
+        assert "${p.line} ${tail.plain} ${tail.summer}" == "${p.line} ${p.plain} ${p.summer}"
+        let z = Zone { turns: [], first: 0, tail: .Some(tail) }
+        for year in 1996i64..2041 {
+            let on = turn_at(year, p.from.0, p.from.1, p.from.2, p.from.3, p.plain)
+            let off = turn_at(year, p.to.0, p.to.1, p.to.2, p.to.3, p.summer)
+            for (s, want) in [(on - 1, p.plain), (on, p.summer), (off - 1, p.summer), (off, p.plain)] {
+                assert "${p.line} $year $s ${z.offset(s * 1000)}" == "${p.line} $year $s $want"
+            }
+        }
+    }
+    for name in ["AZ1", "az1", "<a+1>1", "Zulu1"] { assert "$name ${Tail.of(name) is .Some(_)}" == "$name true" }
+}
+
+test "a day of the year is counted with February 29 or past it, as its rule says" {
+    for (rule, month, day) in [("A0B-1,J59,J300", 2i64, 28i64), ("A0B-1,J60,J300", 3, 1), ("A0B-1,58,300", 2, 28)] {
+        let z = Zone { turns: [], first: 0, tail: Tail.of(rule) }
+        for year in [2023i64, 2024, 2100, 2400] {
+            // Without the count from 1, day 58 from 0 is February 28 in any year.
+            let s = day_of(year, month, day) * 86_400 + 7200
+            assert "$rule $year ${z.offset((s - 1) * 1000)} ${z.offset(s * 1000)}" == "$rule $year 0 3600"
+        }
+    }
+    let z = Zone { turns: [], first: 0, tail: Tail.of("A0B-1,59,300") }
+    assert z.offset((day_of(2024, 2, 29) * 86_400 + 7200) * 1000) == 3600 && z.offset((day_of(2023, 3, 1) * 86_400 + 7200) * 1000) == 3600
+}
+
+/// A file as every Mac and Linux has them, with `turns` and what else such a file may hold.
+priv fn tz_file(turns: Vec<(i64, i64)>, extra: u64, last: str) -> Vec<u8> {
+    let b: Vec<u8> = []
+    for part in 0..2u64 {
+        for c in std.bytes.of_str("TZif2") { b.push(c) }
+        for _ in 0..15 { b.push(0) }
+        let n = if part == 0 { 0u64 } else { turns.len() }
+        let types = if part == 0 { 0u64 } else { turns.len() + 1 }
+        // Marks for universal and standard time, leap seconds, times, kinds, letters of names.
+        for x in [if part == 0 { 0u64 } else { extra }, if part == 0 { 0u64 } else { extra }, if part == 0 { 0u64 } else { extra }, n, types, if part == 0 { 0u64 } else { extra }] { put(mut b, x.to_i64(), 4) }
+    }
+    for (at, _) in turns { put(mut b, at, 8) }
+    for i in 0..turns.len() { b.push((i + 1).to_u8()) }
+    put(mut b, 1234, 4); b.push(0); b.push(0)
+    for (_, ahead) in turns { put(mut b, ahead, 4); b.push(0); b.push(0) }
+    for _ in 0..extra * (1 + 12 + 1 + 1) { b.push(0) }
+    for c in std.bytes.of_str("\n$last\n") { b.push(c) }
+    b
+}
+priv fn put(mut b: Vec<u8>, x: i64, n: u64) { for i in 0..n { b.push(((x >> (8 * (n - 1 - i)).to_i64()) & 255).to_u8()) } }
+
+test "a zone is read from its file whatever else the file holds, and a file that stops short is none" {
+    let turns: Vec<(i64, i64)> = [(-3_000_000_000, 3600), (100, -7200), (1_000_000, 5400)]
+    for extra in 0..4u64 {
+        let file = tz_file(turns, extra, "CET-1CEST,M3.5.0,M10.5.0/3")
+        let z = Zone.of(file.view_of()) ?? assert false
+        assert z.turns == turns && z.first == 1234 && z.tail == Tail.of("CET-1CEST,M3.5.0,M10.5.0/3")
+        for (at, want) in [(-3_000_000_001i64, 1234i64), (-3_000_000_000, 3600), (99, 3600), (100, -7200), (999_999, -7200)] { assert z.offset(at * 1000) == want }
+        let bare = tz_file(turns, extra, "")
+        assert Zone.of(bare.view_of()) is .Some(_) && Zone.of(bare[0..bare.len() - 3]) is .None
+    }
+}

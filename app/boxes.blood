@@ -84,14 +84,15 @@ priv fn Eye.tie(mut e: Eye) -> Option<Tie> {
         let c: u8 = kind.byte(0)
         let n = e.run(c)
         if c == '=' { t.line = "thick" }
-        let ends = e.sees(">") || n == 2 && (e.sees("x") || e.sees("o")) && (e.i + 1 >= e.s.len() || any_in(e.s.byte(e.i + 1), " |"))
+        let ends = e.sees(">") || e.sees("x") || e.sees("o")
         if n > 2 || ends { t.long = if ends { std.num.max(n - 1, 1) } else { std.num.max(n - 2, 1) } } else {
             let text = e.until(kind) ?? return .None
             t.text = label(text)
             let _ = e.run(c)
         }
     }
-    if e.takes(">") { t.to = "arrow" } else if (e.sees("x") || e.sees("o")) && (e.i + 1 >= e.s.len() || any_in(e.s.byte(e.i + 1), " |")) { t.to = if e.takes("x") { "cross" } else { e.i += 1; "ring" } }
+    // As Mermaid reads it, an `x` or `o` on a line is its head, also with the name right behind.
+    if e.takes(">") { t.to = "arrow" } else if e.sees("x") || e.sees("o") { t.to = if e.takes("x") { "cross" } else { e.i += 1; "ring" } }
     e.gaps()
     if e.takes("|") { t.text = label(e.until("|") ?? return .None) }
     .Some(t)

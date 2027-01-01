@@ -64,9 +64,11 @@ priv fn formulas_in(text: str, sums: bool) -> str {
         let found: Option<(u64, u64, bool)> = .None
         for (open, close, wide) in [("$$$$", "$$$$", true), ("\\[", "\\]", true), ("\\(", "\\)", false), ("$$", "$$", false)] {
             if !rest.starts_with(open) { continue }
-            let end = std.text.find_from(text, close, i + open.len()) ?? continue
+            let end = closed_at(text, close, i + open.len()) ?? continue
             let inside = text[i + open.len()..end]
             if inside.trim() == "" || inside.contains("\n\n") { continue }
+            // Brackets round nothing but numbers are brackets, as round a footnote.
+            if open == "\\[" && !inside.contains("\n") && !std.bytes.of_str(inside).any({ c => !(std.text.is_ascii_digit(c) || c == ',' || c == ' ' || c == '\\') }) { continue }
             if open == "$$" && (inside.starts_with(" ") || inside.ends_with(" ") || inside.contains("\n") || end + 1 < text.len() && std.text.is_ascii_digit(text.byte(end + 1)) || i > 0 && (std.text.is_ascii_digit(text.byte(i - 1)) || std.text.is_ascii_alpha(text.byte(i - 1)))) { continue }
             found = .Some((i + open.len(), end, wide))
             break
@@ -86,6 +88,14 @@ priv fn formulas_in(text: str, sums: bool) -> str {
     }
     out.push(text[from..])
     out
+}
+
+/// Where `close` ends a formula: in `\\]` the backslash is a letter and ends nothing.
+priv fn closed_at(text: str, close: str, from: u64) -> Option<u64> {
+    let at = std.text.find_from(text, close, from) ?? return .None
+    let n: u64 = 0
+    while n < at && text.byte(at - 1 - n) == '\\' { n += 1 }
+    if close.starts_with("\\") && n % 2 == 1 { closed_at(text, close, at + 1) } else { .Some(at) }
 }
 
 /// What was held, as the formula that it is, beside the letters it was written in: which of them shows is your choice.

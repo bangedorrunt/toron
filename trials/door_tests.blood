@@ -150,13 +150,20 @@ test "a turn that finds nothing waiting still answers with words" { provide { st
     let h = House.new()?
     defer h.end()
     assert h.cmd(["captain", "duet", "outside"]).ok
+    let epoch = h.world()?.seats[1].epoch
     let port = free_port()?
     assert h.cmd(["door", "duet", "$port", "4"]).ok
     let key = read("${h.repo}/.toron/seats/duet/door.key").trim()
-    assert until(15_000, { => door_try(port, key, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}").0 == 200 })
+    // The door of the settled seat, and its chair has had its first word.
+    let whose = ""
+    assert until(15_000, { =>
+        let w = h.world() catch { _ => return false }
+        whose = "${h.repo}/.toron/seats/duet/whose.${w.seats[1].epoch}"
+        w.seats[1].epoch > epoch && h.pids("toron door").len() == 1 && read(whose) != ""
+        && door_try(port, key, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}").0 == 200
+    })
     // The chair has just said there is news, but by the time the bot calls turn nothing is waiting.
-    for p in h.pids("toron chair") { slay(p) }
-    write("${h.repo}/.toron/seats/duet/whose.${h.world()?.seats[1].epoch}", "there\n")?
+    write(whose, "there")?
     let (code, said) = door_tool(port, key, 2, "turn", "{}")?
     assert code == 200 && !said.contains("\"text\":\"\"") && said.contains("Nothing waits for you")
 } }
