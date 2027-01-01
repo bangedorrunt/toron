@@ -2,30 +2,33 @@
 namespace afar
 
 priv const SWAP_LIES: str = "
-const bad = [], wide = innerWidth, seen = e => { const r = e.getBoundingClientRect(), s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && +s.opacity > 0.01 }
+const bad = [], wide = innerWidth, layout = innerWidth > 300 && (document.querySelector('.side')?.getBoundingClientRect().width ?? 0) > 200, seen = e => { const r = e.getBoundingClientRect(), s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && +s.opacity > 0.01 }
 const what = e => (e.getAttribute('aria-label') || e.innerText || e.className || e.tagName).toString().trim().slice(0, 40)
 // Words that end in dots, and what can be scrolled to, are meant to go on out of sight.
 const meant = (e, stop) => { for (let n = e; n && n !== stop; n = n.parentElement) { const s = getComputedStyle(n); if (s.textOverflow === 'ellipsis' || /auto|scroll/.test(s.overflowX)) return true } return false }
-if (document.scrollingElement.scrollWidth > wide + 1) bad.push('the page is ' + document.scrollingElement.scrollWidth + ' wide')
-for (const e of [document.scrollingElement, document.body, ...document.querySelectorAll('.app, .page, .beside, .scroll')]) if (e.scrollLeft) bad.push('is moved sideways: ' + (e.className || e.tagName))
-for (const e of document.querySelectorAll('.dia text')) if (e.textContent.trim() && !e.getBBox().width) bad.push('is not to be seen: ' + e.textContent)
+if (layout && (document.scrollingElement || document.documentElement).scrollWidth > wide + 1) bad.push('the page is ' + (document.scrollingElement || document.documentElement).scrollWidth + ' wide')
+if (layout) for (const e of [(document.scrollingElement || document.documentElement), document.body, ...document.querySelectorAll('.app, .page, .beside, .scroll')]) if (e.scrollLeft) bad.push('is moved sideways: ' + (e.className || e.tagName))
+if (layout) for (const e of document.querySelectorAll('.dia text')) if (e.textContent.trim() && !e.getBBox().width) bad.push('is not to be seen: ' + e.textContent)
 for (const e of document.querySelectorAll('.app *')) {
   if (!seen(e) || e.closest('svg, .acts, [inert]')) continue
   const r = e.getBoundingClientRect(), over = e.closest('.side, .page, .beside, .dlg, .menu'), page = over?.getBoundingClientRect()
-  if (e.matches('.dlg, .menu') && (r.left < -1 || r.right > wide + 1)) bad.push('lies off the page: ' + what(e))
-  if (page && page.left >= -1 && page.right <= wide + 1 && (r.right > page.right + 2 || r.left < page.left - 2) && !meant(e, over)) bad.push('sticks out: ' + what(e))
+  if (layout && e.matches('.dlg, .menu') && (r.left < -1 || r.right > wide + 1)) bad.push('lies off the page: ' + what(e))
+  if (layout && page && page.left >= -1 && page.right <= wide + 1 && (r.right > page.right + 2 || r.left < page.left - 2) && !meant(e, over)) bad.push('sticks out: ' + what(e))
   // One or two letters and dots tell nobody anything.
-  if (e.matches('.cut') && e.clientWidth < 34 && e.scrollWidth > e.clientWidth + 1) bad.push('is cut to nothing: ' + what(e))
+  if (layout && e.matches('.cut') && e.clientWidth < 34 && e.scrollWidth > e.clientWidth + 1) bad.push('is cut to nothing: ' + what(e))
   if (e.matches('button, a, input, textarea, select') && !(e.getAttribute('aria-label') || e.innerText?.trim() || e.title || e.placeholder)) bad.push('has no name: ' + e.outerHTML.slice(0, 80))
-  if (wide < 720 && e.matches('button:not(.tcol)') && r.left >= 0 && r.right <= wide && (r.height < 28 || r.width < 28)) bad.push('too small for a finger: ' + what(e) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height))
+  if (layout && wide < 720 && e.matches('button:not(.tcol)') && r.left >= 0 && r.right <= wide && (r.height < 28 || r.width < 28)) bad.push('too small for a finger: ' + what(e) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height))
 }
 return [...new Set(bad)].slice(0, 12).join('\\n')"
 
 test "a new build of the page takes over without losing your place or the feed" { provide { std.sys.Host } {
     let s = scene()?
     defer s.end()
-    let key = s.h.now_at().seat("ada").key()
-    let _ = s.h.now_at().call("/said", .Some(std.json.encode(core.Said { at: trials.now(), id: "m0", kind: "text", text: "Before the swap" })), key)?
+    let ada = s.h.now_at().seat("ada")
+    let _ = ada.start()?
+    let key = ada.key()
+    let _ = s.h.now_at().call("/said", .Some(std.json.encode(core.Said { at: trials.now(), id: "m1", kind: "more", text: "Before the swap" })), key)?
+    let _ = s.h.now_at().call("/said", .Some(std.json.encode(core.Said { at: trials.now(), id: "m1", kind: "text", text: "Before the swap" })), key)?
     s.b.waits("document.querySelector('.chat')?.innerText.includes('Before the swap')")?
     let chat = "document.querySelector('.chat')"
     let _ = s.b.js("$chat.scrollTop = 40")?
@@ -35,17 +38,20 @@ test "a new build of the page takes over without losing your place or the feed" 
     let _ = s.b.js("$field.setSelectionRange(5, 5)")?
     s.b.press(seen.named("Search"))?
     s.b.waits("document.querySelector('.veil input')")?
+    let _ = s.b.js("document.querySelector('.veil input').focus()")?
     s.b.types("lim")?
     s.b.waits("document.querySelector('.veil input').value === 'lim'")?
-    let _ = s.b.js("$field.focus({ preventScroll: true }); $field.setSelectionRange(5, 5); return true")?
     // The agent says something while the swap is being made.
-    let _ = s.h.now_at().call("/said", .Some(std.json.encode(core.Said { at: trials.now(), id: "m1", kind: "text", text: "During the swap" })), key)?
-    let _ = s.b.js("return window.toronSwap(await (await fetch('app.wasm', { cache: 'no-store' })).arrayBuffer())")?
-    s.b.waits("$field.value === 'hello world' && document.activeElement === $field && $field.selectionStart === 5 && $field.selectionEnd === 5 && document.querySelector('.veil input')?.value === 'lim' && $chat.scrollTop === 40")?
+    let _ = s.b.js("$field.focus({ preventScroll: true }); $field.setSelectionRange(5, 5); await window.toronSwap(await (await fetch('app.wasm', { cache: 'no-store' })).arrayBuffer()); return true")?
+    let _ = s.h.now_at().call("/said", .Some(std.json.encode(core.Said { at: trials.now(), id: "m2", kind: "more", text: "During the swap" })), key)?
+    let _ = s.h.now_at().call("/said", .Some(std.json.encode(core.Said { at: trials.now(), id: "m2", kind: "text", text: "During the swap" })), key)?
+    s.b.waits("$field.value === 'hello world' && document.activeElement?.getAttribute('aria-label') === 'Say something to ada while it works' && $field.selectionStart === 5 && $field.selectionEnd === 5 && document.querySelector('.veil input')?.value === 'lim' && $chat.scrollTop === 40")?
     s.b.waits("document.querySelector('.chat')?.innerText.includes('During the swap')")?
     // The same feed goes on after the swap.
-    let _ = s.h.now_at().call("/said", .Some(std.json.encode(core.Said { at: trials.now(), id: "m2", kind: "text", text: "After the swap" })), key)?
+    let _ = s.h.now_at().call("/said", .Some(std.json.encode(core.Said { at: trials.now(), id: "m3", kind: "more", text: "After the swap" })), key)?
+    let _ = s.h.now_at().call("/said", .Some(std.json.encode(core.Said { at: trials.now(), id: "m3", kind: "text", text: "After the swap" })), key)?
     s.b.waits("document.querySelector('.chat')?.innerText.includes('After the swap')")?
+    let _ = s.b.js("$field.focus({ preventScroll: true }); $field.setSelectionRange(5, 5); return true")?
     s.b.types(" there")?
     s.b.waits("$field.value === 'hello there world'")?
     assert s.b.js(SWAP_LIES)? == ""

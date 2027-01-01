@@ -32,7 +32,7 @@ async function swap(bytes) {
   let next = null
   try {
     next = await open(bytes, into, swap_send, broken)
-    next.kept(localStorage.getItem('toron') ?? '[]'); next.made(build)
+    next.kept(localStorage.getItem('toron') ?? JSON.stringify(Object.keys(localStorage).filter(k => k.startsWith('toron ')).map(k => ({ name: k.slice(6), value: localStorage[k] })))); next.made(build)
     if (!/^(localhost|127(\.\d+){3}|\[::1\]|.+\.localhost)$/.test(location.hostname)) next.from(location.hostname.replace(/^\[|\]$/g, ''))
     if (!next.recall(old.saved())) throw new Error('it refused the old state')
     swap_silent = true; next.draw(); if (swap_place && root.querySelector('.page')) next.event('open', null, swap_place)
@@ -50,7 +50,7 @@ async function swap(bytes) {
   for (const k of ['heard', 'up', 'keep', 'copy', 'needs', 'ended', 'streams']) next[k] = old[k]
   root.remove(); app = next
   moves(into, app); says(into, app); reads(into, app, move); writes(into, app, says_so); likes(into, app, says_so); listen(into, app)
-  swap_give(state, into); swap_silent = true; swap_put(state, into, next); next.draw(); swap_silent = false; swap_sent = false; swap_record(app, into); swap_busy = false
+  swap_silent = true; swap_put(state, into, next); next.draw(); swap_silent = false; swap_give(state, into); swap_sent = false; swap_record(app, into); swap_busy = false
 }
 const swap_watch = () => {
   swap_record(app, root); globalThis.toronSwap = swap // dev only: the browser test swaps without rebuilding
