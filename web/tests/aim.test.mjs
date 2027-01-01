@@ -272,7 +272,7 @@ test('keys on the separator under output count from how tall the output is now',
   try {
     eval(src.replace(/export /g, '') + '; moves')(root, { event: (name, el, value) => sent.push(value) })
     const edge = { previousElementSibling: { offsetHeight: 60 }, closest: sel => sel === '.gave-edge' ? edge : null }
-    for (const key of ['ArrowUp', 'ArrowDown', 'Home', 'End']) for (const fn of listeners) fn({ key, target: edge, preventDefault() {}, stopPropagation() {} })
-    assert.deepEqual(sent, ['44', '76', '16', '300'])
+    for (const key of ['ArrowUp', 'ArrowDown', 'Home', 'End', 'Enter']) for (const fn of listeners) fn({ key, target: edge, preventDefault() {}, stopPropagation() {} })
+    assert.deepEqual(sent, ['44', '76', '16', '300', ''])
   } finally { for (const k in prev) globalThis[k] = prev[k] }
 })

@@ -321,12 +321,6 @@ export function listen(root, app) {
     if (mark && edits(ev.target, app, mark)) return ev.preventDefault()
     if (typing && ev.key === 'Escape') { if (app.event('key', null, 'Escape')) ev.preventDefault(); else ev.target.blur(); return }
     if (ev.key === 'Enter' && ev.target.tagName === 'BUTTON') return
-    // The separator under a step's output resizes with keys, to the same limit as a drag.
-    if (ev.target.matches?.('.gave-edge')) {
-      const e = ev.target, most = +(e.dataset.vmax ?? 640), now = +(e.getAttribute('aria-valuenow') ?? 320)
-      const next = { ArrowUp: Math.max(16, now - 16), ArrowDown: Math.min(most, now + 16), Home: 16, End: most, Enter: '' }[ev.key]
-      if (next !== undefined && app.event('wide', e, String(next))) return ev.preventDefault()
-    }
     // Page keys and Home reach the timeline when the composer is empty, not the caret in a field.
     if (ev.key === 'Home' && !mod && !ev.altKey && !ev.shiftKey && (!typing || box && box.value === '') && app.event('key', null, 'Home')) return ev.preventDefault()
     // Selected words in a message start find with those words; without them the key is recent threads.
