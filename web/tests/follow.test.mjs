@@ -69,3 +69,27 @@ test('output follows at the end, stays put while read up, and follows again ther
   assert.equal(s.pre.scrollTop, 1680)
   } finally { s.done() }
 })
+
+test('a PageUp at the end is not taken back by output drawn before its scroll is heard', () => {
+  const read = fs.readFileSync(new URL('../read.js', import.meta.url), 'utf8')
+  let keydown = []
+  const went = []
+  const chat = { scrollTop: 2000, clientHeight: 800, scrollHeight: 2800, dataset: {}, getBoundingClientRect: () => ({ height: 800, top: 0 }), querySelectorAll: () => [], addEventListener() {}, scrollTo(o) { went.push(o.top) } }
+  const cl = { add() {}, remove() {}, toggle() {}, contains: () => false }
+  const root = { classList: cl, dataset: {}, style: {}, children: [], querySelector: sel => sel === '.chat' ? chat : null, querySelectorAll: () => [], addEventListener() {} }
+  const prev = {}
+  const set = { window: globalThis, addEventListener: (type, fn) => { if (type === 'keydown') keydown.push(fn) }, document: { body: { classList: cl, style: { setProperty() {} } }, documentElement: { dataset: {} }, activeElement: null, addEventListener() {}, querySelector: () => null, createElement: () => ({ style: {}, classList: cl, append() {}, appendChild: x => x, addEventListener() {}, setAttribute() {}, remove() {}, contains: () => false }) }, matchMedia: () => ({ matches: false }), innerWidth: 1280, requestAnimationFrame: () => 1, cancelAnimationFrame() {}, setTimeout: () => 0, setInterval: () => 0, clearTimeout() {}, ICONS: {} }
+  for (const k in set) { prev[k] = globalThis[k]; globalThis[k] = set[k] }
+  try {
+    const app = { drawn: null }
+    eval(src.replace(/export /g, '') + '; moves')(root, app)
+    eval(read.replace(/^import .*$/gm, '').replace(/export /g, '') + '; reads')(root, app, { calm: () => false })
+    app.before()() // The thread as it stands, following its end.
+    went.length = 0
+    for (const l of keydown) l({ key: 'PageUp', repeat: false, preventDefault() {} })
+    const after = app.before()
+    chat.scrollHeight = 3100
+    after()
+    assert.deepEqual(went, [])
+  } finally { for (const k in set) globalThis[k] = prev[k] }
+})

@@ -39,6 +39,7 @@ export function moves(root, app) {
   const tops = new WeakMap() // The same for a running output's own box, without relying on its attributes.
   const at_end = n => Math.abs(n.scrollTop - (n.scrollHeight - n.clientHeight)) <= 8
   app.follow = () => { following = true }
+  app.let_go = () => { following = false }
   app.paged = () => { const chat = $('.chat'); if (chat) chat_top = chat.scrollTop }
   let aim_el = null, aim_timer = 0, finger = false // A button inside the thread held by a resting hand.
   const aims = () => !!aim_el?.isConnected

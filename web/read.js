@@ -112,6 +112,8 @@ export function reads(root, app, move) {
     const r = paging_keys(paging, { type: 'down', key: ev.key, repeat: ev.repeat }, paging_env())
     if (!r.take) return
     ev.preventDefault()
+    // A hand on the keys lets go of the end at once: what is drawn before the first scroll is heard must not take the page back.
+    app.let_go?.()
     paging_apply(r)
   })
   addEventListener('keyup', ev => {
