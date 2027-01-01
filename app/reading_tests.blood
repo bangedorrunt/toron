@@ -91,6 +91,23 @@ test "a queue longer than three folds behind Show all N queued, and each waiting
     assert stands_there(view(m), { e => e.attr("aria-label") == .Some("Queued message 4 of 4, not sent") }) is .Some(_)
     assert m.press("Show fewer")?
     assert !(stands_there(view(m), { e => e.attr("data-name") == .Some("ask 3") }) is .Some(_)) && m.says("Show all 4 queued")
+    // The second moved down goes below the fold, which opens for it.
+    m.on(.Reorder { room: "1", ask: 2, after: [3], words: core.short_hash(std.bytes.of_str("Second wait")) })
+    assert m.says("Show fewer")
+}
+
+test "a long queue can be opened when the start of the thread is too far back to be drawn" {
+    let m = started("Say hello")?
+    m.on(.Go(ASKED))
+    let _ = m.wakes(1)
+    let to = To.Thread { room: "1", ask: 0 }
+    for i in 0..24i64 {
+        m.on(.Draft { to: to.clone(), text: "Wait $i" })
+        m.out = []
+        m.on(.Other(to.clone()))
+        m.sent(5000 + i * 1000)?
+    }
+    assert m.says("Show all 24 queued")
 }
 
 test "a limit banner holds only this seat, puts the thread off until the reset, and wakes it once" {
