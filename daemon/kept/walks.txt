@@ -5,7 +5,7 @@
 0 4 POST /said 204 text/plain e3b0c44298fc1c14 7
 0 5 POST /files/words.txt 404 text/plain 7515bf959b73b956 7
 0 6 POST /back/name 404 text/plain 7515bf959b73b956 7
-0 7 GET /log?from=0 0  e3b0c44298fc1c14 7
+0 7 POST /tell?words=0123456789abcdef 409 text/plain 7fa9db533fd78c49 7
 0 8 GET /tree 400  e3b0c44298fc1c14 7
 0 9 GET /past 401 text/plain b23411f13aa2121b 7
 0 10 GET /launch 409 text/plain a4cec31390e40c7f 7
@@ -17,7 +17,7 @@
 0 16 GET /took 404 text/plain 7515bf959b73b956 7
 0 17 GET /act 404 text/plain 7515bf959b73b956 7
 0 18 GET /files/words.txt 404 text/plain 7515bf959b73b956 7
-0 19 POST /tools 200 text/plain e3b0c44298fc1c14 7
+0 19 POST /said 204 text/plain e3b0c44298fc1c14 7
 0 20 POST /code 400  e3b0c44298fc1c14 7
 0 21 POST /shut/1 401 text/plain b23411f13aa2121b 7
 0 22 GET /log?from=999 0  e3b0c44298fc1c14 7
@@ -65,7 +65,7 @@
 1 24 POST /code 404 text/plain 7515bf959b73b956 7
 1 25 POST /shut/1 404 text/plain 7515bf959b73b956 7
 1 26 GET /log?from=999 0  e3b0c44298fc1c14 7
-1 27 GET /said/1?from=0 0  e3b0c44298fc1c14 7
+1 27 POST /tell?words=0123456789abcdef 409 text/plain 7fa9db533fd78c49 7
 1 28 GET /pane/0 400  e3b0c44298fc1c14 7
 1 29 GET /life 401 text/plain b23411f13aa2121b 7
 1 30 POST /tell 403 text/plain ad72194db8d55462 7
@@ -77,7 +77,7 @@
 1 36 GET /keys 404 text/plain 7515bf959b73b956 7
 1 37 GET /files/nope.txt 404 text/plain 7515bf959b73b956 7
 1 38 POST /turn/end 409 text/plain 3a7f49c27e55b32f 7
-1 39 POST /grep 409 text/plain 332797515e19b40a 7
+1 39 POST /said 204 text/plain e3b0c44298fc1c14 7
 2 0 POST /mcp 400  e3b0c44298fc1c14 7
 2 1 GET /work 401 text/plain b23411f13aa2121b 7
 2 2 GET /now 404 text/plain 7515bf959b73b956 7
@@ -85,36 +85,36 @@
 2 4 GET /shown/0/0 404 text/plain 7515bf959b73b956 7
 2 5 POST /turn/tool 409 text/plain 3a7f49c27e55b32f 7
 2 6 POST /act 400  e3b0c44298fc1c14 7
-2 7 POST /as/duet/1 401 text/plain b23411f13aa2121b 7
-2 8 GET /world?seal 404 text/plain 7515bf959b73b956 7
-2 9 GET /raw?at=words.txt 404 text/plain 7515bf959b73b956 7
-2 10 GET /pane/2 404 text/plain 7515bf959b73b956 7
-2 11 GET /tools 405 text/plain c40aa69f0b306cea 7
-2 12 POST /said 400  e3b0c44298fc1c14 7
-2 13 POST /files/words.txt 401 text/plain b23411f13aa2121b 7
-2 14 POST /back/name 404 text/plain 7515bf959b73b956 7
-2 15 GET /log?from=0 0  e3b0c44298fc1c14 7
-2 16 GET /tree 0  e3b0c44298fc1c14 7
-2 17 GET /past 200 text/plain e3b0c44298fc1c14 7
-2 18 GET /launch 400  e3b0c44298fc1c14 7
-2 19 GET /unknown 404 text/plain 7515bf959b73b956 7
-2 20 POST /said 204 text/plain e3b0c44298fc1c14 7
-2 21 POST /key/theme 404 text/plain 7515bf959b73b956 7
-2 22 POST /as/duet/1/heard 404 text/plain 7515bf959b73b956 7
-2 23 GET /world?at 200 text/plain 1dc4e11ccc566662 7
-2 24 GET /took 400  e3b0c44298fc1c14 7
-2 25 GET /act 401 text/plain b23411f13aa2121b 7
-2 26 GET /files/words.txt 404 text/plain 7515bf959b73b956 7
-2 27 POST /tools 401 text/plain 4ed224e89a385de1 7
-2 28 POST /code 404 text/plain 7515bf959b73b956 7
-2 29 POST /shut/1 200 text/plain a12b7cb43c9d9134 7
-2 30 GET /log?from=999 400  e3b0c44298fc1c14 7
-2 31 GET /said/1?from=0 401 text/plain b23411f13aa2121b 7
-2 32 GET /pane/0 404 text/plain 7515bf959b73b956 7
-2 33 GET /life 409 text/plain a4cec31390e40c7f 7
-2 34 POST /tell 403 text/plain ad72194db8d55462 7
-2 35 POST /letters 400 text/plain 7d24c035860b7fab 7
-2 36 POST /servers 400  e3b0c44298fc1c14 7
-2 37 POST /down 401 text/plain b23411f13aa2121b 7
-2 38 GET /ready 200 text/plain a12b7cb43c9d9134 7
-2 39 GET /landed 404 text/plain 7515bf959b73b956 7
+2 7 POST /tell?words=0123456789abcdef 200 text/plain 2689367b205c16ce 8
+2 8 GET /world?seal 404 text/plain 7515bf959b73b956 8
+2 9 GET /raw?at=words.txt 404 text/plain 7515bf959b73b956 8
+2 10 GET /pane/2 404 text/plain 7515bf959b73b956 8
+2 11 GET /tools 405 text/plain c40aa69f0b306cea 8
+2 12 POST /said 400  e3b0c44298fc1c14 8
+2 13 POST /files/words.txt 401 text/plain b23411f13aa2121b 8
+2 14 POST /back/name 404 text/plain 7515bf959b73b956 8
+2 15 GET /log?from=0 0  e3b0c44298fc1c14 8
+2 16 GET /tree 0  e3b0c44298fc1c14 8
+2 17 GET /past 200 text/plain e3b0c44298fc1c14 8
+2 18 GET /launch 400  e3b0c44298fc1c14 8
+2 19 POST /said 204 text/plain e3b0c44298fc1c14 8
+2 20 POST /said 204 text/plain e3b0c44298fc1c14 8
+2 21 POST /key/theme 404 text/plain 7515bf959b73b956 8
+2 22 POST /as/duet/1/heard 404 text/plain 7515bf959b73b956 8
+2 23 GET /world?at 200 text/plain ea52917ece5db5ee 8
+2 24 GET /took 400  e3b0c44298fc1c14 8
+2 25 GET /act 401 text/plain b23411f13aa2121b 8
+2 26 GET /files/words.txt 404 text/plain 7515bf959b73b956 8
+2 27 POST /tools 401 text/plain 4ed224e89a385de1 8
+2 28 POST /code 404 text/plain 7515bf959b73b956 8
+2 29 POST /shut/1 200 text/plain a12b7cb43c9d9134 8
+2 30 GET /log?from=999 400  e3b0c44298fc1c14 8
+2 31 GET /said/1?from=0 401 text/plain b23411f13aa2121b 8
+2 32 GET /pane/0 404 text/plain 7515bf959b73b956 8
+2 33 GET /life 409 text/plain a4cec31390e40c7f 8
+2 34 POST /tell 403 text/plain ad72194db8d55462 8
+2 35 POST /letters 400 text/plain 7d24c035860b7fab 8
+2 36 POST /servers 400  e3b0c44298fc1c14 8
+2 37 POST /down 401 text/plain b23411f13aa2121b 8
+2 38 GET /ready 200 text/plain a12b7cb43c9d9134 8
+2 39 GET /landed 404 text/plain 7515bf959b73b956 8
