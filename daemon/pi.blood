@@ -31,7 +31,11 @@ export default function (pi) {
         if (rung.endsWith("go")) return pi.sendUserMessage("There is news.");
         if (rung.endsWith("no")) return;
         // Its memory is to be shorter: it is summed up, and it goes on waiting.
-        if (rung.endsWith("less")) await new Promise((done) => ctx.compact({ onComplete: done, onError: done }));
+        // Pi's compaction result carries the tokens before and the tokens of the summary it wrote.
+        if (rung.endsWith("less")) await new Promise((done) => ctx.compact({
+          onComplete: (r) => { show({ at: Date.now(), kind: "use", name: "compact", given: "pi", text: "Context compacted", read: r?.tokensBefore ?? 0, wrote: r?.usage?.output ?? 0 }); done(); },
+          onError: (e) => { show({ at: Date.now(), kind: "use", name: "compact", given: "pi", text: e?.message ?? "compaction failed", bad: true }); done(); }
+        }));
         await pause(1000);
       }
     } catch {} finally { resting = false; }

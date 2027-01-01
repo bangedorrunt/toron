@@ -550,7 +550,7 @@ test "an agent's memory is shortened or begun afresh from its thread, and only w
     assert m.says("Shorten its memory") && m.says("Begin afresh")
     m.out = []
     m.on(.Mind { room: "1", seat: 1, how: "less" })
-    assert m.out[0].path == "p/1/mind/1/less" && m.find is .None
+    assert m.out.any({ o => o.path == "p/1/mind/1/less" }) && m.find is .None
     m.reply(m.out[0].id, true, "")
     assert m.says("ada shortens its memory")
     // To let it go is asked first.
@@ -926,6 +926,7 @@ test "a live Compacting label stands while the memory call is on its way, and go
     let _ = m.wakes(1)
     m.on(.Go(ASKED))
     m.on(.Mind { room: "1", seat: 1, how: "less" })
+    assert m.out.any({ o => o.path == "p/1/mind/1/less" })
     assert m.says("Compacting...")
     assert stands_there(view(m), { e => e.attr("role") == .Some("status".clone()) && e.attr("aria-live") == .Some("polite".clone()) && read_all(.El(e.clone())).contains("Compacting...") }) is .Some(_)
     m.out = []
