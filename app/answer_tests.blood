@@ -34,6 +34,9 @@ test "a formula is drawn, money is not one, and what is not known stays as it wa
     assert seen("$$$$x^2$$$$").contains("<math display=\"block\"")
     assert seen("\\[x^2\\]").contains("<math display=\"block\"")
     assert seen("\\(x^2\\)").contains("<math display=\"inline\"")
+    // Brackets round numbers are a footnote, and `\\]` is a backslash and a bracket.
+    for text in ["As shown in \\[1\\] and \\[2, 3\\].", "\\[a\\\\]", "\\(a\\\\)"] { assert "$text ${seen(text).contains("<math")}" == "$text false" }
+    assert seen("\\[a\\\\\\]").contains("$$$$a")
     // A tilde fence holds its lines, and a shorter run of tildes does not open one.
     assert seen("~~~js\nlet a = 1\n~~~").contains("<pre")
     assert seen("~~still words~~").contains("<del")

@@ -41,8 +41,7 @@ test "lines of any signs are read again as the same words" {
     let n: u64 = 0
     while n < 1500 {
         let lines = [tricky(mut r) for _ in 0..1 + r.below(3)]
-        // `\[` and `\]` are the signs of mathematics here.
-        if lines.any({ l => l == "" }) || lines.any({ l => l.contains("[") }) && lines.any({ l => l.contains("\\]") }) { continue }
+        if lines.any({ l => l == "" }) { continue }
         n += 1
         assert again("<p>${std.text.join([escaped_for(l) for l in lines], "<br>\n")}</p>\n") == ""
     }
