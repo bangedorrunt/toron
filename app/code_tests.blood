@@ -696,3 +696,13 @@ test "a bad pattern does not also say that the words are in no file, and a searc
     m.reply(m.out[m.out.len() - 1].id, false, "", 500)
     assert m.says("The search did not come through.") && view(m).all_of("hit-line").is_empty()
 }
+
+test "the arrows of the find in a thread are dead while nothing is found" {
+    let m = some_said([("Do it", "Done")])?
+    m.on(.Go(.Thread { room: "1", ask: 0 }))
+    m.on(.Hunt)
+    m.on(.Within("nowhere to be seen"))
+    assert arrows_dead(view(m).all_of("within")[0].clone()) == 2
+    m.on(.Within("Done"))
+    assert arrows_dead(view(m).all_of("within")[0].clone()) == 0
+}
