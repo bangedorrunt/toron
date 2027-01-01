@@ -37,10 +37,34 @@ export function moves(root, app) {
   let following = true // Whether the thread follows its live end; only a hand scrolling away lets go.
   const at_end = n => Math.abs(n.scrollTop - (n.scrollHeight - n.clientHeight)) <= 8
   app.follow = () => { following = true }
+  let aim_el = null, aim_timer = 0, finger = false // A button inside the thread held by a resting hand.
+  const aims = () => !!aim_el?.isConnected
+  const loosen = () => {
+    clearTimeout(aim_timer); aim_timer = 0
+    if (!aims()) return
+    aim_el = null
+    const chat = $('.chat')
+    if (chat && following) chat.scrollTo({ top: chat.scrollHeight, behavior: move.calm() ? 'auto' : 'smooth' })
+  }
+  const hold = (el, chat) => {
+    if (aim_el === el) return
+    if (el && chat) chat.scrollTo({ top: chat.scrollTop, behavior: 'instant' })
+    else if (!el) clearTimeout(aim_timer)
+    aim_el = el; aim_timer = 0
+    if (el && chat && !at_end(chat)) aim_timer = setTimeout(loosen, 1000)
+  }
+  app.aim_before = () => aims() ? aim_el.getBoundingClientRect().top : null
+  app.aim_after = top => {
+    if (top === null || !aims()) return
+    const d = aim_el.getBoundingClientRect().top - top
+    const chat = $('.chat')
+    if (d && chat) chat.scrollTop += d
+    if (chat && following && !at_end(chat) && !aim_timer) aim_timer = setTimeout(loosen, 1000)
+  }
   app.before = () => {
     const rows = new Map([...$$('.swipe')].map(n => [n, n.getBoundingClientRect().top]))
     const comp = $('.page .comp')?.getBoundingClientRect()
-    const chat = $('.chat'), high = chat?.scrollHeight
+    const chat = $('.chat'), high = chat?.scrollHeight, aim_top = app.aim_before()
     const veil = $('.veil'), at = document.activeElement
     return () => {
       for (const [n, top] of rows) { if (!n.isConnected) continue; const d = top - n.getBoundingClientRect().top; if (d) glide(n, `translateY(${d}px)`) }
@@ -51,12 +75,12 @@ export function moves(root, app) {
       if (now && now !== chat && app.back?.(now)) { following = at_end(now) }
       else if (now && now !== chat && root.dataset.land === 'mine') { const say = [...now.querySelectorAll('.say')].pop(); if (say) now.scrollTop = say.offsetTop - 80 }
       else if (now && now !== chat) now.scrollTop = now.scrollHeight
-      // One who follows the end goes along with what comes. With a hand resting on a button,
-      // new words are followed in this same frame so the button does not slip away under the finger.
-      else if (now && following && now.scrollHeight !== high) {
-        if (aiming) now.scrollTop = now.scrollHeight
-        else now.scrollTo({ top: now.scrollHeight, behavior: performance.now() - came > 1500 && !move.calm() ? 'smooth' : 'auto' })
+      // One who follows the end goes along with what comes. What lies under a resting hand
+      // does not move: the shift after this draw cancels just the lines put above that button.
+      else if (now && !aims() && following && now.scrollHeight !== high) {
+        now.scrollTo({ top: now.scrollHeight, behavior: performance.now() - came > 1500 && !move.calm() ? 'smooth' : 'auto' })
       }
+      app.aim_after(aim_top)
       const over = $('.veil')
       if (over && !veil) { field = at; if (!move.keys()) at?.blur?.() }
       for (const kid of root.children) kid.inert = !!over && kid !== over
@@ -280,15 +304,23 @@ export function moves(root, app) {
 
   // ---- drag: pages go back to the right, sheets go down, a thread slides aside to show what can be
   // done with it. Each can be caught while it still moves, and speed counts as much as distance.
-  let drag = null, moved = false, stays = 0, held = false, aiming = false
-  // When a hand comes onto a button while following, a slide under way ends at its goal at once.
+  let drag = null, moved = false, stays = 0, held = false
+  // Only a button inside the thread is held: a mouse on one in the middle is let go after a second,
+  // and a finger holds only while it is down. Elsewhere, the thread follows as if no hand were there.
   root.addEventListener('pointermove', ev => {
-    const over = !!ev.target.closest?.('button'), chat = $('.chat')
-    if (over && !aiming && chat && following && !at_end(chat)) chat.scrollTop = chat.scrollHeight
-    aiming = over
+    const btn = ev.target.closest?.('button')
+    const over = !!(btn && btn.closest('.chat') && (ev.pointerType === 'mouse' || finger))
+    hold(over ? btn : null, $('.chat'))
+    if (over && aim_timer) { clearTimeout(aim_timer); aim_timer = setTimeout(loosen, 1000) }
   }, { passive: true })
-  const unaim = () => { aiming = false }
+  const unaim = () => { finger = false; loosen() }
   for (const e of ['pointerup', 'pointercancel', 'blur']) addEventListener(e, unaim)
+  root.addEventListener('pointerdown', ev => {
+    if (ev.pointerType === 'mouse') return
+    finger = true
+    const btn = ev.target.closest?.('button')
+    if (btn?.closest('.chat')) { hold(btn, $('.chat')); aim_timer = 0 }
+  }, { passive: true })
   root.addEventListener('touchmove', ev => { if (held && ev.cancelable) ev.preventDefault() }, { passive: false })
   const shift = el => (getComputedStyle(el).translate || '0').split(' ').map(parseFloat).map(n => n || 0)
   const soft = (over, room) => over / (1 + Math.abs(over) / room)

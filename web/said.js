@@ -162,7 +162,7 @@ export function says(root, app) {
     const f = [...document.querySelectorAll('iframe[data-page]')].find(f => f.contentWindow === ev.source)
     if (!f) return
     const n = data.tall
-    if (typeof n === 'number' && n > 0 && !f.closest('.big')) { const h = Math.max(60, Math.min(n, 760)); tall.set(f.dataset.page, h); f.style.height = h + 'px' }
+    if (typeof n === 'number' && n > 0 && !f.closest('.big')) { const top = app.aim_before?.(); const h = Math.max(60, Math.min(n, 760)); tall.set(f.dataset.page, h); f.style.height = h + 'px'; app.aim_after?.(top) }
     if (typeof data.marked === 'string' && data.marked.length <= 8000) app.marked?.(f, data)
   })
   function whole(b) {
