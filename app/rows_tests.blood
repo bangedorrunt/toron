@@ -123,6 +123,41 @@ test "Space lifts only the chip it is pressed on, and leaving settings ends the 
     assert m.row_lift == ""
 }
 
+test "the arrows move a lifted chip between lanes and inside one" {
+    let m = some_threads(["One"])?
+    m.on(.Go(.Settings { tab: "general" }))
+    m.on(.Put { spot: .Here, key: "parts", value: "top:age,project|middle:title|bottom:captain,machine,model|hidden:changes" })
+    m.on(.RowSpace { key: "project" })
+    assert m.row_lift == "project"
+    match m.key("ArrowLeft") {
+        .Some(.RowMove { key: k, lane: l, at: a }) => { assert "$k $l $a" == "project top 0" }
+        _ => { assert false }
+    }
+    assert m.key("ArrowUp") is .None
+    m.on(.RowMove { key: "project", lane: "top", at: 0 })
+    assert m.key("ArrowLeft") is .None
+    match m.key("ArrowDown") {
+        .Some(.RowMove { key: k, lane: l, at: a }) => { assert "$k $l $a" == "project middle 0" }
+        _ => { assert false }
+    }
+    m.on(.RowMove { key: "project", lane: "middle", at: 0 })
+    match m.key("ArrowDown") {
+        .Some(.RowMove { key: k, lane: l, at: a }) => { assert "$k $l $a" == "project bottom 0" }
+        _ => { assert false }
+    }
+    m.on(.RowMove { key: "project", lane: "bottom", at: 0 })
+    match m.key("ArrowUp") {
+        .Some(.RowMove { key: k, lane: l, at: a }) => { assert "$k $l $a" == "project middle 0" }
+        _ => { assert false }
+    }
+    m.on(.RowSpace { key: "project" })
+    m.on(.RowSpace { key: "changes" })
+    assert m.row_lift == "changes"
+    assert m.key("ArrowDown") is .None
+    assert m.key("ArrowUp") is .Some(.RowMove { key: "changes", lane: "bottom", at: 0 })
+    m.on(.RowSpace { key: "age" })
+}
+
 fn row_markup(n: Node) -> str {
     match n {
         .Text(s) => s.clone()

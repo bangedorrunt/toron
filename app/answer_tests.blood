@@ -47,6 +47,11 @@ test "a formula is drawn, money is not one, and what is not known stays as it wa
 test "Arabic and Hebrew run from right to left, each part by most of its words" {
     assert direction("مرحبا بالعالم") == "rtl" && direction("Hello there") == "ltr" && direction("12 + 3") == ""
     assert direction("React هو إطار عمل جيد") == "rtl" && direction("The word שלום means peace") == "ltr"
+    // First, last, and one past each right-to-left block.
+    let ranges: Vec<(u32, u32)> = [(0x590, 0x8FF), (0xFB1D, 0xFDFF), (0xFE70, 0xFEFC), (0x10800, 0x10FFF), (0x1E800, 0x1EFFF)]
+    for (lo, hi) in ranges {
+        assert leftward(lo) && leftward(hi) && !leftward(lo - 1) && !leftward(hi + 1)
+    }
     let h = seen("مرحبا بالعالم\n\nHello there\n\n- אחת\n- two words")
     assert h.contains("<p dir=\"rtl\">") && h.contains("<p dir=\"ltr\">Hello") && h.contains("<li dir=\"rtl\">") && h.contains("<li dir=\"ltr\">two")
     assert !seen("Hello there").contains("dir=")

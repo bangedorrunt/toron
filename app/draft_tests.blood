@@ -138,7 +138,12 @@ test "what waits its turn is changed in place, and what began meanwhile is not" 
     m.on(.Reword { room: "1", ask: 1 })
     m.on(.Draft { to: to.clone(), text: "no" })
     m.on(.Asis)
-    assert m.w().asks[1].text == "Then something else" && m.draft(to) == "" && m.edits is .None
+    assert m.w().asks.len() == 3 && m.w().asks[1].text == "Then something else" && m.draft(to) == "" && m.draft(TALK) == "Half a thought\n\nno" && m.edits is .None
+    // Left as it was, nothing of it is added to what is being written in the thread.
+    m.on(.Reword { room: "1", ask: 1 })
+    m.on(.Draft { to: to.clone(), text: "Then something else" })
+    m.on(.Asis)
+    assert m.draft(to) == "" && m.draft(TALK) == "Half a thought\n\nno"
     // It begins while you change it: what you wrote is not lost, and takes nobody's place.
     m.on(.Reword { room: "1", ask: 1 })
     m.on(.Draft { to: to.clone(), text: "Too late" })
@@ -322,4 +327,35 @@ test "a drawn picture sent while you look in another draft still replaces its cl
     assert files.len() == 2
     assert files[0] == "![first.png](</example/files/1-first.png>)"
     assert files[1] == "![second.png](</example/files/1-second.png>)"
+}
+
+test "two files wait in the order they were pasted, even when the second upload ends first" {
+    let m = started("Say hello")?
+    m.on(.File { to: TALK, said: "a1 0 first.png" })
+    m.on(.File { to: TALK, said: "a2 0 second.png" })
+    m.on(.File { to: .New, said: "a2 there ![second.png](</h/files/2-second.png>)" })
+    assert m.files_to(TALK) == ["![second.png](</h/files/2-second.png>)"]
+    m.on(.File { to: .New, said: "a1 there ![first.png](</h/files/1-first.png>)" })
+    assert m.files_to(TALK) == ["![first.png](</h/files/1-first.png>)", "![second.png](</h/files/2-second.png>)"]
+}
+
+test "a file pasted into a draft that already has waiting clips keeps its place through progress" {
+    let m = started("Say hello")?
+    m.on(.File { to: TALK, said: "a1 0 first.png" })
+    m.on(.File { to: .New, said: "a1 40 first.png" })
+    m.on(.File { to: .New, said: "a1 there ![first.png](</h/files/1-first.png>)" })
+    m.on(.File { to: TALK, said: "b1 0 second.png" })
+    m.on(.File { to: .New, said: "b1 50 second.png" })
+    m.on(.File { to: .New, said: "b1 there ![second.png](</h/files/2-second.png>)" })
+    assert m.files_to(TALK) == ["![first.png](</h/files/1-first.png>)", "![second.png](</h/files/2-second.png>)"]
+}
+
+test "a progress line does not move a later pasted file ahead of an earlier one" {
+    let m = started("Say hello")?
+    m.on(.File { to: TALK, said: "a1 0 first.png" })
+    m.on(.File { to: TALK, said: "a2 0 second.png" })
+    m.on(.File { to: TALK, said: "a2 50 second.png" })
+    m.on(.File { to: .New, said: "a1 there ![first.png](</h/files/1-first.png>)" })
+    m.on(.File { to: .New, said: "a2 there ![second.png](</h/files/2-second.png>)" })
+    assert m.files_to(TALK) == ["![first.png](</h/files/1-first.png>)", "![second.png](</h/files/2-second.png>)"]
 }

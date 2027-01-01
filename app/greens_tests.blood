@@ -149,3 +149,15 @@ test "a runs menu with no harness on its rail offers no Its own choice" {
     m.hubs[0].have = .Some(Ready { harnesses: [], panes: [], github: false })
     assert !read_all(runs_menu(m, Slot.Form("model"))).contains("Its own choice")
 }
+
+test "a piece shows why its program came back only when it said why" {
+    let m = started("Make it fast")?
+    m.on(.Go(ASKED))
+    m.panel = true
+    m.one = .Some(0)
+    m.rooms[0].world.programs.push(core.Program { asks: [0], patch: "", stage: .Waiting })
+    assert !read_all(panel(m)).contains("It came back")
+    m.rooms[0].world.programs[0].why = "the check failed"
+    let said = read_all(panel(m))
+    assert said.contains("It came back") && said.contains("the check failed")
+}

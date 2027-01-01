@@ -11,8 +11,8 @@ fn outside(me: str) -> Vec<str> { ["sh", "-c", "h=\"$$TORON_HOUSE/seats/$$TORON_
 
 /// Whose move it is, a word in the seat's folder that this program and `toron as` pass to each other: `there` is
 /// something for it, it has its `turn`, that is `over`, or it `rests` with this program listening.
-pub fn Works.stand(w: Works) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(w.file("whose")) ?? "" }
-pub fn Works.stands(w: Works, word: str) needs { std.sys.Fs } { let _ = try std.sys.Fs.write_atomic(w.file("whose"), std.bytes.of_str(word)) }
+pub fn Works.stand(w: Works) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(w.own("whose")) ?? "" }
+pub fn Works.stands(w: Works, word: str) needs { std.sys.Fs } { let _ = try std.sys.Fs.write_atomic(w.own("whose"), std.bytes.of_str(word)) }
 /// Waits for one of `words`, until the time `until` when that is not 0.
 priv fn Works.awaits(w: Works, word: str, until: i64) -> bool needs { std.sys.Host } {
     while w.stand() != word {
@@ -40,12 +40,12 @@ pub fn speak_as(args: Vec<str>) -> u8 needs { std.sys.Host } {
             std.time.sleep(std.time.millis(200))
             continue
         }
-        let file = "$house/seats/$name/chair"
         // It may just be starting, or be back in another pane after its terminal went away.
         let seat = ""
         let ends = now_ms() + if gone == "" { 5_000 } else { 60_000 }
         loop {
-            seat = std.sys.Fs.read_text(file) ?? ""
+            let (file, _) = newest_own(house.clone(), name.clone(), "chair")
+            seat = if file == "" { "" } else { std.sys.Fs.read_text(file) ?? "" }
             if seat != gone { break }
             if now_ms() > ends { return failed(if gone == "" { "toron: nobody from outside is called $name here: toron captain $name $OUTSIDE" } else { "toron: the pane of $name is gone, and what comes waits: try again later" }) }
             std.time.sleep(std.time.millis(200))
@@ -85,15 +85,16 @@ pub fn chair(c: Caller, args: Vec<str>) -> u8 needs { std.sys.Host } {
     let w = Works.here()
     if args.is_empty() {
         let vars = ["$k=$v" for (k, v) in w.vars if k.starts_with("TORON_")]
+        vars.push("TORON_EPOCH=${w.epoch}")
         w.shows("${w.name} is led from outside, with: toron as ${w.name}\nWhat it hears and says shows here.")
         w.stands("rests")
-        std.sys.Fs.write_atomic(w.file("chair"), std.bytes.of_str(std.json.encode(vars))) catch { e => return failed("toron: $e") }
-        let news: Option<str> = if std.sys.Env.var("TORON_RESTS") is .Some(_) { (try c.waits()).ok() ?? .None } else { .Some("") }
-        while news is .Some(_) {
+        std.sys.Fs.write_atomic(w.own("chair"), std.bytes.of_str(std.json.encode(vars))) catch { e => return failed("toron: $e") }
+        let news = if std.sys.Env.var("TORON_RESTS") is .Some(_) { (try { c.waits()? }).ok() ?? Rest.Gone } else { Rest.News { text: "" } }
+        while news is .News {
             w.stands("there")
             if !w.awaits("over", 0) { return 0 }
             w.stands("rests")
-            news = (try c.rest()).ok() ?? .None
+            news = (try { c.rest()? }).ok() ?? Rest.Gone
         }
         return 0
     }

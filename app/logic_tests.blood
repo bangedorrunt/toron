@@ -1,0 +1,192 @@
+/// What a person sees or loses when a condition in the page's logic turns round.
+/// One test per function, over first, last, empty and one-beyond edges.
+namespace app
+
+test "turning off being called silences the page's call export" {
+    let m = started("Say hello")?
+    m.on(.Put { spot: .Here, key: "tell", value: "all" })
+    let h = std.hot.box_new<Page>(Page { model: m.clone() })
+    let on = call(h)
+    let .Some(p) = std.hot.try_box_take<Page>(h) else { assert false; return }
+    assert on > 0 && p.reply != ""
+    p.model.on(.Put { spot: .Here, key: "tell", value: "off" })
+    let p = std.hot.box_put<Page>(h, move p)
+    let off = call(h)
+    let .Some(p) = std.hot.try_box_take<Page>(h) else { assert false; return }
+    assert off == 0 && p.reply == ""
+    let p = std.hot.box_put<Page>(h, move p)
+    let _ = std.hot.try_box_drop<Page>(h)
+}
+
+test "putting aside one limit notice keeps the others, and the same one again is one" {
+    let m = started("Say hello")?
+    let a = LimitsShut { harness: "claude", account: "work", name: "Session", step: 0, until: 0 }
+    let b = LimitsShut { harness: "claude", account: "home", name: "Session", step: 0, until: 0 }
+    m.on(.HushLimits([a.clone(), b.clone()]))
+    assert m.limits_shut.len() == 2
+    m.on(.HushLimits([a.clone()]))
+    assert m.limits_shut.len() == 2 && m.limits_shut[1] == a
+}
+
+test "opening the editor asks toron to hand off its address, and asks nothing when there is none" {
+    let m = started("Say hello")?
+    m.on(.Put { spot: .Here, key: "editor", value: "vscode" })
+    m.on(.Go(.Thread { room: "1", ask: 0 }))
+    m.on(.Edits)
+    assert m.hand == "go vscode://file/src/lantern/a.rs" || m.hand.starts_with("go ")
+    m.on(.Put { spot: .Here, key: "editor", value: "none" })
+    let at = m.hand_at
+    m.on(.Edits)
+    assert m.hand_at == at
+}
+
+test "stepping back from what came back last lands on the line before it, never past the end" {
+    let all: Vec<str> = ["one", "two", "three"]
+    let was: Option<(u64, str)> = .Some((2, "three"))
+    assert stepped(all.clone(), was.clone(), "three", -1i64) == .Some(1)
+    assert stepped(all.clone(), was.clone(), "three", 1i64) == .Some(3)
+    assert stepped(all.clone(), was.clone(), "changed", 1) is .None
+    // When the line that came back moved elsewhere in the story, find it by its words.
+    let moved: Option<(u64, str)> = .Some((1, "three"))
+    assert stepped(all.clone(), moved, "three", -1i64) == .Some(1)
+    assert stepped(all.clone(), .None, "", -1i64) == .Some(2)
+    assert stepped([], .None, "", -1i64) is .None
+}
+
+test "the later menu is empty with nothing chosen and offers times once something is" {
+    let m = started("Say hello")?
+    m.on(.Go(.Home { room: "", seat: 0 }))
+    assert later_menu(m).is_empty()
+    m.on(.Go(.Thread { room: "1", ask: 0 }))
+    assert later_menu(m).len() > 1
+}
+
+test "a model's cache prices say they are read prices, while token prices do not" {
+    let m = eaten()?
+    m.on(.Fold("took claude opus"))
+    let hints: Vec<str> = []
+    for e0 in walk_els(view(m)) {
+        let e = e0.clone()
+        if e.tag == "input" && e.attr("placeholder") is .Some(h) { hints.push(h.clone()) }
+    }
+    assert hints.filter({ h => h == "as read" }).len() == 2 && read_all(view(m)).contains("Your own price for a million tokens")
+}
+
+test "a step shows what it changed only when it finished well, not when it failed" {
+    let patch = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1 +1 @@\n-a\n+b\n"
+    let m = started("Make it fast")?
+    let _ = m.wakes(1)
+    m.on(.Go(ASKED))
+    m.now = 4000
+    let _ = m.wants()
+    m.rooms[0].world.programs.push(core.Program { asks: [0], patch: patch.clone() })
+    m.rooms[0].see(m.now)
+    m.hear("p/1/said/1", core.Said { kind: "for", id: "0" })
+    m.hear("p/1/said/1", core.Said { at: 3200, id: "t1", kind: "tool", name: "bash", given: "{\"file\":\"a.rs\"}", text: "", ms: 2500 })
+    m.on(.Fold("did 1/0"))
+    m.readies()
+    assert read_all(view(m)).contains("What changed in a.rs")
+    let n = started("Make it fast")?
+    let _ = n.wakes(1)
+    n.on(.Go(ASKED))
+    n.now = 4000
+    let _ = n.wants()
+    n.rooms[0].world.programs.push(core.Program { asks: [0], patch: patch.clone() })
+    n.rooms[0].see(n.now)
+    n.hear("p/1/said/1", core.Said { kind: "for", id: "0" })
+    n.hear("p/1/said/1", core.Said { at: 3200, id: "t1", kind: "tool", name: "bash", given: "{\"file\":\"a.rs\"}", text: "", ms: 2500, bad: true })
+    n.on(.Fold("did 1/0"))
+    n.readies()
+    assert !read_all(view(n)).contains("What changed in a.rs")
+}
+
+test "the working line tells what the captain itself is doing, not another seat's tool" {
+    let m = started("Make it fast")?
+    m.on(.Go(.Thread { room: "1", ask: 0 }))
+    m.rooms[0].world.seats[1].at = .Busy
+    m.rooms[0].now = [(2, core.Said { kind: "tool", name: "bash", given: "make", text: "", ms: 2000 })]
+    assert read_all(view(m)).contains("thinking")
+    m.rooms[0].now = [(1, core.Said { kind: "tool", name: "bash", given: "make", text: "", ms: 2000 })]
+    assert read_all(view(m)).contains("Ran make")
+}
+
+test "a file's own menu does not mark an action as already on" {
+    let m = started("Say hello")?
+    m.on(.Go(.Thread { room: "1", ask: 0 }))
+    m.on(.Menu(.File { room: "1", path: "src/a.rs:3" }))
+    let picks = 0u64
+    for e0 in walk_els(view(m)) {
+        let e = e0.clone()
+        if e.tag == "button" && e.attr("class") == .Some("pick") {
+            picks += 1
+            for k in e.kids { if k is .El(c) { assert c.attr("icon") != .Some("check") } }
+        }
+    }
+    assert picks >= 4
+}
+
+test "a wide picture behind the page stays wide, while a project picture is square" {
+    let m = started("Say hello")?
+    m.on(.Go(.Settings { tab: "look", room: "" }))
+    let picks: Vec<str> = []
+    for e0 in walk_els(view(m)) {
+        let e = e0.clone()
+        if e.attr("data-pick") is .Some(p) { picks.push(p.clone()) }
+    }
+    assert picks.contains("wide") && !picks.contains("square")
+}
+
+test "a limit under a sign is said as a limit, and an accent over one is said as an accent" {
+    assert spoken_math("<math><munder><mo>lim</mo><mrow><mi>x</mi></mrow></munder></math>") == "the lim as x of"
+    assert spoken_math("<math><mover><mi>x</mi><mo>^</mo></mover></math>").contains("hat")
+}
+
+test "a closed page answers false to being made and to its words" {
+    let h = std.hot.box_new<Page>(Page { model: Model {} })
+    let _ = std.hot.try_box_drop<Page>(h)
+    assert !made_by(h, std.bytes.of_str("1"))
+    assert !feed(h, std.bytes.of_str("0 {}"))
+}
+
+test "taking back words that got there keeps the other asides" {
+    let m = started("Say hello")?
+    m.on(.Draft { to: .New, text: "one" })
+    m.on(.Stash(.New))
+    m.on(.Draft { to: .New, text: "two" })
+    m.on(.Stash(.New))
+    let once = "once-1"
+    m.back.push(Sent { once: once.clone(), path: "p/1/tell", body: "", to: .New, text: "one", at: 0 })
+    m.arrived(once)
+    assert m.kept.aside.len() == 1 && m.kept.aside[0].text == "two"
+}
+
+test "a note with a name and words keeps its name apart from its words" {
+    let svg = diagram("stateDiagram-v2\n  state A\n  note right of A: hello there") ?? ""
+    assert svg.contains(">A<") && svg.contains(">hello there<") && !svg.contains(": hello there")
+}
+
+test "a harness a machine can run is offered until you turn it off there" {
+    let m = started()?
+    let s = state(["lantern"])
+    let x = core.Reached { label: "attic", stand: .Up, kind: "linux_arm64", rex: "1.1.0", ways: ["https://attic.t.ts.net"], way: "https://attic.t.ts.net" }
+    s.machines = [x.clone()]
+    assert m.feed("0 ${std.json.encode(s)}")
+    assert m.feed("attic/0 ${std.json.encode(core.State { name: "attic", projects: [], machines: [], version: "1.9.0" })}")
+    for i in 0..m.hubs.len() {
+        if m.hubs[i].label == "attic" { m.hubs[i].have = .Some(Ready { harnesses: ["opencode"], panes: [], github: false }) }
+    }
+    m.on(.Go(.Settings { tab: "agents", room: "" }))
+    let on: Vec<str> = []
+    for e0 in walk_els(view(m)) {
+        let e = e0.clone()
+        if e.attr("role") == .Some("switch") { on.push(e.attr("aria-checked") ?? "") }
+    }
+    let off_state = core.State { name: "attic", projects: [], machines: [], version: "1.9.0", marks: [core.Mark { key: core.set_key(0, "opencode/off"), value: "=yes" }] }
+    assert m.feed("attic/0 ${std.json.encode(off_state)}")
+    let off: Vec<str> = []
+    for e0 in walk_els(view(m)) {
+        let e = e0.clone()
+        if e.attr("role") == .Some("switch") { off.push(e.attr("aria-checked") ?? "") }
+    }
+    assert !off.contains("true")
+}

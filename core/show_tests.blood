@@ -149,6 +149,10 @@ test "only what landed can be taken back, and that is work like any other" {
     assert w.undo(0) is .None && w.undo(1) is .None
     w.asks[0].end = .Paid("abc123")
     let x = w.undo(0) ?? .Shown
+    match x {
+        .Ask { kind: .Work { review, .. }, .. } => { assert !review }
+        _ => { assert false }
+    }
     assert w.step(x) is .None
     assert w.asks[1].to is .None && w.asks[1].text.starts_with("Take back: Speak loudly\n") && w.asks[1].text.contains("git show abc123")
     // By the number of what you asked, all that landed for it goes, the newest first.
@@ -180,4 +184,26 @@ test "a weak decision with no places tried says nothing" {
     let w = base()
     assert w.says(.Routine(.Decided(.Weak { weak: Weak { ask: 0, tried: 0, free: [] } }))) == ""
     assert w.says(.Routine(.Decided(.Weak { weak: Weak { ask: 0, tried: 2, free: [Hole { file: "a.rs", line: 1 }] } }))).contains("passes without 1 of the 2 places tried")
+}
+
+test "a seat that waits or is off with a reason says why in its stand" {
+    let w = base()
+    w.seats[1].at = .Capped { opens: 0 }
+    w.seats[1].why = "usage limit"
+    assert w.stands(1) == "waits: usage limit"
+    w.seats[2].at = .Off
+    w.seats[2].why = "no process"
+    assert w.stands(2) == "restoring: no process"
+    w.seats[2].away = true
+    assert w.stands(2) == "offline: no process"
+}
+
+test "a seat whose panes change says where the model takes effect" {
+    let w = base()
+    w.seats[1].at = .Busy
+    w.seats[1].panes = "files"
+    w.seats[1].shown = ""
+    assert w.stands(1) == "working; from the end of this turn on  in files"
+    w.seats[1].shown = "files"
+    assert w.stands(1) == "working"
 }

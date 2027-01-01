@@ -1,0 +1,20 @@
+# The door asked ten times on a Mac, alone. Here only while that is wanted.
+name: Mac door
+on: { push: { branches: ["claude/**"], paths: [".github/workflows/mac-door.yml"] } }
+permissions: { contents: read }
+jobs:
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: |
+          curl --retry 6 --retry-all-errors -fsSLO https://github.com/anomalyco/blood/raw/ac419e1839e623dc3ab6e6618093fe98320bc570/tools/install/install.sh
+          sh install.sh --version 0.0.19 && rm install.sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - run: blood pkg fetch
+      - run: blood build daemon -o /tmp/toron
+      - run: |
+          bad=0; for n in $(seq 10); do echo "round $n"; blood test trials --release -k door --timeout 200 || bad=1; blood test trials --release -k "stands at rest" --timeout 200 || bad=1; done; exit $bad
+        env: { TORON: /tmp/toron }
+# run epoch
