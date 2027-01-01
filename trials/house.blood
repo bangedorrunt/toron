@@ -86,6 +86,8 @@ pub fn House.bare(toron: str, word: str = "") -> House needs { std.sys.Host } fa
     // As the machine itself names it: on a Mac /tmp is another folder's second name.
     let top = runs("/", [], ["sh", "-c", "cd \"$$(mktemp -d \"/tmp/toron-trial-$$0XXXXXX\")\" && pwd -P", word.clone()]).said.trim()
     if top == "" { fail broken("no folder to work in") }
+    // Who plays, written complete before anything else is in the folder: no half folder is ever seen.
+    let _ = try std.sys.Fs.write_atomic("$top/play", std.bytes.of_str("${std.sys.Process.pid()} ${now()}\n"))
     let h = House { top: top.clone(), repo: "$top/repo", port: free_port()?, vars: ["TORON_PATH=1", "PATH=$top/bin:${std.sys.Env.var("PATH") ?? ""}", "HOME=$top/home", "XDG_CONFIG_HOME=$top/home/.config", "XDG_STATE_HOME=$top/home/.local/state", "XDG_DATA_HOME=$top/home/.local/share", "XDG_CACHE_HOME=$top/home/.cache"] }
     let _ = runs("/", [], ["mkdir", "-p", "$top/bin", "$top/home", h.repo.clone()])
     let _ = runs("/", [], ["cp", toron.clone(), "$top/bin/toron"])
@@ -286,10 +288,7 @@ pub fn House.shift(h: House, p: Pane, name: str) needs { std.sys.Process } {
 /// The process of the Rex that is here; 0 for none.
 pub fn House.rex(h: House) -> u64 needs { std.sys.Fs, std.sys.Process } {
     let pid = number_after(h.run(["rex", "server", "status", "--json", "--autostart=false"]).said, "\"pid\": ") ?? 0u64
-    if pid > 1 {
-        let at = "${h.repo}/.toron/seats/duet"
-        let _ = try std.sys.Fs.write_atomic("${h.top}/rex.pid", std.bytes.of_str("$pid\n"))
-    }
+    if pid > 1 { let _ = try std.sys.Fs.write_atomic("${h.top}/rex.pid", std.bytes.of_str("$pid\n")) }
     pid
 }
 pub fn House.quit(h: House, kind: str, how: u64) needs { std.sys.Host } {
@@ -399,8 +398,13 @@ pub fn sweep() needs { std.sys.Host } {
     for d in dirs.split("\n") {
         let top = d.trim()
         if !own_folder(top) { continue }
-        let pid = std.text.parse_u64(read("$top/pid").trim()) ?? 0u64
-        if pid > 1 && procs(top).contains(pid) { continue }
+        let play = read("$top/play").trim().split(" ")
+        let player = if play.len() > 0 { std.text.parse_u64(play[0]) ?? 0u64 } else { 0u64 }
+        if player > 1 && (try std.sys.Process.kill(player, 0)) is .Ok(_) { continue }
+        if player <= 1 {
+            let made = (std.sys.Fs.stat(top) catch { _ => continue }).modified.ns
+            if std.time.wall_ns() - made < 3_600_000_000_000 { continue }
+        }
         clean(top)
     }
 }
