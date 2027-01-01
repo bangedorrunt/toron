@@ -328,12 +328,14 @@ priv fn said_by_you(m: Model, r: Room, t: Vec<u64>, a: u64, pos: u64, total: u64
         let words = core.short_hash(std.bytes.of_str(r.text_of(a)))
         let up = if pos > 1 { tool("chevron-up", "Move up", .Reorder { room: r.who.clone(), ask: a, after: if pos > 2 { [waiting[pos - 3]] } else { [] }, words: words.clone() }, "sm ghost") } else { text("") }
         let down = if pos < total && pos < waiting.len() { tool("chevron-down", "Move down", .Reorder { room: r.who.clone(), ask: a, after: [waiting[pos]], words: words.clone() }, "sm ghost") } else { text("") }
-        return el("div", "msg", [el("div", "say", [html("div", "md bubble waits", r.text_of(a)), if pos == 1 { live } else { text("") }]), el("div", "when", [icon("clock"), text("Waits its turn"), up, down, btn("Say it now", "sm ghost", .Now { room: r.who.clone(), ask: a, words: words.clone() }), btn("Change it", "sm ghost", .Reword { room: r.who.clone(), ask: a }), btn("Take it back", "sm ghost", .Drop { room: r.who.clone(), ask: a, words: words.clone() })])])
+        return el("div", "msg", [el("div", "say", [html("div", "md bubble waits", r.text_of(a)), if pos == 1 { live } else { text("") }]), el("div", "when", [icon("clock"), text("Waits its turn"), from_which(r.times.asked_on(a)), up, down, btn("Say it now", "sm ghost", .Now { room: r.who.clone(), ask: a, words: words.clone() }), btn("Change it", "sm ghost", .Reword { room: r.who.clone(), ask: a }), btn("Take it back", "sm ghost", .Drop { room: r.who.clone(), ask: a, words: words.clone() })])])
             .with("data-name", "ask $a").with("role", "listitem").with("aria-posinset", "$pos").with("aria-setsize", "$total").with("aria-label", "Queued message $pos of $total, not sent")
     }
     let said = w.asks[a].text
     let folded = m.within is .None && said.len() > 1200 && !m.open.any({ k => k == "ask $a" })
-    let when: Vec<Node> = [when_said(m, r.times.raised[a]), tool("copy", "Copy what you said", .Copy(said.clone()))]
+    let when: Vec<Node> = [when_said(m, r.times.raised[a]), from_which(r.times.asked_on(a)), tool("copy", "Copy what you said", .Copy(said.clone()))]
+    // A plan that you let start.
+    if r.times.answered_on(a) != "" { when.push(words("span", "by", "started from ${r.times.answered_on(a)}")) }
     if m.within is .None && said.len() > 1200 { when.push(btn(if m.open.any({ k => k == "ask $a" }) { "Show less" } else { "Show all of it" }, "sm ghost", .Fold("ask $a"))) }
     if w.asks[a].yours && w.open(a) { when.push(words("span", if w.asks[a].told { "mute" } else { "warn" }, if w.asks[a].told { "Steer" } else { "Steer · waiting to be read" })) }
     let chips = said_files(said, r.base())
@@ -359,6 +361,9 @@ priv fn said_files(said: str, base: str) -> Vec<Node> {
 /// When something was said: how long ago, and the time itself for whoever looks closer.
 fn when_said(m: Model, at: i64) -> Node { let s = ago(m.now, at); el("span", "at", [text(if s == "now" { "just now" } else if s == "" { "" } else { "$s ago" }), moment(at)]) }
 
+/// The device that said it, beside its time; nothing where there is nothing to tell apart.
+priv fn from_which(name: str) -> Node { if name == "" { text("") } else { words("span", "by", "from $name") } }
+
 /// What a workflow asks of the captain is not yours, so it does not look like it.
 priv fn asked_by_step(r: Room, a: u64, step: str) -> Node { el("div", "msg", [step_line(step), html("div", "md mute", r.text_of(a))]) }
 
@@ -380,7 +385,7 @@ priv fn question(m: Model, r: Room, a: u64, choices: Vec<str>) -> Node {
     let count = ""
     let open = r.open_questions(r.thread(r.world.root(a)) ?? [])
     if open.len() > 1 { for i in 0..open.len() { if open[i] == a { count = "${i + 1} of ${open.len()}" } } }
-    if w.asks[a].end is .Paid { said } { return el("div", "msg", [who, html("div", "md", r.text_of(a)), el("p", "md mute", [text("You said: "), words("b", "", first_line(said))])]) }
+    if w.asks[a].end is .Paid { said } { return el("div", "msg", [who, html("div", "md", r.text_of(a)), el("p", "md mute", [text("You said: "), words("b", "", first_line(said)), from_which(r.times.answered_on(a))])]) }
     if !w.open(a) { return el("div", "msg", [who, html("div", "md mute", r.text_of(a)), words("p", "mute", "That is settled without you.")]) }
     if w.plea(a) is .Some(want) { return el("div", "msg", [who, wanted(m, r, a, want)]) }
     let rows: Vec<Node> = []
@@ -403,7 +408,7 @@ priv fn question(m: Model, r: Room, a: u64, choices: Vec<str>) -> Node {
 priv fn look_first(m: Model, r: Room, a: u64, p: u64) -> Node {
     let w = r.world
     let what = title_of(w.asks[w.programs[p].asks[0]].text)
-    if !w.open(a) { return el("div", "who msg", [icon(if w.programs[p].stage is .Back { "rotate-ccw" } else { "check" }), words("span", "cut", what), text(if w.programs[p].stage is .Back { "You sent it back" } else { "You let it go to main" })]) }
+    if !w.open(a) { return el("div", "who msg", [icon(if w.programs[p].stage is .Back { "rotate-ccw" } else { "check" }), words("span", "cut", what), text(if w.programs[p].stage is .Back { "You sent it back" } else { "You let it go to main" }), from_which(r.times.answered_on(a))]) }
     let who = who_line(r.name_of(w.owner(p)), "crew")
     el("div", "msg", [who, el("div", "ask", [
         words("div", "md q", "$what is ready for main")

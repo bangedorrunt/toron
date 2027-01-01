@@ -93,6 +93,7 @@ pub fn owner(args: Vec<str>) -> Option<u8> needs { std.sys.Host } {
     // These are about what lies beside its log and in its panes.
     if ["watch", "down", "models", "spent"].any({ a => a == args[0] }) && elsewhere() is .Some(f) { return .Some(failed("toron: it lives on ${f.machine} now: say that there")) }
     let c = owner_door() ?? return .Some(failed("toron: no toron is at work here (toron up), or this is a seat's terminal"))
+    let c = Caller { who: "the terminal", ..c }
     if args[0] == "watch" { return .Some(watch_page(c, owner_house() ?? ".")) }
     let said = c.owner_says(args) catch {
         WireError.Away => return .Some(failed("toron: the daemon does not answer (toron up)"))
@@ -420,11 +421,40 @@ priv fn tallies(w: core.World, house: str, by_ask: bool) -> str needs { std.sys.
     s
 }
 
+/// The lines of the log as `toron log` says them. What you said names its device once there is a second one to tell
+/// apart, here or anywhere before.
+priv fn log_says(mut w: core.World, mut names: Vec<str>, text: str) -> str {
+    let lines = text.split("\n")
+    for line in lines {
+        let heard: Vec<str> = []
+        if line.starts_with(core.SNAPSHOT_MARK) {
+            let s = std.json.decode<core.Snapshot>(line) ?? continue
+            for name in s.asked { heard.push(name.clone()) }
+            for name in s.answered { heard.push(name.clone()) }
+        } else { heard.push((std.json.decode<core.Entry>(line) ?? continue).who.clone()) }
+        for name in heard { if name != "" && !names.contains(name) { names.push(name.clone()) } }
+    }
+    let out = ""
+    for line in lines {
+        let e = std.json.decode<core.Entry>(line) ?? continue
+        let _ = w.steps(e.all())
+        for x in e.all() {
+            let said = w.says(x)
+            if said == "" { continue }
+            let yours = match x { .Ask { by, .. } | .Answer { by, .. } | .Drop { by, .. } => by == core.YOU, .Go(_) => true, _ => false }
+            let from = if yours && e.who != "" && names.len() > 1 { "  (from ${e.who})" } else { "" }
+            out.push("${std.time.format_rfc3339(std.time.Timestamp { ns: e.at * 1_000_000 })[11..19]}  $said$from\n")
+        }
+    }
+    out
+}
+
 /// Prints the log as it grows, a line for each thing that happened, until it is cut off.
 priv fn Caller.follow_log(c: Caller) -> str needs { std.sys.Host } fails { WireError } {
     let fd = c.dial("GET", "/log", "")?
     defer { let _ = try std.sys.Net.close(move fd) }
     let w = core.World.new()
+    let names: Vec<str> = []
     let rest = std.bytes.Bytes.new()
     loop {
         let n = std.sys.Net.recv_upto(fd, mut rest, 65536) catch { std.sys.IoError { .. } => fail .Away }
@@ -432,10 +462,7 @@ priv fn Caller.follow_log(c: Caller) -> str needs { std.sys.Host } fails { WireE
         let end = std.bytes.rfind_byte(rest.view_of(), '\n') ?? continue
         let text = std.text.from_utf8_lossy(rest.view_of()[..end])
         rest.consume(end + 1)
-        for line in text.split("\n") {
-            let e = std.json.decode<core.Entry>(line) ?? continue
-            let _ = w.steps(e.all())
-            for x in e.all() { let said = w.says(x); if said == "" { continue }; let _ = try std.sys.Stdio.write_out(std.bytes.of_str("${std.time.format_rfc3339(std.time.Timestamp { ns: e.at * 1_000_000 })[11..19]}  $said\n")) }
-        }
+        let said = log_says(mut w, mut names, text)
+        let _ = try std.sys.Stdio.write_out(std.bytes.of_str(said))
     }
 }

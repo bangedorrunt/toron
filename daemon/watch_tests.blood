@@ -71,3 +71,14 @@ test "watch shows what you owe in the order the Inbox has it, and a key answers 
     p.now = 100 + SEEN
     assert p.key("1") is .Some(.Answer { ask, .. }) && ask == 4
 }
+
+test "watch names the device by what you asked, once there are two" {
+    let p = Watch {}
+    p.fold(std.json.encode(core.Entry { at: 1, x: .Join { name: "bo", role: .Crew, model: "pi" } }))
+    p.fold(asked_on("Sort it", "iPhone"))
+    assert p.page(10, 80).contains("Sort it") && !p.page(10, 80).contains("iPhone")
+    p.fold(asked_on("Count it", "Pixel"))
+    assert p.page(10, 80).contains("Pixel: Count it")
+}
+
+priv fn asked_on(text: str, who: str) -> str { std.json.encode(core.Entry { at: 5, x: .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Work { check: "", review: false }, text: text.clone(), after: [] }, who: who.clone() }) }

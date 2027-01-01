@@ -48,9 +48,20 @@ fn opens(mut invite: Option<Invite>, said: str, now: i64) -> bool {
 
 fn seal_of(key: str) -> str { core.hex(std.crypto.sha256(std.bytes.of_str(key))[..]) }
 
-/// What a device calls itself, fit to be shown.
-fn device(said: str) -> str {
+/// A name as it may be kept and shown: no line ends, nothing that turns the line round, and not much of it.
+fn tidy_name(said: str, most: u64) -> str {
+    let shown = ""
+    for c in said.chars() {
+        let n: u32 = c
+        let turns = n == 0x61c || n == 0x200e || n == 0x200f || n >= 0x2028 && n <= 0x202e || n >= 0x2066 && n <= 0x2069
+        if n < 32 || n >= 127 && n <= 159 || turns { shown.push(" ") } else { std.text.push_char(mut shown, c) }
+    }
     let out = ""
-    for c in said.trim().split(" ") { if c != "" && out.len() + c.len() < 40 { out.push(if out == "" { c.clone() } else { " $c" }) } }
+    for c in shown.trim().split(" ") { if c != "" && out.len() + c.len() < most { out.push(if out == "" { c.clone() } else { " $c" }) } }
+    out
+}
+/// What a device calls itself.
+fn device(said: str) -> str {
+    let out = tidy_name(said, 40)
     if out == "" { "A device" } else { out }
 }

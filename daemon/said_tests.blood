@@ -1,0 +1,36 @@
+/// Which device said it, on its way to the log: where the daemon shows it, and on the way to another machine.
+namespace toron
+
+test "a toron that is reached from here hears the device and the way, and nothing where there is no name" {
+    assert by_way("iPhone", "mikasa") == "iPhone, by way of mikasa" && by_way(APP_HERE, "mikasa") == "the app, by way of mikasa" && by_way("", "mikasa") == ""
+}
+
+test "words that wait for a machine are carried under the name of the device that said them" {
+    provide { std.sys.MemFs, std.sys.Net.Live, std.sys.Clock.Live } {
+        let fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), .{})?
+        defer { let _ = try std.sys.Net.close(move fd) }
+        std.sys.Fs.make_dir_all("/home/run")?
+        std.sys.Fs.write_atomic("/home/run/far", std.bytes.of_str("${std.sys.Net.local_port(fd)?} key"))?
+        let name = keep_word("/home", "far", "/p/1/tell?once=n1", "n1", "{}", "iPhone de Zoë")?
+        assert words_kept("/home") == [name.clone()]
+        // Nobody answers, and what was sent waits at the door.
+        assert carry("/home", name.clone(), word_kept("/home", name) ?? Bound { label: "", place: "", path: "", body: "" }) is .Away
+        let there = std.sys.Net.accept(fd)?
+        defer { let _ = try std.sys.Net.close(move there) }
+        let got = std.bytes.Bytes.new()
+        while !std.text.from_utf8_lossy(got.view_of()).ends_with("{}") { if std.sys.Net.recv_upto(there, mut got, 4096)? == 0 { break } }
+        assert std.text.from_utf8_lossy(got.view_of()).contains("\r\ntoron-who: iPhone%20de%20Zo%C3%AB\r\n")
+    }
+}
+
+test "the log says the device by what you said once there are two, and by nothing else" {
+    let w = core.World.new()
+    let names: Vec<str> = []
+    let one = log_says(mut w, mut names, "${line(.Join { name: "bo", role: .Crew, model: "pi" }, "")}\n${line(asks_for("a"), "iPhone")}")
+    assert !one.contains("(from")
+    let two = log_says(mut w, mut names, "${line(asks_for("b"), "Pixel")}\n${line(.Take { seat: 1, asks: [1] }, "Pixel")}")
+    assert two.contains("b  (from Pixel)") && two.split("(from").len() == 2
+}
+
+priv fn line(x: core.In, who: str) -> str { std.json.encode(core.Entry { at: 0, x: x.clone(), who: who.clone() }) }
+priv fn asks_for(text: str) -> core.In { .Ask { by: core.YOU, epoch: 0, parent: .None, to: .None, kind: .Work { check: "", review: false }, text: text.clone(), after: [] } }

@@ -458,7 +458,7 @@ pub fn Model.feed(mut m: Model, line: str) -> bool {
         let .Ok(s) = (try std.json.decode<core.Snapshot>(rest)) else { m.rooms[i].odd = true; m.rooms[i].torn = true; return true }
         m.rooms[i].odd = false
         m.rooms[i].torn = false
-        m.rooms[i].takes(s.world, core.Times.new(s.world, s.raised, s.ended, s.since), s.at)
+        m.rooms[i].takes(s.world, core.Times.new(s.world, s.raised, s.ended, s.since, s.asked, s.answered), s.at)
         // What is over by now is no news.
         if s.at >= m.rooms[i].news { let _ = m.rooms[i].told.over(s.world); m.rooms[i].news = s.at }
         m.tidy(s.at)
@@ -470,7 +470,7 @@ pub fn Model.feed(mut m: Model, line: str) -> bool {
     if !m.rooms[i].here { return true }
     let .Ok(e) = (try std.json.decode<core.Entry>(rest)) else { m.rooms[i].odd = true; m.rooms[i].torn = true; return true }
     if e.once != "" { m.arrived(e.once) }
-    if m.rooms[i].world.steps(e.all()) is .Some(_) { m.rooms[i].odd = true; m.rooms[i].torn = true; return true }
+    if m.rooms[i].times.takes(mut m.rooms[i].world, e) is .Some(_) { m.rooms[i].odd = true; m.rooms[i].torn = true; return true }
     if m.edits is .Some((room, _, _)) && room == who && e.x is .Ask { parent: .Some(_), to: .None, kind: .Note, text: "", .. } { m.follows_dialog(who) }
     m.rooms[i].see(e.at)
     if e.at >= m.rooms[i].news {
@@ -502,7 +502,7 @@ pub fn Model.saved(m: Model) -> str {
     for r in m.rooms {
         if !r.here || r.odd { continue }
         out.push("${r.who} @${r.at - 1}")
-        out.push("${r.who} ${std.json.encode(core.Snapshot { by: "page", at: r.news, world: r.world.clone(), raised: r.times.raised.clone(), ended: r.times.ended.clone(), since: r.times.since.clone() })}")
+        out.push("${r.who} ${std.json.encode(core.Snapshot { by: "page", at: r.news, world: r.world.clone(), raised: r.times.raised.clone(), ended: r.times.ended.clone(), since: r.times.since.clone(), asked: r.times.asked.clone(), answered: r.times.answered.clone() })}")
     }
     std.text.join(out, "\n")
 }

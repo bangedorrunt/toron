@@ -23,10 +23,9 @@ pub struct Watch {
 /// Folds one line of the log.
 pub fn Watch.fold(mut p: Watch, line: str) {
     if line.starts_with(core.SNAPSHOT_MARK) {
-        if (try std.json.decode<core.Snapshot>(line)) is .Ok(s) { p.w = s.world; p.times = core.Times.new(p.w, s.raised, s.ended, s.since); p.times.see(p.w, s.at) }
+        if (try std.json.decode<core.Snapshot>(line)) is .Ok(s) { p.w = s.world; p.times = core.Times.new(p.w, s.raised, s.ended, s.since, s.asked, s.answered); p.times.see(p.w, s.at) }
     } else if (try std.json.decode<core.Entry>(line)) is .Ok(e) {
-        let _ = p.w.steps(e.all())
-        p.times.see(p.w, e.at)
+        let _ = p.times.takes(mut p.w, e)
     }
 }
 
@@ -131,7 +130,7 @@ pub fn Watch.page(p: Watch, now: i64, width: u64) -> str {
         let one = w.seats[i]
         if one.at is .Gone || w.elsewhere(i) { continue }
         let on = ""
-        for a in 0..w.asks.len() { if w.asks[a].to == .Some(i) && w.open(a) && !(w.asks[a].kind is .Note) { on = w.asks[a].text.split("\n")[0].clone() } }
+        for a in 0..w.asks.len() { if w.asks[a].to == .Some(i) && w.open(a) && !(w.asks[a].kind is .Note) { on = "${p.from_which(a)}${w.asks[a].text.split("\n")[0]}" } }
         s.push("${if i == p.at { "> " } else { "  " }}${fit("${one.name}  ${w.stands(i)}  $on", width - 2)}\n")
         some = true
     }
@@ -143,7 +142,7 @@ pub fn Watch.page(p: Watch, now: i64, width: u64) -> str {
         a -= 1
         let at = if a < p.times.ended.len() { p.times.ended[a] } else { 0 }
         if at == 0 || now - at > 86_400_000 || !(w.asks[a].end is .Paid { .. }) || !(w.asks[a].kind is .Work { .. }) && w.asks[a].parent is .Some(_) { continue }
-        done.push("  ${fit(w.asks[a].text.split("\n")[0].clone(), width - 2)}\n")
+        done.push("  ${fit("${p.from_which(a)}${w.asks[a].text.split("\n")[0]}", width - 2)}\n")
         n += 1
     }
     if done != "" { s.push("\n${bold("Done today")}\n$done") }
@@ -152,6 +151,9 @@ pub fn Watch.page(p: Watch, now: i64, width: u64) -> str {
 }
 
 priv fn bold(s: str) -> str { "\u{1b}[1m$s\u{1b}[0m" }
+
+/// Before what you asked, the device you asked it on, where there is more than one to tell apart.
+priv fn Watch.from_which(p: Watch, a: u64) -> str { let name = p.times.asked_on(a); if name == "" { "" } else { "$name: " } }
 
 /// At most `width` characters of `s`, and none that would move the cursor.
 priv fn fit(s: str, width: u64) -> str {

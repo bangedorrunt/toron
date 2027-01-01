@@ -1,5 +1,5 @@
-/// When each ask was raised, came to whoever has it now and ended. The daemon keeps this for the log it folds, the
-/// app for what it is fed.
+/// When each ask was raised, came to whoever has it now and ended, and which device of yours said what. The daemon
+/// keeps this for the log it folds, the app for what it is fed.
 namespace core
 
 pub struct Times {
@@ -7,6 +7,12 @@ pub struct Times {
     pub raised: Vec<i64> = []
     pub ended: Vec<i64> = []
     pub since: Vec<i64> = []
+    /// The device that said what you asked, and the one with your word on it: empty where that was not said.
+    pub asked: Vec<str> = []
+    pub answered: Vec<str> = []
+    /// One device that said something, and whether another one did too.
+    one: str = ""
+    many: bool = false
     /// Who had each at the last look.
     had: Vec<Option<u64>> = []
     /// Those that are open, so that nobody has to go through all of them.
@@ -14,10 +20,14 @@ pub struct Times {
 }
 
 /// As it was written down with `w`.
-pub fn Times.new(w: World, raised: Vec<i64>, ended: Vec<i64>, since: Vec<i64>) -> Times {
-    let t = Times { raised: raised.clone(), ended: ended.clone(), since: since.clone() }
-    // An older toron wrote no `since`: nobody knows better than when each was raised.
+pub fn Times.new(w: World, raised: Vec<i64>, ended: Vec<i64>, since: Vec<i64>, asked: Vec<str> = [], answered: Vec<str> = []) -> Times {
+    let t = Times { raised: raised.clone(), ended: ended.clone(), since: since.clone(), asked: asked.clone(), answered: answered.clone() }
+    // What an older toron did not write: nobody knows better than when each was raised, and no name.
     for a in since.len()..raised.len() { t.since.push(raised[a]) }
+    for _ in asked.len()..raised.len() { t.asked.push("") }
+    for _ in answered.len()..raised.len() { t.answered.push("") }
+    for name in asked { t.heard(name) }
+    for name in answered { t.heard(name) }
     for a in 0..ended.len() {
         t.had.push(w.asks[a].to)
         if ended[a] == 0 { t.open.push(a) }
@@ -25,9 +35,50 @@ pub fn Times.new(w: World, raised: Vec<i64>, ended: Vec<i64>, since: Vec<i64>) -
     t
 }
 
+priv fn Times.heard(mut t: Times, name: str) {
+    if name == "" { return }
+    if t.one == "" { t.one = name.clone() } else if t.one != name { t.many = true }
+}
+
+/// Which device to name by what you asked in `a`. Nothing where all your words came from one: then it says nothing.
+pub fn Times.asked_on(t: Times, a: u64) -> str { if t.many && a < t.asked.len() { t.asked[a].clone() } else { "" } }
+
+/// The same for your word on `a`.
+pub fn Times.answered_on(t: Times, a: u64) -> str { if t.many && a < t.answered.len() { t.answered[a].clone() } else { "" } }
+
+/// Takes a line of the log into `w`, and notes when it happened and which device said it.
+pub fn Times.takes(mut t: Times, mut w: World, e: Entry) -> Option<No> {
+    let before = w.asks.len()
+    // Words that change their place keep who said them.
+    let said: Vec<(str, str)> = []
+    let moves = e.all().any({ x => x is .Ask { parent: .Some(_), to: .None, kind: .Note, text: "", .. } })
+    if moves { for a in t.open { if w.asker(a) == .Some(YOU) { said.push((w.asks[a].text.clone(), t.asked[a].clone())) } } }
+    let no = w.steps(e.all())
+    t.see(w, e.at)
+    if no is .Some(_) { return no }
+    if moves {
+        for a in t.open {
+            if w.asker(a) != .Some(YOU) { continue }
+            for i in 0..said.len() { if said[i].0 == w.asks[a].text { t.asked[a] = said[i].1.clone(); let _ = try said.remove(i); break } }
+        }
+    }
+    t.heard(e.who)
+    for a in before..w.asks.len() { if w.asker(a) == .Some(YOU) { t.asked[a] = e.who.clone() } }
+    for x in e.all() {
+        match x {
+            // Said in the place of what waited.
+            .Ask { by, parent: .Some(p), to: .None, kind: .Note, text, .. } if by == YOU && text != "" => t.asked[p] = e.who.clone()
+            .Answer { by, ask, .. } if by == YOU => t.answered[ask] = e.who.clone()
+            .Go(ask) => t.answered[ask] = e.who.clone()
+            _ => {}
+        }
+    }
+    .None
+}
+
 /// Takes note of what is new in `w` since the last look.
 pub fn Times.see(mut t: Times, w: World, at: i64) {
-    while t.raised.len() < w.asks.len() { let a = t.raised.len(); t.open.push(a); t.raised.push(at); t.ended.push(0); t.since.push(at); t.had.push(w.asks[a].to) }
+    while t.raised.len() < w.asks.len() { let a = t.raised.len(); t.open.push(a); t.raised.push(at); t.ended.push(0); t.since.push(at); t.asked.push(""); t.answered.push(""); t.had.push(w.asks[a].to) }
     let open: Vec<u64> = []
     for a in t.open {
         if t.had[a] != w.asks[a].to { t.had[a] = w.asks[a].to; t.since[a] = at }
