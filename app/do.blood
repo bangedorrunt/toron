@@ -775,7 +775,17 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
                 else { m.tell(room, .Uncap(s)) }
             }
         }
-        .Reorder { room, ask, after, words } => { m.hands("move"); m.tell_words(room, .Ask { by: core.YOU, epoch: 0, parent: .Some(ask), to: .None, kind: .Note, text: "", after }, words) }
+        .Reorder { room, ask, after, words } => {
+            m.hands("move")
+            // A message moved below the fold opens the queue, so it does not vanish from under your hand.
+            let r = m.room_of(room).to_owned()
+            if r.thread(ask) is .Some(t) {
+                let waits = r.waiting(t)
+                let key = "queue ${t[0]}"
+                if waits.len() > 3 && !after.is_empty() && !m.open.any({ k => k == key }) { for i in 1..waits.len() { if waits[i] == after[0] { m.open.push(key.clone()) } } }
+            }
+            m.tell_words(room, .Ask { by: core.YOU, epoch: 0, parent: .Some(ask), to: .None, kind: .Note, text: "", after }, words)
+        }
         .CapSeat { room, seats, until, why } => {
             m.menu = .None
             let r = m.room_of(room).to_owned()

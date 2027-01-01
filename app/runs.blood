@@ -164,6 +164,8 @@ fn runs_menu(m: Model, slot: Slot) -> Node {
     for h in offered { side.push(el("button", if h == rail && q == "" { "on" } else { "" }, [mark_of(h), words("small", "", harness_name(h))]).with("title", harness_name(h)).with("aria-pressed", if h == rail { "true" } else { "false" }).when("click", .Rail(h.clone()))) }
     let rows: Vec<Node> = []
     let first: Option<str> = .None
+    // The first of the starred stands at the top, so Enter takes that one.
+    let first_starred: Option<str> = .None
     // Starred ones of every harness first, then what the chosen one has.
     let starred: Vec<Node> = []
     for h in offered {
@@ -175,7 +177,7 @@ fn runs_menu(m: Model, slot: Slot) -> Node {
             let next = core.Runs { harness: h.clone(), account: if now.harness == h { now.account.clone() } else { "" }, model: one.id.clone(), effort: if one.efforts.contains(now.effort) { now.effort.clone() } else { "" } }
             let row = model_row(m, slot, hub, h, one, star, now.harness == h && now.model == one.id, next.word(), q != "" || star && h != rail)
             if star { starred.push(row) } else { rows.push(row) }
-            if first is .None { first = .Some(next.word()) }
+            if star { if first_starred is .None { first_starred = .Some(next.word()) } } else if first is .None { first = .Some(next.word()) }
         }
     }
     let list: Vec<Node> = []
@@ -198,6 +200,7 @@ fn runs_menu(m: Model, slot: Slot) -> Node {
     let about = if rail == "" { "None of Claude Code, OpenCode and Pi is ready on ${m.machine(hub)}." } else { m.of_list(hub, rail) }
     if about != "" { list.push(words("div", "lab", about)) }
     let field = El { tag: "input", attrs: [("autocomplete", "off"), ("autocapitalize", "off"), ("spellcheck", "false"), ("placeholder", "Search models"), ("aria-label", "Search models"), ("value", m.sift.clone())], on: [("input", .Sift(""))] }
+    if first_starred is .Some(_) { first = first_starred }
     if first is .Some(best) { field.on.push(("Enter", .Took { slot: slot.clone(), on: best })) }
     let kids: Vec<Node> = [el("div", "grab", []), el("div", "q", [icon("search", "mute"), Node.El(field), words("span", "faint small cut wide", title)]), el("div", "both", [el("div", "rail", side), el("div", "bd", list)])]
     let all = m.efforts(hub, on)

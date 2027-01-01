@@ -359,3 +359,13 @@ test "a progress line does not move a later pasted file ahead of an earlier one"
     m.on(.File { to: .New, said: "a2 there ![second.png](</h/files/2-second.png>)" })
     assert m.files_to(TALK) == ["![first.png](</h/files/1-first.png>)", "![second.png](</h/files/2-second.png>)"]
 }
+
+test "the Put by list opens by key at the newest, wherever it was left" {
+    let m = started("Say hello")?
+    for words in ["One", "Two"] { m.on(.Draft { to: TALK, text: words.clone() }); m.on(.Stash(TALK)) }
+    m.on(.Stash(TALK))
+    m.on(.StashPick(1))
+    m.on(.Stash(TALK))
+    m.on(.Stash(TALK))
+    assert m.menu is .Some(.Aside) && m.by == 0
+}

@@ -147,9 +147,15 @@ export function moves(root, app) {
     if (at_end(gave) || Math.abs(now - drawnEnd) <= 8) gave.dataset.follow = ''
     else if (now < was - 1) gave.dataset.follow = 'no'
   }, true)
-  const fades = () => { for (const n of $$('.tool-calls, .list')) { n.classList.toggle('fade-top', n.scrollTop > 1); n.classList.toggle('fade-bottom', n.scrollHeight - n.clientHeight - n.scrollTop > 1) } }
+  // A step opened inside the region makes it that much taller, so its output does not scroll in a slot.
+  const grown = n => {
+    const more = [...n.querySelectorAll('details[open]')].reduce((h, d) => h + d.offsetHeight - d.firstElementChild.offsetHeight, 0)
+    n.style.maxHeight = more ? 'calc(min(18rem, 50dvh) + ' + more + 'px)' : ''
+  }
+  const fades = () => { for (const n of $$('.tool-calls, .list')) { if (n.matches?.('.tool-calls')) grown(n); n.classList.toggle('fade-top', n.scrollTop > 1); n.classList.toggle('fade-bottom', n.scrollHeight - n.clientHeight - n.scrollTop > 1) } }
   root.addEventListener('scroll', ev => { if (ev.target.closest?.('.tool-calls, .list')) fades() }, true)
   addEventListener('resize', () => { slides(); fades() })
+  root.addEventListener('toggle', fades, true)
 
   // ---- the row under the mouse says more about itself after a moment
   let over = null, soon = 0
@@ -224,6 +230,14 @@ export function moves(root, app) {
     const end = () => { e.removeEventListener('pointermove', go); if (h) app.event('wide', e, String(h)) }
     e.addEventListener('pointermove', go); e.addEventListener('lostpointercapture', end, { once: true })
   })
+  // Keys count from how tall the box is now, which short output leaves far under what the app assumes.
+  root.addEventListener('keydown', ev => {
+    const e = ev.target.closest?.('.gave-edge'), box = e?.previousElementSibling
+    if (!box || !['ArrowUp', 'ArrowDown', 'Home', 'End', 'Enter'].includes(ev.key)) return
+    const most = Math.min(640, Math.floor(innerHeight * 0.6))
+    const to = { Home: 16, End: most, ArrowUp: box.offsetHeight - 16, ArrowDown: box.offsetHeight + 16 }[ev.key]
+    ev.preventDefault(); ev.stopPropagation(); app.event('wide', e, ev.key === 'Enter' ? '' : String(Math.max(16, Math.min(most, to))))
+  }, true)
   globalThis.visualViewport?.addEventListener('resize', () => { document.body.style.setProperty('--high', visualViewport.height + 'px'); const c = $('.chat'); if (c) c.scrollTop = c.scrollHeight })
 
   function grow(m) {
