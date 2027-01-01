@@ -164,3 +164,20 @@ test('typing or wheeling outside the thread during a slide does not stop followi
     } finally { s.done() }
   }
 })
+
+test('sliding off a held middle button before the second still follows to the end', () => {
+  const s = scene()
+  try {
+    s.frame()
+    s.set_above(-680)
+    const held_top = s.in_chat.getBoundingClientRect().top
+    s.move(s.in_chat)
+    assert.equal(s.app.aim_before?.(), held_top)
+    s.frame(() => { s.grow_below(93) })
+    assert.equal(s.chat.scrollTop, 880, 'still behind the end while holding')
+    s.move({ closest: () => null })
+    assert.equal(s.app.aim_before?.(), null, 'the hold is let go')
+    assert.ok(s.calls.some(c => c.behavior === 'smooth' && c.top === s.chat.scrollHeight), 'the thread goes to the end smoothly')
+    s.global('pointerup')
+  } finally { s.done() }
+})
