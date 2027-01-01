@@ -1186,6 +1186,8 @@ pub fn Model.halves(m: Model) -> bool { match m.pref("hours") { "12" => true, "2
 /// What a page has to know before it is drawn: which keys do what is on it, and what changed since the last time.
 pub fn Model.readies(mut m: Model) {
     m.settles()
+    // What you cannot see is not done to: a row that left the list is no longer chosen.
+    if !m.several.is_empty() { let seen = m.row_places(); m.several.retain({ p => seen.contains(p) }) }
     if m.at.clone() is .Thread { room, ask } && m.room(room) is .Some(i) { m.rooms[i].lays(ask) }
     m.hints = m.hinting()
     m.calls()

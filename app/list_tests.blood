@@ -762,3 +762,14 @@ test "the shortcut goes to the last thread from elsewhere either way, and does n
     one.on(.Recent(1))
     assert one.recent_at is .None
 }
+
+test "a chosen thread that leaves the list is no longer chosen" {
+    let m = some_threads(["One", "Two"])?
+    for a in [0u64, 1] { m.on(.Choose { place: at(a), range: false }) }
+    m.readies()
+    assert m.several.len() == 2
+    m.on(.Put { spot: .Here, key: "order", value: "project" })
+    m.on(.Put { spot: .Here, key: "folded", value: "1" })
+    m.readies()
+    assert m.row_places().len() < 2 && m.several == m.row_places()
+}
