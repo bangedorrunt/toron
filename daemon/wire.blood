@@ -10,7 +10,7 @@ pub enum WireError {
 }
 
 /// Where the daemon is and who is calling, from the environment a seat is started with.
-pub struct Caller { pub port: u16, pub key: str, pub by: str = "Bearer", pub base: str = "" }
+pub struct Caller { pub port: u16, pub key: str, pub by: str = "Bearer", pub base: str = "", pub who: str = "" }
 
 pub fn Caller.here() -> Option<Caller> needs { std.sys.Env } {
     let key = std.sys.Env.var("TORON_KEY")?
@@ -22,7 +22,9 @@ pub fn Caller.here() -> Option<Caller> needs { std.sys.Env } {
 /// connection does.
 pub fn Caller.dial(c: Caller, method: str, path: str, body: str) -> std.os.Fd needs { std.sys.Net } fails { WireError } {
     let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(c.port), .Some(std.os.Timespec { sec: 5, nsec: 0 })) catch { std.sys.IoError { .. } => fail .Away }
-    let text = "$method ${c.base}$path HTTP/1.0\r\nHost: localhost\r\nAuthorization: ${c.by} ${c.key}\r\nContent-Length: ${body.len()}\r\n\r\n$body"
+    let who = ""
+    if c.who != "" { who.push("toron-who: "); std.url.encode_component(mut who, c.who); who.push("\r\n") }
+    let text = "$method ${c.base}$path HTTP/1.0\r\nHost: localhost\r\nAuthorization: ${c.by} ${c.key}\r\n${who}Content-Length: ${body.len()}\r\n\r\n$body"
     std.sys.Net.send(fd, std.bytes.of_str(text)) catch {
         std.sys.IoError { .. } => {
             let _ = try std.sys.Net.close(move fd)

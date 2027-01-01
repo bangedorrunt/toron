@@ -1,0 +1,76 @@
+/// Which device said it, with a whole toron: you, a guest and agents who would like to be taken for one of them.
+namespace trials
+
+/// A request with whatever lines over it, as anybody could send one; the status and the body.
+priv fn sends(port: u16, path: str, over: str, body: str) -> (u64, str) needs { std.sys.Stdio, std.sys.Net } fails { Broken } {
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .Some(std.os.Timespec { sec: 5, nsec: 0 })) catch { std.sys.IoError { .. } => fail broken("nobody there") }
+    defer { let _ = try std.sys.Net.close(move fd) }
+    let _ = try std.sys.Net.send(fd, std.bytes.of_str("POST $path HTTP/1.0\r\nHost: localhost\r\n${over}Content-Length: ${body.len()}\r\n\r\n$body"))
+    let all = std.bytes.Bytes.new()
+    loop { if (std.sys.Net.recv_upto(fd, mut all, 65536) catch { std.sys.IoError { .. } => fail broken("no reply") }) == 0 { break } }
+    let said = std.text.from_utf8_lossy(all.view_of())
+    let at = std.text.find(said, "\r\n\r\n") ?? fail broken("no reply")
+    (std.text.parse_u64(said[9..12]) ?? 0, said[at + 4..].clone())
+}
+
+priv fn wants_of(text: str) -> str { std.json.encode(core.In.Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Note, text: text.clone(), after: [] }) }
+
+/// The device that the log has by the words `text`.
+priv fn House.said_on(h: House, text: str) -> str needs { std.sys.Stdio, std.sys.Fs } {
+    for e in h.past() { if e.x is .Ask { text: t, .. } && t == text { return e.who.clone() }; if e.x is .Answer { text: t, .. } && t == text { return e.who.clone() } }
+    "nobody said that"
+}
+
+test "a guest answers, you ask, the log holds both devices, and no one can borrow a name" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    let ada = h.join("ada", .Captain)?
+    let _ = h.ask(.Some(1), "Ship the shop")?
+    let _ = ada.start()?
+    let _ = ada.tool("ask", "{\"asks\":[{\"kind\":\"question\",\"text\":\"Ship now?\"}],\"who\":\"Eve\"}")
+    let question = h.mine()?[0]
+    // An agent with its own key, asking as you, and with a name over it.
+    let door = read("${h.repo}/.toron/door").trim().split(" ")
+    let own = (std.text.parse_u64(door[0]) ?? 0).to_u16()
+    let as_agent = "Authorization: Bearer ${ada.key()}\r\ntoron-who: Eve\r\n"
+    assert sends(own, "/tell", as_agent.clone(), wants_of("as an agent"))?.0 == 403
+    // The same through the tools, which is the way of the bot at the door too.
+    let _ = sends(own, "/tool/ask", as_agent.clone(), "{\"asks\":[{\"kind\":\"question\",\"text\":\"By tool\"}]}")?
+    // And as somebody who speaks for a seat from outside.
+    let _ = h.cmd(["as", "ada", "ask", "{\"asks\":[{\"kind\":\"question\",\"text\":\"As ada\"}]}"])
+    assert h.past().all({ e => e.who == "" })
+
+    let a = h.app()?
+    assert until(20_000, { => a.says("/p/1/world?at").0 == 200 })
+    let port = a.house.port
+    assert sends(port, "/p/1/tell", as_agent, wants_of("as an agent"))?.0 == 401
+    let guest = a.lets_in("iPhone")?
+    let as_guest = "Authorization: Bearer $guest\r\n"
+    let answer = std.json.encode(core.In.Answer { by: core.YOU, epoch: 0, ask: question, ok: true, text: "Yes, ship" })
+    // A guest says who they are in the header, in the address and in what they send.
+    assert sends(port, "/p/1/tell?toron-who=Eve&who=Eve", "${as_guest}toron-who: Eve\r\n", "${answer[..answer.len() - 2]},\"who\":\"Eve\"}}")?.0 == 200
+    assert h.said_on("Yes, ship") == "iPhone"
+    // A whole line of the log is no thing to say.
+    assert sends(port, "/p/1/tell", as_guest.clone(), "{\"at\":1,\"x\":${wants_of("forged")},\"who\":\"Eve\"}")?.0 == 400
+    // Your page, with the cookie that it has, says nothing about itself either.
+    assert sends(port, "/p/1/tell", "Cookie: toron$port=${a.key}\r\ntoron-who: Eve\r\n", wants_of("From the page"))?.0 == 200
+    assert h.said_on("From the page") == "the app on this machine"
+    let _ = h.cmd(["tell", "ada", "From a shell"])
+    assert h.said_on("From a shell") == "the terminal"
+    // The first who says it under a name stays.
+    assert sends(port, "/p/1/tell?once=w-1", as_guest.clone(), wants_of("Only once"))?.0 == 200
+    assert sends(port, "/p/1/tell?once=w-1", "Cookie: toron$port=${a.key}\r\n", wants_of("Only once"))?.0 == 200
+    assert h.said_on("Only once") == "iPhone" && [e.clone() for e in h.past() if e.once == "w-1"].len() == 1
+    // One who was put out says nothing any more, and one let in under the same name is heard under it.
+    assert a.says("/gone", .Some(std.json.encode(core.Part.Guests))).0 == 200
+    assert sends(port, "/p/1/tell", "${as_guest}toron-who: iPhone\r\n", wants_of("Put out"))?.0 == 401
+    let again = a.lets_in("iPh\u{202e}one")?
+    assert sends(port, "/p/1/tell", "Authorization: Bearer $again\r\n", wants_of("Back in"))?.0 == 200
+    assert h.said_on("Back in") == "iPh one"
+
+    // After a restart the log and who reads it still know.
+    let _ = h.app()?
+    assert h.said_on("Yes, ship") == "iPhone" && h.said_on("From the page") == "the app on this machine"
+    let log = h.run(["timeout", "5", "toron", "log"]).said
+    assert log.contains("Yes, ship  (from iPhone)") && log.contains("From a shell  (from the terminal)")
+} }
