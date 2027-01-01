@@ -938,7 +938,8 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             if !m.pref("folded").split(" ").contains(room) { all.push(room) }
             m.on(.Put { spot: .Here, key: "folded", value: std.text.join(all, " ") })
         }
-        .Urgent => if m.next_need() is .Some(p) { m.go(p) }
+        // Where only a project stands there is no thread to lead to, and the Inbox says why.
+        .Urgent => if m.next_need() is .Some(p) { m.go(p) } else if m.waiting() > 0 { m.go(.Inbox) }
         .Due { place, see } => { m.go(place); if see != "" { m.on(.See(see)) } }
         .Walk(by) => m.walks(by)
         .Recent(by) => m.recent_step(by)

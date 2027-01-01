@@ -16,6 +16,8 @@ pub struct Times {
 /// As it was written down with `w`.
 pub fn Times.new(w: World, raised: Vec<i64>, ended: Vec<i64>, since: Vec<i64>) -> Times {
     let t = Times { raised: raised.clone(), ended: ended.clone(), since: since.clone() }
+    // An older toron wrote no `since`: nobody knows better than when each was raised.
+    for a in since.len()..raised.len() { t.since.push(raised[a]) }
     for a in 0..ended.len() {
         t.had.push(w.asks[a].to)
         if ended[a] == 0 { t.open.push(a) }
