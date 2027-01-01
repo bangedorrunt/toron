@@ -1007,3 +1007,21 @@ test "Compacting... stands once, and only for an agent of the thread you read" {
     m.on(.Mind { room: "1", seat: 1, how: "less" })
     assert read_all(view(m)).split("Compacting...").len() == 2
 }
+
+test "opening another thread reads nothing of what was already said there" {
+    let m = started("Say hello")?
+    let _ = m.wakes(1)
+    m.on(.Put { spot: .Here, key: "announce", value: "messages" })
+    m.on(.New)
+    m.types(.New, "Something else")
+    m.sent(3000)?
+    m.on(.Go(ASKED))
+    m.readies()
+    m.hear("p/1/said/1", core.Said { kind: "for", id: "1" })
+    m.hear("p/1/said/1", core.Said { at: 4100, id: "a1", kind: "text", text: "Old words" })
+    m.hear("p/1/said/1", core.Said { at: 4150, id: "t1", kind: "tool", name: "bash", given: "make" })
+    m.on(.Go(.Thread { room: "1", ask: 1 }))
+    m.now = 5000
+    m.readies()
+    assert m.message_call == "" && m.status_call == ""
+}

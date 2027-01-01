@@ -192,6 +192,8 @@ pub struct Model {
     reads: Option<Reads> = .None
     /// What the screen reader has heard, and what it hears in its polite regions now.
     heard: Option<Heard> = .None
+    /// The thread that was heard of last.
+    heard_of: str = ""
     status_memory: Option<StatusMemory> = .None
     status_call: str = ""
     /// How many acts of each stream and which tail were seen when the reader last looked.
@@ -1061,7 +1063,7 @@ fn Model.announces(mut m: Model) {
     m.step_call = ""
     let .Thread { room, ask } = m.at.clone() else { m.heard = .None; m.status_memory = .None; return }
     // Read only this thread, then let go of the room before writing into `m`.
-    let (thread_status, detail) = {
+    let (of, thread_status, detail) = {
         let r = m.room_of(room)
         let t = r.thread(ask) ?? return
         let how = r.stands(t, r.waits())
@@ -1139,8 +1141,10 @@ fn Model.announces(mut m: Model) {
             match label { .Some(l) => step = .Some(l), .None => {} }
         }
         let author = if 1 < r.world.seats.len() { r.name_of(.Some(1)) } else { "ada" }
-        (thread_status, Detail { author, activity: step, messages: msgs, tail: "" })
+        ("$room/${t[0]}", thread_status, Detail { author, activity: step, messages: msgs, tail: "" })
     }
+    // Another thread is a first look again: nothing of it is read back.
+    if m.heard_of != of { m.heard = .None; m.status_memory = .None; m.heard_of = of }
     let got_status = next_status(m.status_memory, thread_status)
     m.status_memory = .Some(got_status.memory)
     let status = match got_status.announcement { .Some(a) => a.clone(), .None => "" }
