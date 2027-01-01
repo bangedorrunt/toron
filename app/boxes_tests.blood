@@ -1,0 +1,236 @@
+/// Laws over made-up diagrams of boxes: what is written is what is drawn, and lines run from edge to edge.
+namespace app
+
+priv fn nodes_in(text: str) -> Vec<Drawn> { let svg = diagram(text) ?? "none"; assert "$text ${svg != "none"}" == "$text true"; drawn_in(svg) }
+/// The lines between boxes, in the order in which they were written.
+priv fn ties_in(all: Vec<Drawn>) -> Vec<Drawn> { [p.clone() for p in all if p.tag == "path" && (p.class == "e" || p.class == "dots" || p.class == "thick") && p.d.contains("C")] }
+priv fn box_round(all: Vec<Drawn>, words: str) -> Drawn { let t = words_at(all, words); for p in all { if (p.tag == "rect" && p.class == "n" || p.tag == "rect" && p.class == "note") && lies_in(t, p) { return p.clone() } }; Drawn { tag: "no box: $words", class: "" } }
+
+test "every sign of a line says how it looks, what stands at its ends, and how far it leads" {
+    // The sign, the class of the line, what is at its start and at its end, and how many rows it crosses.
+    let signs: Vec<(str, str, str, str, i64)> = [("-->", "e", "", "arrow", 1), ("--->", "e", "", "arrow", 2), ("---->", "e", "", "arrow", 3), ("---", "e", "", "", 1), ("----", "e", "", "", 2), ("==>", "thick", "", "arrow", 1), ("===>", "thick", "", "arrow", 2), ("===", "thick", "", "", 1), ("-.->", "dots", "", "arrow", 1), ("-..->", "dots", "", "arrow", 2), ("-.-", "dots", "", "", 1), ("--x", "e", "", "cross", 1), ("--o", "e", "", "ring", 1), ("==x", "thick", "", "cross", 1), ("==o", "thick", "", "ring", 1), ("<-->", "e", "arrow", "arrow", 1), ("x--x", "e", "cross", "cross", 1), ("o--o", "e", "ring", "ring", 1), ("<==>", "thick", "arrow", "arrow", 1), ("<-.->", "dots", "arrow", "arrow", 1), ("-- why -->", "e", "", "arrow", 1), ("== why ==>", "thick", "", "arrow", 1), ("-. why .->", "dots", "", "arrow", 1), ("-->|why|", "e", "", "arrow", 1), ("--x|why|", "e", "", "cross", 1), ("-- why ---", "e", "", "", 1)]
+    for (sign, class, from, to, long) in signs {
+        for (a, b) in [("A", "B"), ("a-b", "c.d"), ("n/1", "x_2"), ("é1", "o#2"), ("xo", "ox")] {
+            let text = "graph TD\n  $a $sign $b"
+            let all = nodes_in(text)
+            let lines = ties_in(all)
+            assert "$text ${lines.len()}" == "$text 1"
+            assert "$text ${lines[0].class}" == "$text $class"
+            let (p, q) = (box_round(all, a), box_round(all, b))
+            let arrows = all.filter({ s => s.tag == "path" && s.class == "h" }).len()
+            let rings = all.filter({ s => s.tag == "circle" }).len()
+            let crosses = all.filter({ s => s.tag == "path" && s.class == "e" && !s.d.contains("C") }).len()
+            let ends: Vec<str> = [from.clone(), to.clone()]
+            assert "$text $arrows $rings $crosses" == "$text ${ends.filter({ e => e == "arrow" }).len()} ${ends.filter({ e => e == "ring" }).len()} ${2 * ends.filter({ e => e == "cross" }).len()}"
+            // From the foot of the one to the head of the other, but for the room its ends take.
+            assert "$text ${(lines[0].y0 - p.y1 - tip_room(from)).abs() <= 1 && (q.y0 - lines[0].y1 - tip_room(to)).abs() <= 1}" == "$text true"
+            let gap = q.y0 - p.y1
+            if sign.contains("why") {
+                let lab = of_class(all, "rect", "lab")[0].clone()
+                assert "$text ${lies_in(words_at(all, "why"), lab) && lab.y0 > p.y1 && lab.y1 < q.y0 && (lab.x0 + lab.x1 - p.x0 - p.x1).abs() <= 2 && (lab.y0 + lab.y1 - p.y1 - q.y0).abs() <= 2}" == "$text true"
+            } else { assert "$text $gap" == "$text ${46 * long}" }
+        }
+    }
+}
+priv fn tip_room(tip: str) -> i64 { if tip == "arrow" || tip == "ring" { 8 } else { 0 } }
+
+/// Whether `(x, y)` lies on the outline of a box of this shape.
+priv fn on_edge(shape: str, b: Drawn, x: i64, y: i64) -> bool {
+    let (cx, cy, w, h) = (b.x0 + b.x1, b.y0 + b.y1, b.x1 - b.x0, b.y1 - b.y0)
+    let (dx, dy) = ((2 * x - cx).abs(), (2 * y - cy).abs())
+    if shape == "dia" { return (dx * h + dy * w - w * h).abs() <= 3 * (w + h) }
+    if shape == "ring" { let r = std.f64.sqrt((dx * dx + dy * dy).to_f64()); return r - w.to_f64() <= 4.0 && w.to_f64() - r <= 4.0 }
+    (dy - h).abs() <= 2 && dx <= w + 2 || (dx - w).abs() <= 2 && dy <= h + 2
+}
+
+test "a line leaves its box at the edge and meets the other at its edge, whatever their shapes and way" {
+    let r = std.rand.seeded(31)
+    let shapes = [("[", "]", "box"), ("(", ")", "round"), ("((", "))", "ring"), ("{", "}", "dia"), ("([", "])", "pill"), ("[[", "]]", "sub")]
+    for _ in 0..80 {
+        let way = ["TD", "LR", "BT", "RL"][r.below(4)].clone()
+        let n = 2 + r.below(6)
+        let kinds = [r.below(shapes.len()) for _ in 0..n]
+        let text = "flowchart $way"
+        for i in 0..n { text.push("\n  n$i${shapes[kinds[i]].0}Node $i${shapes[kinds[i]].1}") }
+        let ties: Vec<(u64, u64)> = []
+        for i in 1..n { let from = r.below(i); ties.push((from, i)); text.push("\n  n$from --- n$i") }
+        let all = nodes_in(text)
+        let lines = ties_in(all)
+        assert lines.len() == ties.len()
+        let boxes: Vec<Drawn> = []
+        for i in 0..n {
+            let t = words_at(all, "Node $i")
+            let round = all.filter({ p => p.class == "n" && lies_in(t, p) })
+            boxes.push(round[0].clone())
+        }
+        for k in 0..ties.len() {
+            let (a, b) = ties[k]
+            let pts = points_of(lines[k].d)
+            let (from, to) = (pts[0], pts[pts.len() - 1])
+            assert "$text $k from ${on_edge(shapes[kinds[a]].2, boxes[a], from.0, from.1)}" == "$text $k from true"
+            assert "$text $k to ${on_edge(shapes[kinds[b]].2, boxes[b], to.0, to.1)}" == "$text $k to true"
+            // It goes the way the chart does.
+            let (p, q) = (boxes[a].clone(), boxes[b].clone())
+            assert "$text $k ${match way { "TD" => q.y0 > p.y1, "BT" => q.y1 < p.y0, "LR" => q.x0 > p.x1, _ => q.x1 < p.x0 }}" == "$text $k true"
+        }
+        // Lines that leave one side of a box go out side by side, in the order of where they lead.
+        for i in 0..n {
+            let mine = [k for k in 0..ties.len() if ties[k].0 == i]
+            for a in mine {
+                for b in mine {
+                    let (u, v) = (points_of(lines[a].d), points_of(lines[b].d))
+                    let (x, y) = (boxes[ties[a].1].clone(), boxes[ties[b].1].clone())
+                    if a == b || shapes[kinds[i]].2 == "ring" || u.len() != 2 { continue }
+                    if way == "TD" && x.x0 + x.x1 < y.x0 + y.x1 && v.len() == u.len() && u.len() == 2 { assert "$text $a $b ${u[0].0 < v[0].0}" == "$text $a $b true" }
+                }
+            }
+        }
+    }
+}
+
+test "the slanted shapes are each other's mirror, and every shape holds its words" {
+    let text = "flowchart TD\n  a[/Lean one way/]\n  b[\\Lean one way\\]\n  c[/Wide at the foot\\]\n  d[\\Wide at the foot/]\n  e{{Six corners here}}\n  f>A flag]"
+    let all = nodes_in(text)
+    let shapes = [p.clone() for p in all if p.tag == "path" && p.class == "n"]
+    assert shapes.len() == 6
+    let rel = [corners(p) for p in shapes]
+    let (w, h) = (shapes[0].x1 - shapes[0].x0, shapes[0].y1 - shapes[0].y0)
+    // Seen from their own corner: left for right, and top for bottom.
+    assert rel[0] == sorted_by([(w - x, y) for (x, y) in rel[1]])
+    assert shapes[2].x1 - shapes[2].x0 == shapes[3].x1 - shapes[3].x0 && rel[2] == sorted_by([(x, h - y) for (x, y) in rel[3]])
+    assert rel[0] == sorted_by([(14, 0), (w, 0), (w - 14, h), (0, h)])
+    assert rel[2] == sorted_by([(14, 0), (shapes[2].x1 - shapes[2].x0 - 14, 0), (shapes[2].x1 - shapes[2].x0, h), (0, h)])
+    for (i, words) in [(0u64, "Lean one way"), (2, "Wide at the foot"), (4, "Six corners here"), (5, "A flag")] { assert "$words ${lies_in(words_at(all, words), shapes[i])}" == "$words true" }
+}
+priv fn corners(p: Drawn) -> Vec<(i64, i64)> { sorted_by([(x - p.x0, y - p.y0) for (x, y) in points_of(p.d)]) }
+priv fn sorted_by(v: Vec<(i64, i64)>) -> Vec<(i64, i64)> { let out = v.clone(); out.sort_by({ a, b => if a.0 == b.0 { a.1.cmp(b.1) } else { a.0.cmp(b.0) } }); out }
+
+test "a diamond and a ring are as large as their words need" {
+    for words in ["a", "Is it green?", "one<br>two<br>three", "a very much longer question about it all"] {
+        let all = nodes_in("flowchart TD\n  a{$words}\n  b(($words))")
+        let dia = all.filter({ p => p.tag == "path" && p.class == "n" })[0].clone()
+        let ring = all.filter({ p => p.tag == "circle" })[0].clone()
+        for t in all.filter({ p => p.tag == "text" }) {
+            if t.y0 + t.y1 < dia.y0 + dia.y1 + 80 && t.x0 >= dia.x0 && t.x1 <= dia.x1 && t.y1 <= dia.y1 {
+                // Each corner of the words lies within the diamond.
+                for (x, y) in [(t.x0, t.y0 + 4), (t.x1, t.y0 + 4), (t.x0, t.y1 - 4), (t.x1, t.y1 - 4)] { assert "$words $x $y ${(2 * x - dia.x0 - dia.x1).abs() * (dia.y1 - dia.y0) + (2 * y - dia.y0 - dia.y1).abs() * (dia.x1 - dia.x0) <= (dia.x1 - dia.x0) * (dia.y1 - dia.y0)}" == "$words $x $y true" }
+            }
+        }
+        assert ring.x1 - ring.x0 == ring.y1 - ring.y0
+    }
+}
+
+test "a class has its parts one below the other with a rule between, all in its box" {
+    let r = std.rand.seeded(32)
+    for _ in 0..50 {
+        let (a, f) = (r.below(4), r.below(4))
+        let text = "classDiagram\n  class Thing"
+        for i in 0..a { text.push("\n  Thing : +int attribute$i") }
+        for i in 0..f { text.push("\n  Thing : +method$i()") }
+        let all = nodes_in(text)
+        let b = of_class(all, "rect", "n")[0].clone()
+        let words = [p.clone() for p in all if p.tag == "text"]
+        assert words.len() == 1 + a + f
+        for w in words { assert "$text ${w.words} ${lies_in(w, b)}" == "$text ${w.words} true" }
+        let rules = of_class(all, "path", "e")
+        for l in rules { assert l.x0 == b.x0 && l.x1 == b.x1 && l.y0 == l.y1 && l.y0 > b.y0 && l.y1 < b.y1 }
+        // Each rule lies between the words of one part and of the next.
+        let (above, i): (u64, u64) = (1, 0)
+        for l in rules {
+            let part = if rules.len() == 2 && i == 0 { a } else if rules.len() == 2 { f } else { a + f }
+            assert "$text $i ${words[above - 1].y1 <= l.y0 + 2 && (above >= words.len() || words[above].y0 >= l.y0 - 2)}" == "$text $i true"
+            above += part
+            i += 1
+        }
+        assert b.y1 - words[words.len() - 1].y1 <= 20 && words[0].y0 - b.y0 <= 14
+    }
+}
+
+test "a mind map's branches grow to both sides, each joined to its own, and none on another" {
+    let r = std.rand.seeded(33)
+    for _ in 0..60 {
+        let text = "mindmap\n  root((Middle))"
+        let ups: Vec<u64> = [0]
+        let path: Vec<u64> = [0]
+        for i in 1..2 + r.below(12) {
+            let deep = 1 + r.below(path.len())
+            while path.len() > deep { let _ = try path.pop() }
+            text.push("\n  ${std.text.repeat("  ", deep)}[Leaf $i${["", "<br>more"][r.below(2)]}]")
+            ups.push(path[path.len() - 1])
+            path.push(i)
+        }
+        let all = nodes_in(text)
+        let boxes: Vec<Drawn> = [box_round_any(all, "Middle")]
+        for i in 1..ups.len() { boxes.push(box_round_any(all, "Leaf $i")) }
+        for i in 0..boxes.len() { for j in i + 1..boxes.len() { assert "$text $i $j ${meet(boxes[i], boxes[j])}" == "$text $i $j false" } }
+        let lines = of_class(all, "path", "e")
+        assert lines.len() == ups.len() - 1
+        let mid = boxes[0].x0 + boxes[0].x1
+        for i in 1..ups.len() {
+            let (b, p) = (boxes[i].clone(), boxes[ups[i]].clone())
+            let right = b.x0 + b.x1 > mid
+            let (x0, y0, x1, y1) = (if right { p.x1 } else { p.x0 }, (p.y0 + p.y1) / 2, if right { b.x0 } else { b.x1 }, (b.y0 + b.y1) / 2)
+            let apart: i64 = if right { 44 } else { -44 }
+            assert "$text $i ${x1 - x0}" == "$text $i $apart"
+            assert "$text $i ${lines.any({ l => joins(points_of(l.d), x0, y0, x1, y1) })}" == "$text $i true"
+        }
+        // The children of one, or those of one side of the middle, stand one below the other, their middle at its own.
+        let tall: Vec<i64> = [if all.any({ t => t.words == "more" && lies_in(t, b) }) { 54 } else { 35 } for b in boxes]
+        let blocks = tall.clone()
+        let i = ups.len()
+        while i > 0 {
+            i -= 1
+            let sum = [blocks[c] + 8 for c in 1..ups.len() if ups[c] == i].fold(-8i64, { a, h => a + h })
+            blocks[i] = std.num.max(tall[i], sum)
+        }
+        for u in 0..boxes.len() {
+            for right in [true, false] {
+                let mine = [c for c in 1..ups.len() if ups[c] == u && (boxes[c].x0 + boxes[c].x1 > mid) == right]
+                let top = (boxes[u].y0 + boxes[u].y1) / 2 - mine.fold(-8i64, { a, c => a + blocks[c] + 8 }) / 2
+                for c in mine {
+                    assert "$text $c ${((boxes[c].y0 + boxes[c].y1) / 2 - top - blocks[c] / 2).abs() <= 2}" == "$text $c true"
+                    top += blocks[c] + 8
+                }
+            }
+        }
+    }
+}
+priv fn box_round_any(all: Vec<Drawn>, words: str) -> Drawn {
+    let t = words_at(all, words)
+    for p in all { if p.class == "n" && lies_in(t, p) { return p.clone() } }
+    t
+}
+priv fn joins(p: Vec<(i64, i64)>, x0: i64, y0: i64, x1: i64, y1: i64) -> bool { p.len() == 2 && (p[0].0 - x0).abs() <= 1 && (p[0].1 - y0).abs() <= 1 && (p[1].0 - x1).abs() <= 1 && (p[1].1 - y1).abs() <= 1 }
+
+test "a line to a group ends at its wall and begins at it, and the group holds its own" {
+    let r = std.rand.seeded(34)
+    for _ in 0..60 {
+        let n = 2 + r.below(4)
+        let text = "flowchart TD\n  subgraph g [The group]"
+        for i in 0..n { text.push("\n    m$i[In $i]") }
+        for i in 1..n { text.push("\n    m${r.below(i)} --- m$i") }
+        text.push("\n  end\n  a[Above] --> g\n  g --> z[Below]")
+        let all = nodes_in(text)
+        let wall = of_class(all, "rect", "g")[0].clone()
+        for i in 0..n { assert "$text $i ${lies_in(box_round(all, "In $i"), wall)}" == "$text $i true" }
+        let lines = ties_in(all)
+        let (into, out) = (lines[n - 1].clone(), lines[n].clone())
+        assert "$text ${(into.y1 + 8 - wall.y0).abs() <= 2}" == "$text true"
+        assert "$text ${(out.y0 - wall.y1).abs() <= 1}" == "$text true"
+        assert box_round(all, "Above").y1 < wall.y0 && box_round(all, "Below").y0 > wall.y1
+    }
+}
+
+test "a sign may touch the names on both sides, and a name may hold signs" {
+    let many: Vec<(str, str, str, u64, u64)> = [("A --x|why| B", "A", "B", 2, 0), ("A--x |why|B", "A", "B", 2, 0), ("A--o|why|B", "A", "B", 0, 1), ("A-->B", "A", "B", 0, 0), ("A---B", "A", "B", 0, 0), ("A o--o B", "A", "B", 0, 2), ("A x--x B", "A", "B", 4, 0), ("v1.2-rc_3/x#4-->é.é", "v1.2-rc_3/x#4", "é.é", 0, 0), ("A-.->B", "A", "B", 0, 0)]
+    for (line, a, b, crosses, rings) in many {
+        let text = "graph TD\n  $line"
+        assert "$text ${diagram(text) is .Some(_)}" == "$text true"
+        let all = nodes_in(text)
+        assert "$text ${ties_in(all).len()}" == "$text 1"
+        assert box_round(all, a).tag == "rect" && box_round(all, b).tag == "rect"
+        let c = all.filter({ s => s.tag == "path" && s.class == "e" && !s.d.contains("C") }).len()
+        let o = all.filter({ s => s.tag == "circle" }).len()
+        assert "$text $c $o" == "$text $crosses $rings"
+    }
+}

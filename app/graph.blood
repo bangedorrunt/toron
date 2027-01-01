@@ -28,7 +28,10 @@ priv fn Graph.whole(mut g: Graph) {
         if some.is_empty() { continue }
         let (first, last) = (some[0], some[some.len() - 1])
         for i in some { if !g.ties.any({ t => t.b == i && t.a != i && some.contains(t.a) }) { first = i; break } }
-        for i in some { if !g.ties.any({ t => t.a == i && t.b != i && some.contains(t.b) }) { last = i } }
+        // How far down in it each stands: what leads out of the whole of it has to come after every one.
+        let deep: Vec<u64> = [0u64 for _ in g.knots]
+        for _ in some { for t in g.ties { if t.a != t.b && some.contains(t.a) && some.contains(t.b) { deep[t.b] = std.num.max(deep[t.b], deep[t.a] + t.long) } } }
+        for i in some { if deep[i] >= deep[last] { last = i } }
         for t in 0..g.ties.len() { if g.ties[t].b == k { g.ties[t].b = first; g.ties[t].inb = .Some(b) }; if g.ties[t].a == k { g.ties[t].a = last; g.ties[t].ina = .Some(b) } }
         let _ = try g.knots.remove(k)
         for t in 0..g.ties.len() { if g.ties[t].a > k { g.ties[t].a -= 1 }; if g.ties[t].b > k { g.ties[t].b -= 1 } }
