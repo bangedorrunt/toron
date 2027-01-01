@@ -1,0 +1,141 @@
+/// Laws over made-up answers: what is copied reads again as what was shown.
+namespace app
+
+/// What a reader sees of it: the words, with a line for each break and block, and what is marked as code or a link.
+priv fn seen_as(all: Vec<Node>) -> str {
+    let s = ""
+    for n in all {
+        match n {
+            .Text(t) => if t.trim() != "" || all.any({ x => x is .El(e) && (e.tag == "a" || e.tag == "br") }) { s.push(t) } else if !t.contains("\n") { s.push(t) }
+            .El(e) => {
+                if e.tag == "button" || e.tag == "svg" { continue }
+                if e.tag == "br" { s.push("\n") } else if e.tag == "code" || e.tag == "em" || e.tag == "strong" || e.tag == "del" || e.tag == "li" || e.tag == "td" { s.push("<${e.tag}>${seen_as(e.kids)}</>") } else { s.push(seen_as(e.kids)) }
+            }
+        }
+    }
+    s
+}
+priv fn escaped_for(s: str) -> str { s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") }
+/// A line of words with signs among them, as somebody might write one.
+priv fn tricky(mut r: std.rand.Rng) -> str {
+    let bits = ["a", "b", "word", "é", " ", " ", " ", "*", "**", "_", "__", "`", "[", "]", "(", ")", "<", ">", "&", "amp;", "#", "##", ";", "\\", "\\\\", "~~", "|", "-", "--", "---", "+", "=", "===", ".", "1", "12.", "3)", ":", "/", "!", "?", "[x]", "](", "|--|", ":-", "-:", "<!", "</", "&#39;", "me@x.org", "@", " https://x.org ", "x.org/a_b"]
+    let s = ""
+    for _ in 0..1 + r.below(9) { s.push(bits[r.below(bits.len())]) }
+    s.trim()
+}
+
+priv fn flat(s: str) -> str { std.text.join(std.text.split_whitespace(s), " ") }
+/// `html` written as Markdown and read again shows the same.
+priv fn again(html: str) -> str {
+    let md = written_as(html)
+    let back = html_of(md)
+    let (was, now) = (flat(seen_as(nodes_of(html))), flat(seen_as(nodes_of(back))))
+    let at: u64 = 0
+    while at < was.len() && at < now.len() && was.byte(at) == now.byte(at) { at += 1 }
+    while at > 0 && (!was.is_char_boundary(at) || !now.is_char_boundary(at)) { at -= 1 }
+    if was == now { "" } else { "DIFF now=${now[at..std.num.min(now.len(), at + 60)]} was=${was[at..std.num.min(was.len(), at + 60)]} md=$md" }
+}
+
+test "lines of any signs are read again as the same words" {
+    let r = std.rand.seeded(21)
+    let n: u64 = 0
+    while n < 1500 {
+        let lines = [tricky(mut r) for _ in 0..1 + r.below(3)]
+        // `\[` and `\]` are the signs of mathematics here.
+        if lines.any({ l => l == "" }) || lines.any({ l => l.contains("[") }) && lines.any({ l => l.contains("\\]") }) { continue }
+        n += 1
+        assert again("<p>${std.text.join([escaped_for(l) for l in lines], "<br>\n")}</p>\n") == ""
+    }
+}
+
+test "words with marks round them and in lists, heads and quotes are read again the same" {
+    let r = std.rand.seeded(22)
+    let n: u64 = 0
+    while n < 600 {
+        let (a, b) = (tricky(mut r), tricky(mut r))
+        if a == "" || b == "" { continue }
+        n += 1
+        let (x, y) = (escaped_for(a), escaped_for(b))
+        let tag = ["em", "strong", "del"][r.below(3)].clone()
+        assert again(match r.below(6) {
+            0 => "<p>one <$tag>two<br>\nthree</$tag> four</p>\n<p>$x</p>\n",
+            1 => "<h${1 + r.below(6)}>$x</h1>\n<p>$y</p>\n",
+            2 => "<ul>\n<li>$x</li>\n<li>$y</li>\n</ul>\n",
+            3 => "<blockquote>\n<p>$x</p>\n<p>$y</p>\n</blockquote>\n",
+            4 => "<ol start=\"${r.below(20)}\">\n<li>$x</li>\n<li>$y</li>\n</ol>\n",
+            _ => "<p>$x</p>\n<p>$y</p>\n",
+        }) == ""
+    }
+}
+
+test "code is read again as it was, in a line and in a table" {
+    let r = std.rand.seeded(23)
+    let bits = ["a", "b", "\\", "\\\\", "|", "`", "``", " ", "*", "<", "&", "x"]
+    let n: u64 = 0
+    while n < 600 {
+        let code = ""
+        for _ in 0..1 + r.below(7) { code.push(bits[r.below(bits.len())]) }
+        if code.trim() == "" { continue }
+        n += 1
+        let c = "<code>${escaped_for(code)}</code>"
+        let html = if n % 2 == 0 { "<p>see $c here</p>\n" } else { "<table>\n<thead>\n<tr>\n<th>h</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>$c</td>\n</tr>\n</tbody>\n</table>\n" }
+        // A stroke after a slash cannot stand in code in a table: the words are the same, in two pieces of code.
+        if n % 2 == 1 && code.contains("\\|") { assert text_seen(html_of(written_as(html))) == text_seen(html) } else { assert again(html) == "" }
+    }
+}
+
+test "an address of a link stays one, and what follows it stays out of it" {
+    let r = std.rand.seeded(24)
+    let after = ["", " and", ".", ". Then", ".org", "_x", "-y", "9", ")", ",", "/", "/x", "?q", "!", "<br>\nnext"]
+    let before = ["", "see ", "a", "("]
+    for _ in 0..400 {
+        let to = ["https://x.org", "https://x.org/", "https://x.org/a_b", "https://X.org/q?a=1&b=2", "mailto:me@x.org", "mailto:a.b+c@mail.x.org", "#part"][r.below(7)].clone()
+        let shown = if to.starts_with("mailto:") { to[7..].clone() } else { to.clone() }
+        let html = "<p>${before[r.below(before.len())]}<a href=\"${escaped_for(to)}\">${escaped_for(shown)}</a>${after[r.below(after.len())]}</p>\n"
+        let md = written_as(html)
+        let found = links_in(nodes_of(html_of(md)))
+        assert "$html\n$md\n${found}" == "$html\n$md\n${links_in(nodes_of(html))}"
+    }
+}
+priv fn links_in(all: Vec<Node>) -> Vec<str> {
+    let out: Vec<str> = []
+    for n in all {
+        if n is .El(e) {
+            if e.tag == "a" { let to = e.attr("href") ?? ""; out.push("${to.replace("%28", "(").replace("%29", ")").replace("X.org", "x.org")} ${seen_as(e.kids)}") } else { for x in links_in(e.kids) { out.push(x.clone()) } }
+        }
+    }
+    out
+}
+
+test "a place on a drive is copied as Windows writes it, and what only looks like one reads as shown" {
+    let r = std.rand.seeded(25)
+    let bits = ["work", "file", "_a", "*x", ".txt", "a9"]
+    let leads = ["", "see ", "(", "é "]
+    for _ in 0..300 {
+        let path = "${["C", "d", "Z"][r.below(3)]}:${["\\", "/"][r.below(2)]}w"
+        for _ in 0..r.below(6) { path.push("\\${bits[r.below(bits.len())]}") }
+        let line = "${leads[r.below(4)]}$path"
+        assert written_as("<p>${escaped_for(line)}</p>\n") == line
+        // A drive is one letter that no other stands before.
+        assert again("<p>${escaped_for("${["ab", "a_", "9x"][r.below(3)]}:\\_y_ and *z*")}</p>\n") == ""
+    }
+}
+priv fn text_seen(html: str) -> str { flat(seen_as(nodes_of(html)).replace("<code>", "").replace("<td>", "").replace("</>", "")) }
+
+test "a line broken in a cell stays within its marks, and one behind a slash is no break" {
+    for tag in ["em", "strong", "del"] {
+        for (words, copied) in [("a<br>", "@a@<br>"), ("a<br><br> ", "@a@<br><br>"), ("<br>a", "<br>@a@"), ("a<br>b", "@a<br>b@"), ("a\\&lt;br&gt;", "@a\\\\\\<br>@"), ("a\\<br>", "@a\\\\@<br>")] {
+            let mark = if tag == "em" { "*" } else if tag == "strong" { "**" } else { "~~" }
+            let html = "<table>\n<thead>\n<tr>\n<th>h</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td><$tag>$words</$tag></td>\n</tr>\n</tbody>\n</table>\n"
+            assert written_as(html) == "| h |\n| --- |\n| ${copied.replace("@", mark)} |"
+        }
+    }
+}
+
+test "an address copies as itself unless what follows would become part of it" {
+    for (to, after, bare) in [("me@x.org", "", true), ("me@x.org", ".", true), ("me@x.org", ". And", true), ("me@x.org", "..", true), ("me@x.org", ".a", false), ("me@x.org", "a", false), ("me@x.org", "-", false), ("https://x.org", ".", true), ("https://x.org", " and", true), ("https://x.org", "a", false), ("https://x.org", "/x", false)] {
+        let href = if to.contains("@") { "mailto:$to" } else { to.clone() }
+        let shown = written_as("<p><a href=\"$href\">$to</a>$after</p>\n")
+        assert "$to $after ${shown == "$to$after"}" == "$to $after $bare"
+    }
+}
