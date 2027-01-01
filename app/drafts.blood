@@ -1,0 +1,83 @@
+/// Your drafts on all your screens: when this page says one, and what it does with what it hears. The rule is
+/// `core`'s; only the hub that the page came from has them.
+namespace app
+
+/// So long after the last key nobody is typing any more.
+const PAUSE: i64 = 1500
+
+fn Model.typing(m: Model, to: To) -> bool { if m.typed is .Some((at, when)) && at == to { m.now - when < PAUSE } else { false } }
+fn Model.sentence(m: Model, to: To) -> core.Sentence { core.Sentence { text: m.draft(to), files: m.files_to(to) } }
+fn Model.mind_at(mut m: Model, to: str) -> u64 {
+    for i in 0..m.kept.minds.len() { if m.kept.minds[i].to == to { return i } }
+    m.kept.minds.push(core.Mind { to: to.clone() })
+    m.kept.minds.len() - 1
+}
+
+/// A word about the draft for `to`, which goes when it can.
+fn Model.says_draft(mut m: Model, to: To, move w: core.Word) {
+    let (i, screen) = (m.mind_at(std.json.encode(to)), m.kept.screen.clone())
+    m.kept.minds[i].says(screen, w, m.now)
+}
+
+/// What is in the field for `to` was sent: it is gone on the other screens too.
+fn Model.sends_off(mut m: Model, to: To) {
+    if m.kept.screen == "" { return }
+    m.typed = .None
+    let gone = m.sentence(to)
+    m.says_draft(to, core.Word { to: "", gone: .Some(gone) })
+}
+
+/// Takes the one that is put by, and what is in the field is put by instead; or lets it go.
+fn Model.settles_other(mut m: Model, to: To, i: u64, take: bool) {
+    let mind = m.mind_at(std.json.encode(to))
+    if i >= m.kept.minds[mind].others.len() { return }
+    let x = m.kept.minds[mind].others[i].words.clone()
+    m.typed = .None
+    let w = core.Word { to: "", words: m.sentence(to) }
+    m.says_draft(to, if take { core.Word { take: .Some(x.clone()), ..w } } else { core.Word { drop: .Some(x.clone()), ..w } })
+    m.drafts_go()
+}
+
+/// Settles what was heard with the fields, says what is new in them and sends what waits.
+fn Model.drafts_go(mut m: Model) {
+    if m.kept.screen == "" { return }
+    m.drafts_hear()
+    let all: Vec<str> = [std.json.encode(d.to) for d in m.kept.drafts]
+    for x in m.kept.minds { if !all.contains(x.to) { all.push(x.to.clone()) } }
+    for key in all {
+        let to = std.json.decode<To>(key) ?? continue
+        let words = m.sentence(to)
+        // A key goes to no other screen.
+        if m.typing(to) || secret_in(words.text) is .Some(_) { continue }
+        let i = m.mind_at(key)
+        if m.kept.minds[i].dirty(words) { m.says_draft(to, core.Word { to: "", words }) }
+        let w = m.kept.minds[i].next() ?? continue
+        if !m.asked.any({ x => x.1 is .Drafted(k) && k == key }) { m.send("draft", .Some(std.json.encode(w)), .Drafted(key.clone())) }
+    }
+}
+
+/// What the hub has, settled with each field.
+fn Model.drafts_hear(mut m: Model) {
+    if m.kept.screen == "" || m.hubs[0].old { return }
+    let .Some(s) = m.hubs[0].state.clone() else { return }
+    let screen = m.kept.screen.clone()
+    for h in s.drafts {
+        let to = std.json.decode<To>(h.to) ?? continue
+        let i = m.mind_at(h.to)
+        let held = m.sentence(to)
+        let was = held.clone()
+        m.kept.minds[i].hears(screen, h, mut held, m.typing(to))
+        if held != was { m.writes(to, held.text, held.files) }
+    }
+}
+
+/// The answer to a word: the draft as the hub has it now.
+fn Model.drafted(mut m: Model, text: str) {
+    let h = std.json.decode<core.Held>(text) ?? return
+    let .Some(s) = m.hubs[0].state.clone() else { return }
+    for x in s.drafts { if x.to == h.to && x.v > h.v { return } }
+    s.drafts.retain({ x => x.to != h.to })
+    s.drafts.push(h)
+    m.hubs[0].holds(s)
+    m.drafts_go()
+}

@@ -30,6 +30,15 @@ pub fn made_by(handle: u64, build: [u8]) -> bool {
     true
 }
 
+/// What this screen is to your other screens, when this browser did not keep one: `id` is made up by the page.
+@export("page_screen")
+pub fn screen(handle: u64, id: [u8]) -> bool {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return false }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    if p.model.kept.screen == "" { p.model.kept.screen = std.text.from_utf8_lossy(id) }
+    true
+}
+
 /// All that is known here, for `recall` when the page is opened again.
 @export("page_saved")
 pub fn saved(handle: u64) -> u32 { says(handle, { p => p.model.saved() }) }

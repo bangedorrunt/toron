@@ -1,0 +1,103 @@
+/// A half-written sentence on several screens of yours: what the app does with a word about it, and what a screen does
+/// with what it hears. No clock decides who is right: each draft has a count, and a screen says from which count it
+/// wrote. Where two wrote, both stay: what came first stands in the box, the other is put by.
+namespace core
+
+@derive(std.Json, Eq)
+pub struct Sentence { pub text: str = "", pub files: Vec<str> = [] }
+fn Sentence.blank(s: Sentence) -> bool { s.text.trim() == "" && s.files.is_empty() }
+/// Whether nothing of `s` is missing from `o`: the same, or `o` went on from it.
+fn Sentence.within(s: Sentence, o: Sentence) -> bool { o.text.starts_with(s.text) && s.files.all({ f => o.files.contains(f.clone()) }) }
+
+/// One that is put by, and the device and screen it was written on.
+@derive(std.Json, Eq)
+pub struct Other { pub words: Sentence, pub from: str = "", pub screen: str = "" }
+
+/// How far the words of one screen have been heard.
+@derive(std.Json, Eq)
+pub struct Ear { pub screen: str, pub seq: u64 }
+
+/// A draft as the app has it. `n` counts what stood in the box, `v` every change.
+@derive(std.Json, Eq)
+pub struct Held { pub to: str, pub n: u64 = 0, pub v: u64 = 0, pub words: Sentence = Sentence {}, pub from: str = "", pub others: Vec<Other> = [], pub heard: Vec<Ear> = [] }
+
+/// What a screen says: "from count `n` to these words". Its words count up with `seq`, so one that comes twice or late
+/// is taken once. `gone` is what was sent, `take` the one to stand in the box instead, `drop` the one to let go.
+@derive(std.Json, Eq)
+pub struct Word { pub to: str, pub screen: str = "", pub seq: u64 = 0, pub n: u64 = 0, pub words: Sentence = Sentence {}, pub gone: Option<Sentence> = .None, pub take: Option<Sentence> = .None, pub drop: Option<Sentence> = .None }
+
+/// Where you went last: on which screen, and the thread if it was one.
+@derive(std.Json, Eq)
+pub struct Last { pub screen: str, pub from: str = "", pub at: str = "" }
+
+fn Held.seq_of(h: Held, screen: str) -> u64 { for e in h.heard { if e.screen == screen { return e.seq } }; 0 }
+
+/// Takes a word of the screen `w.screen` on the device `from`.
+pub fn Held.takes(mut h: Held, w: Word, from: str) {
+    if w.seq <= h.seq_of(w.screen) { return }
+    h.heard.retain({ e => e.screen != w.screen })
+    h.heard.push(Ear { screen: w.screen.clone(), seq: w.seq })
+    if w.gone is .Some(sent) {
+        // Sent is gone everywhere, unless another screen went on writing since.
+        if w.n == h.n || h.words.within(sent) { h.words = Sentence {}; h.n += 1 }
+        h.others.retain({ o => !o.words.within(sent) })
+    } else if w.words != h.words {
+        if w.n == h.n || h.words.within(w.words) {
+            h.words = w.words.clone(); h.from = from.clone(); h.n += 1
+        } else if !w.words.within(h.words) {
+            // What this screen put by before and went on with is one sentence.
+            h.others.retain({ o => !(o.screen == w.screen && o.words.within(w.words)) })
+            if !w.words.blank() && !h.others.any({ o => w.words.within(o.words) }) { h.others.push(Other { words: w.words.clone(), from: from.clone(), screen: w.screen.clone() }) }
+        }
+    }
+    if w.drop is .Some(x) { h.others.retain({ o => o.words != x }) }
+    if w.take is .Some(x) && h.others.any({ o => o.words == x }) {
+        h.others.retain({ o => o.words != x })
+        if !h.words.blank() { h.others.push(Other { words: h.words.clone(), from: h.from.clone() }) }
+        h.words = x.clone(); h.n += 1
+    }
+    h.others.retain({ o => !o.words.within(h.words) })
+    h.v += 1
+}
+
+/// What one screen knows of a draft: its box was written from `was`, at count `n`. `out` are its words that were not
+/// heard yet, the first of which is on its way.
+@derive(std.Json, Eq)
+pub struct Mind { pub to: str, pub n: u64 = 0, pub v: u64 = 0, pub was: Sentence = Sentence {}, pub others: Vec<Other> = [], pub out: Vec<Word> = [], pub seq: u64 = 0 }
+
+/// Queues a word. One that only says what the box holds takes the place of one of that kind that has not left yet.
+pub fn Mind.says(mut m: Mind, screen: str, move w: Word, now: i64) {
+    // Also above what the app heard of a screen that forgot: its count starts at the time it is.
+    m.seq = std.num.max(m.seq + 1, now.to_u64())
+    w.to = m.to.clone(); w.screen = screen.clone(); w.seq = m.seq
+    let plain = w.gone is .None && w.take is .None && w.drop is .None
+    if plain && m.out.len() > 1 { let l = m.out[m.out.len() - 1].clone(); if l.gone is .None && l.take is .None && l.drop is .None { let _ = try m.out.pop() } }
+    m.out.push(w)
+}
+
+/// The box holds something that no word says yet.
+pub fn Mind.dirty(m: Mind, held: Sentence) -> bool { if m.out.is_empty() { held != m.was } else { held != m.out[m.out.len() - 1].words } }
+
+/// What is on its way now, from the count that is known by now.
+pub fn Mind.next(m: Mind) -> Option<Word> {
+    if m.out.is_empty() { return .None }
+    .Some(Word { n: m.n, ..m.out[0].clone() })
+}
+
+/// Settles what the app has with what stands in the box. While somebody types there, nothing of the box or around it
+/// changes.
+pub fn Mind.hears(mut m: Mind, screen: str, h: Held, mut held: Sentence, typing: bool) {
+    let seen = h.seq_of(screen)
+    while !m.out.is_empty() && m.out[0].seq <= seen {
+        let w = m.out.remove(0) ?? break
+        // Where the app took it, the next one goes on from there. Where it put it by, the count stays behind.
+        if h.words == w.words { m.n = h.n }
+        m.was = w.words.clone()
+    }
+    if h.v < m.v || !m.out.is_empty() { return }
+    if held == h.words { m.n = h.n; m.was = h.words.clone() }
+    if typing { return }
+    if held == m.was { held = h.words.clone(); m.was = h.words.clone(); m.n = h.n }
+    m.others = h.others.clone()
+    m.v = h.v
+}
