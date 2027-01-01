@@ -1,12 +1,10 @@
 // ---- dev only: joined into the served app.js by tools/dev.sh, never part of web/ -----------------
-// Everything the DOM holds that the model does not: scroll places, open details, focus and caret.
 const swap_path = (r, node) => { const out = []; for (let n = node; n && n?.parentNode && n !== r; n = n.parentNode) { if (n.whole) out.length = 0; out.unshift([...n.parentNode.childNodes].indexOf(n)) }; return out }
 const swap_at = (r, at) => (at ?? []).reduce((n, i) => n?.childNodes?.[i], r)
 const swap_fields = r => [...r.querySelectorAll('textarea, input')]
 const swap_nth = (all, n) => all.slice(0, all.indexOf(n)).filter(x => x.getAttribute('aria-label') === n.getAttribute('aria-label')).length
-const swap_places = () => { const all = swap_fields(root), here = document.activeElement
-  return { holds: [...root.querySelectorAll('*')].filter(n => n.scrollTop || n.scrollLeft || n.tagName === 'DETAILS' && n.open).map(n => [swap_path(root, n), n.scrollTop, n.scrollLeft, n.open]),
-    focus: root.contains(here) && here?.matches?.('textarea, input') ? { label: here.getAttribute('aria-label'), nth: swap_nth(all, here), start: here.selectionStart, end: here.selectionEnd, dir: here.selectionDirection ?? 'none' } : null, words: all.map(n => [n.getAttribute('aria-label'), swap_nth(all, n), n.value ?? '']) }
+const swap_places = () => { const all = swap_fields(root), here = document.activeElement; return { holds: [...root.querySelectorAll('*')].filter(n => n.scrollTop || n.scrollLeft || n.tagName === 'DETAILS' && n.open).map(n => [swap_path(root, n), n.scrollTop, n.scrollLeft, n.open]),
+    focus: root.contains(here) && here?.matches?.('textarea, input') ? { label: here.getAttribute('aria-label'), nth: swap_nth(all, here), start: here.selectionStart, end: here.selectionEnd, dir: here.selectionDirection ?? 'none' } : null, words: all.map(n => [n.getAttribute('aria-label'), swap_nth(all, n), n.value ?? '']), chat: root.querySelector('.chat')?.scrollTop ?? 0 }
 }
 const swap_give = (state, into) => {
   for (const [at, top, left, open] of state.holds) { const n = swap_at(into, at); if (n) { n.scrollTop = top; n.scrollLeft = left; if (open) n.open = true } }
@@ -22,8 +20,7 @@ const swap_record = (p, r) => { const event = p.event, draw = p.draw
   p.draw = (...a) => { const got = draw(...a); if (swap_sent || !swap_overlay(r)) swap_tail.length = 0; swap_sent = false; return got }
   p.event = (name, target, value = '', caret = 0) => {
     const took = event(name, target, value, caret)
-    if (swap_sent) { swap_tail.length = 0; swap_sent = false; return took }
-    if (took) { if (name === 'open' && !target) swap_place = value; swap_tail.push([name, target ? swap_path(r, target) : null, value, caret]); if (swap_tail.length > 8) swap_tail.shift() }
+    if (swap_sent) { swap_tail.length = 0; swap_sent = false } else if (took) { if (name === 'open' && !target) swap_place = value; swap_tail.push([name, target ? swap_path(r, target) : null, value, caret]); if (swap_tail.length > 8) swap_tail.shift() }
     return took
   }
 }
@@ -35,22 +32,26 @@ async function swap(bytes) {
     next.kept(localStorage.getItem('toron') ?? JSON.stringify(Object.keys(localStorage).filter(k => k.startsWith('toron ')).map(k => ({ name: k.slice(6), value: localStorage[k] })))); next.made(build)
     if (!/^(localhost|127(\.\d+){3}|\[::1\]|.+\.localhost)$/.test(location.hostname)) next.from(location.hostname.replace(/^\[|\]$/g, ''))
     if (!next.recall(old.saved())) throw new Error('it refused the old state')
+    for (const k of ['feed', 'hear', 'polled', 'beside', 'kept', 'event', 'draw', 'reply', 'known', 'written', 'table', 'called', 'writes']) old[k] = () => false
+    old.saved = () => ''; old.spot = () => ''; old.polls = () => []; old.call = () => null; old.close()
+    for (const k of ['heard', 'up', 'keep', 'copy', 'needs', 'ended', 'streams']) next[k] = old[k]
+    root.remove(); app = next
+    moves(into, app); says(into, app); reads(into, app, move); writes(into, app, says_so); likes(into, app, says_so); listen(into, app)
+    // touch.js's app.back door: a new .chat takes the saved place once, so following stays let go.
+    const back = app.back, top = state.chat; let once = true
+    app.back = now => { if (once && now.className?.includes('chat')) { once = false; now.scrollTop = top; return true }; return back?.(now) ?? false }
     swap_silent = true; next.draw(); if (swap_place && root.querySelector('.page')) next.event('open', null, swap_place)
     if (swap_tail.length && swap_overlay(root)) for (const [name, at, value, caret] of swap_tail) {
       next.draw()
       const hit = swap_at(into, at); if ((name === 'input' || name === 'change') && hit && hit.value !== value) hit.value = value
       next.event(name, hit, value, caret)
     }
-    next.draw(); swap_silent = false
+    next.draw(); swap_put(state, into, next); next.draw(); swap_silent = false; swap_give(state, into)
+    swap_sent = false; swap_record(app, into); swap_busy = false; return
   } catch (why) {
-    swap_silent = false; into.remove(); next?.close?.(); tell(`The new build did not take: ${why?.message ?? why}`); setTimeout(() => tell(''), 6000); swap_busy = false; return
+    swap_silent = false; into.remove(); next?.close?.(); tell(`The new build did not take: ${why?.message ?? why}`); setTimeout(() => tell(''), 6000)
+    swap_busy = false
   }
-  for (const k of ['feed', 'hear', 'polled', 'beside', 'kept', 'event', 'draw', 'reply', 'known', 'written', 'table', 'called', 'writes']) old[k] = () => false
-  old.saved = () => ''; old.spot = () => ''; old.polls = () => []; old.call = () => null; old.close()
-  for (const k of ['heard', 'up', 'keep', 'copy', 'needs', 'ended', 'streams']) next[k] = old[k]
-  root.remove(); app = next
-  moves(into, app); says(into, app); reads(into, app, move); writes(into, app, says_so); likes(into, app, says_so); listen(into, app)
-  swap_silent = true; swap_put(state, into, next); next.draw(); swap_silent = false; swap_give(state, into); swap_sent = false; swap_record(app, into); swap_busy = false
 }
 const swap_watch = () => {
   swap_record(app, root); globalThis.toronSwap = swap // dev only: the browser test swaps without rebuilding
@@ -59,8 +60,7 @@ const swap_watch = () => {
     if (!stamp) return; const [w, j, c] = stamp.split(' ')
     if (w && w !== swap_wasm && swap_wasm !== null) await swap(await (await fetch('app.wasm', { cache: 'no-store' })).arrayBuffer())
     if (j && j !== swap_js && swap_js !== null) location.reload()
-    if (c && c !== swap_css && swap_css !== null) document.querySelector('link[href*="app.css"]')?.setAttribute('href', `app.css?${c}`)
-    swap_wasm = w; swap_js = j; swap_css = c
+    if (c && c !== swap_css && swap_css !== null) document.querySelector('link[href*="app.css"]')?.setAttribute('href', `app.css?${c}`); swap_wasm = w; swap_js = j; swap_css = c
   }, 600)
 }
 if (typeof document !== 'undefined' && app) swap_watch()

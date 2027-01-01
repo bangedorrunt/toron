@@ -282,6 +282,23 @@ test('only the short tail is played, and acts sent to toron are never sent twice
 })
 
 
+test('the new page is given the saved chat place once through app.back', async () => {
+  setup(); stubs()
+  const root = node(), body = document.body
+  body.append(root)
+  const first = await played(root), seam = node(); seam.className = 'off-line'; body.append(seam)
+  const chat = Object.assign(node(), { className: 'chat scroll', scrollTop: 40 })
+  root.append(chat)
+  const query = root.querySelector
+  root.querySelector = sel => sel === '.chat' ? chat : query(sel)
+  setLive(first, root)
+  await swap(wasm)
+  const now = Object.assign(node(), { className: 'chat scroll', scrollTop: 0 })
+  assert.equal(getLive().back(now), true, 'the place is restored once')
+  assert.equal(now.scrollTop, 40)
+  assert.equal(getLive().back(now), false, 'then it hands over to the page own back')
+})
+
 test('two scrollable boxes of one class and label keep their own scroll places', () => {
   setup()
   const old = node(), into = node()
