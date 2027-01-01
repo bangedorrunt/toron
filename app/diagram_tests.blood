@@ -183,3 +183,10 @@ test "a sequence frame stays wide enough for its actors and notes" {
     let near = edges.fold(1_000_000i64, { a, b => if b < a { b } else { a } })
     assert !edges.is_empty() && near >= far - 100
 }
+
+test "a cross or a ring at the end of a line is its head, also with the name right behind it" {
+    for (close, apart) in [("A--xB", "A --x B"), ("A--oB", "A --o B"), ("A==xB", "A ==x B"), ("A-.-oB", "A -.-o B"), ("A-- no --xB", "A -- no --x B")] {
+        let drawn = diagram("graph LR\n  $close")
+        assert "$close ${drawn is .Some(_) && drawn == diagram("graph LR\n  $apart")}" == "$close true"
+    }
+}
