@@ -70,6 +70,10 @@ fn Model.said_rows(m: Model, r: Room, t: Vec<u64>) -> Vec<Node> {
         let shown = m.open.any({ k => k == key })
         bits.push(Bit { at: END, node: el("div", "queue-more", [btn(if shown { "Show fewer" } else { "Show all $queued queued" }, "sm ghost", .Fold(key))]).with("aria-expanded", if shown { "true" } else { "false" }).keyed("queue${t[0]}") })
     }
+    // A memory being shortened says so once, in the threads that the agent works on.
+    if r.seats_of(t).any({ x => m.out.any({ o => o.path == "${r.base()}/mind/$x/less" }) }) {
+        bits.push(Bit { at: END, node: el("div", "who msg", [icon("brain"), words("span", "", "Compacting...")]).with("role", "status").with("aria-live", "polite").keyed("compacting") })
+    }
     // One pass over the streams puts each compaction divider in its own turn.
     for s in m.streams {
         if s.room != r.who { continue }
@@ -207,10 +211,6 @@ priv fn turn(m: Model, r: Room, t: Vec<u64>, a: u64, mut out: Vec<Bit>) {
     let from = r.times.raised[a]
     let to = r.times.ended[a]
     let open = w.open(a)
-    // A memory being shortened says so while it is asked for.
-    if m.out.any({ o => o.path.contains("/mind/") && o.path.ends_with("/less") }) {
-        out.push(Bit { at: END, node: el("div", "who msg", [icon("brain"), words("span", "", "Compacting...")]).with("role", "status").with("aria-live", "polite").keyed("compacting$a") })
-    }
     let name = r.name_of(w.asks[a].to)
     // A run says what it is by its steps; what one of them asked of you is a question.
     if r.job([a]) is .Some(j) { out.push(Bit { at: from, node: run_card(m, r, j).keyed("q$a") }); return }

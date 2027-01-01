@@ -993,3 +993,17 @@ test "a stream entry of another kind is not drawn as a compaction divider" {
     let times = read_all(view(m))
     assert (times.len() - times.replace(word, "").len()) / word.len() == 1 && !times.contains("0 -> 0 tokens")
 }
+
+test "Compacting... stands once, and only for an agent of the thread you read" {
+    let m = started("Do it")?
+    let _ = m.wakes(1)
+    m.on(.Go(ASKED))
+    m.on(.Draft { to: .Thread { room: "1", ask: 0 }, text: "And then this" })
+    m.out = []
+    m.on(.Other(.Thread { room: "1", ask: 0 }))
+    m.sent(5000)?
+    m.on(.Mind { room: "1", seat: 2, how: "less" })
+    assert !m.says("Compacting...")
+    m.on(.Mind { room: "1", seat: 1, how: "less" })
+    assert read_all(view(m)).split("Compacting...").len() == 2
+}
