@@ -134,3 +134,13 @@ test "worlds where a project moves between machines" { provide { std.sys.Host } 
 test "a mistake in how a project moves is seen" {
     for m in [Travel { machines: 2, work: 1, moves: 2, hasty: true }, Travel { machines: 2, work: 1, moves: 2, forgets: true }, Travel { machines: 2, work: 1, moves: 2, keeps: true }] { assert walk_moves(m) is .Violated { .. } }
 }
+
+test "of two words on where a project lives the later one counts, and a machine that said where it goes keeps to that" {
+    for (a, b, over) in [((0u64, 1u64), (0u64, 0u64), true), ((0, 0), (0, 0), false), ((0, 0), (0, 1), false), ((1, 0), (0, 9), true), ((0, 9), (1, 0), false), ((1, 2), (1, 1), true), ((2, 1), (1, 5), true)] {
+        let (x, y) = (Term { taken: a.0, moves: a.1 }, Term { taken: b.0, moves: b.1 })
+        assert x.over(y) == over && y.under(x) == over
+    }
+    let h = Home {}
+    assert h.leave("mikasa") && h.term.moves == 1
+    assert h.leave("mikasa") && !h.leave("attic") && h.gone == .Some("mikasa") && h.term.moves == 1
+}

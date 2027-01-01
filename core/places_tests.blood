@@ -1,0 +1,9 @@
+namespace core
+
+test "an account is one short word of letters, digits, dashes and low lines, named once" {
+    let long = "a".repeat(40)
+    for good in ["work", "a", "z", "A", "Z", "0", "9", "x-y_z", long.clone()] { assert accounts_in("$good: K=v") == [good.clone()] }
+    for bad in ["", "two words", "`", "{", "@", "[", "/", ";", "^", ".", "\u{e9}", "${long}a"] { assert "$bad ${accounts_in("$bad: K=v")}" == "$bad []" }
+    assert accounts_in("work: A=1\nhome: B=2\nwork: C=3\nno colon here") == ["work", "home"]
+    assert account_in("work: A=1\nhome: B=2\nwork: C=3", "work") == "A=1\nC=3"
+}

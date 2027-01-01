@@ -1,0 +1,37 @@
+namespace core
+
+priv fn with(r: Routine) -> World { let w = World.new(); w.routines.push(r.clone()); w }
+
+test "a routine is ripe from the moment it is due, while it is there and on" {
+    let r = Routine { name: "Look", words: "Look", when: "0 9 * * *", on: true, next: 1000 }
+    assert with(r.clone()).ripe(0, 1000) && with(r.clone()).ripe(0, 1001) && !with(r.clone()).ripe(0, 999)
+    for idle in [Routine { on: false, ..r.clone() }, Routine { gone: true, ..r.clone() }, Routine { next: 0, ..r.clone() }] { assert !with(idle).ripe(0, 5000) }
+}
+
+test "a time is late only when more than two minutes have gone by since it" {
+    let nine: i64 = 9 * 3_600_000
+    let w = with(Routine { name: "Look", words: "Look", when: "0 9 * * *", on: true, next: nine })
+    for (after, late) in [(0i64, false), (119_999, false), (120_000, false), (120_001, true)] {
+        let .Some(.Routine(.Due { late: said, .. })) = w.strikes(0, nine + after, flow.Zone.utc(), .None) else { std.test.fail_msg("nothing is said"); return }
+        assert "$after ${said}" == "$after ${late}"
+    }
+}
+
+test "a routine is set only with what can be: a workflow that is there, not too many a day, and a time just when it has times" {
+    let w = World.new()
+    assert w.step(.Lead { seat: .None, post: Post { name: "ada", model: "a:big" } }) is .None
+    let set = Routine { name: "Look", words: "Look", when: "0 9 * * *", to: 1, on: true, next: 5 }
+    for (r, good) in [(set.clone(), true), (Routine { recipe: .Some(0), ..set.clone() }, false), (Routine { next: 0, ..set.clone() }, false), (Routine { next: -1, ..set.clone() }, false), (Routine { when: "", ..set.clone() }, false), (Routine { when: "", next: 0, ..set.clone() }, true), (Routine { when: "on issue", next: 0, ..set.clone() }, true), (Routine { on: false, next: 0, ..set.clone() }, true)] {
+        let v = w.clone()
+        let took = v.step(.Routine(.Set { id: .None, set: r.clone(), post: .None })) is .None
+        assert "${r.when} ${r.next} ${took}" == "${r.when} ${r.next} ${good}"
+    }
+}
+
+test "a name is one short word, or three at most with where it comes from" {
+    for (name, good) in [("ada", true), ("a-b_9Z", true), ("", false), ("-ada", false), ("a b", false), ("a.b", false), ("abcdefghijklmnopqrstuvwx", true), ("abcdefghijklmnopqrstuvwxy", false), ("ada@lantern", true), ("ada@lantern@studio", true), ("ada@lantern@studio@x", false), ("ada@", false), ("ada@a b", false)] {
+        let v = World.new()
+        let took = v.step(.Join { name: name.clone(), role: if name.contains("@") { .Neighbour } else { .Crew }, model: "a:small" }) is .None
+        assert "$name $took" == "$name $good"
+    }
+}

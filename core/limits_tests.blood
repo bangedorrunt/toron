@@ -72,3 +72,13 @@ test "a harness is asked at most once at a time, no faster than every five minut
     let other = book_put(mut next, SubLimits.read("{\"status\":\"ok\",\"windows\":[{\"name\":\"Go session\",\"used\":10}]}", "opencode", LIMITS_EVERY_MS))
     assert !book_due(other, "claude", 2 * LIMITS_EVERY_MS - 1) && !book_due(other, "opencode", 2 * LIMITS_EVERY_MS - 1)
 }
+
+test "a reading stands for a day to the millisecond, and the next one of the same account takes its place" {
+    let w = SubWindow { name: "Session", used: 10 }
+    assert window_holds(w, 1000 + LIMITS_STALE_MS, 1000) && !window_holds(w, 1001 + LIMITS_STALE_MS, 1000)
+    let b = LimitBook {}
+    b = book_put(mut b, SubLimits { harness: "claude", at: 1, windows: [] })
+    b = book_put(mut b, SubLimits { harness: "claude", account: "work", at: 2, windows: [] })
+    b = book_put(mut b, SubLimits { harness: "claude", at: 3, windows: [] })
+    assert b.by.len() == 2 && book_of(b, "claude").map({ move x => x.at }) == .Some(3) && book_of(b, "claude/work").map({ move x => x.at }) == .Some(2)
+}
