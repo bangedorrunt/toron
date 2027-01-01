@@ -327,3 +327,6 @@ pub fn Model.follows_dialog(mut m: Model, room: str) {
         _ => {}
     }
 }
+
+/// Whether a link with these words would be taken by whoever opens it.
+fn linkable(text: str) -> bool { letters_in(text.trim()) <= LINKED && seen_words(text).0 != "" }

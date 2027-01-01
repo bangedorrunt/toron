@@ -369,3 +369,13 @@ test "the Put by list opens by key at the newest, wherever it was left" {
     m.on(.Stash(TALK))
     assert m.menu is .Some(.Aside) && m.by == 0
 }
+
+test "no prompt link is offered for words that the link would not be taken with" {
+    let m = started("Say hello")?
+    for (words, offered) in [("Ship it", true), ("\u{200B}\u{200B}", false), ("x".repeat(9000), false)] {
+        m.on(.Draft { to: .New, text: words.clone() })
+        m.on(.Slash(.New))
+        assert m.says("Copy prompt link") == offered
+        m.on(.Find)
+    }
+}
