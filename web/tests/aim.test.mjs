@@ -5,16 +5,26 @@ import fs from 'node:fs'
 const src = fs.readFileSync(new URL('../touch.js', import.meta.url), 'utf8')
 
 function scene() {
-  let listeners = {}, globals = {}
+  let listeners = {}, globals = {}, above = 0, timers = new Map(), tid = 1, clock = 0
   const calls = []
   const chat = {
     _top: 880, clientHeight: 320, scrollHeight: 1200,
     get scrollTop() { return this._top },
     set scrollTop(v) { this._top = Math.min(Math.max(0, v), Math.max(0, this.scrollHeight - this.clientHeight)) },
     scrollTo(o) { calls.push(o); if (o.behavior !== 'smooth') this.scrollTop = o.top },
-    closest: () => null,
+    dataset: {},
+    closest: sel => sel.includes('.chat') || sel.includes('.gave') ? chat : null,
   }
-  const button = { closest: sel => sel.includes('button') ? button : null }
+  const in_chat = {
+    isConnected: true, classList: { add() {}, remove() {} },
+    closest: sel => sel.includes('button') ? in_chat : sel.includes('.chat') ? chat : null,
+    getBoundingClientRect: () => ({ top: 500 + above - (chat.scrollTop - 880) }),
+  }
+  const send = {
+    isConnected: true, classList: { add() {}, remove() {} },
+    closest: sel => sel.includes('button') ? send : null,
+    getBoundingClientRect: () => ({ top: 20 }),
+  }
   const root = {
     dataset: {}, style: {}, children: [],
     querySelector: sel => sel === '.chat' ? chat : null,
@@ -27,98 +37,130 @@ function scene() {
   globalThis.document = { documentElement: { dataset: {}, style: { setProperty() {} } }, body: { style: { setProperty() {} }, classList: { add() {}, remove() {} }, append() {} }, activeElement: null, addEventListener() {} }
   globalThis.matchMedia = () => ({ matches: false })
   globalThis.innerWidth = 1280; globalThis.innerHeight = 800
-  globalThis.setTimeout = () => 0
-  globalThis.clearTimeout = () => {}
+  globalThis.setTimeout = (fn, ms) => { const id = tid++; timers.set(id, { at: clock + ms, fn }); return id }
+  globalThis.clearTimeout = id => timers.delete(id)
   globalThis.getComputedStyle = () => ({ getPropertyValue: () => '' })
   globalThis.ResizeObserver = undefined
   globalThis.performance = { now: () => 10_000 }
   const app = {}
   eval(src.replace(/export /g, '') + '; moves')(root, app)
-  const send = type => { for (const fn of listeners[type] ?? []) fn({ target: button, pointerType: 'mouse' }) }
-  const fire = type => { for (const fn of listeners[type] ?? []) fn({ target: chat }) }
+  const move = (target, pointerType = 'mouse') => { for (const fn of listeners.pointermove ?? []) fn({ target, pointerType }) }
+  const down = (target, pointerType = 'touch') => { for (const fn of listeners.pointerdown ?? []) fn({ target, pointerType }) }
+  const send_ = (type, target = chat) => { for (const fn of listeners[type] ?? []) fn({ target }) }
   const global = type => { for (const fn of globals[type] ?? []) fn({}) }
   const frame = (change = () => {}) => { const after = app.before(); change(); app.drawn(); after() }
+  const end = () => chat.scrollHeight - chat.clientHeight
+  const grow = n => { chat.scrollHeight += n; above += n }
+  const grow_below = n => { chat.scrollHeight += n }
+  const advance = ms => { clock += ms; for (const [id, t] of [...timers]) if (t.at <= clock) { timers.delete(id); t.fn() } }
   const done = () => { for (const k in prev) globalThis[k] = prev[k] }
-  return { chat, button, send, fire, global, frame, calls, done }
+  return { chat, app, in_chat, send, move, down, fire: send_, global, frame, end, grow, grow_below, set_above: n => { above = n }, advance, calls, done }
 }
 
-test('a hand on a button at the end follows new words in the same frame, away from the end it does not', () => {
+test('a mouse on Send outside the thread does not stop following', () => {
   const s = scene()
   try {
     s.frame()
-    s.send('pointermove')
-    const end = () => s.chat.scrollHeight - s.chat.clientHeight
-    const rect = () => 500 + (end() - 880) - (s.chat.scrollTop - 880)
-    assert.equal(rect(), 500)
-    // Ten new lines, each drawn in its own frame with the pointer resting on the button.
+    globalThis.performance = { now: () => 20_000 }
+    s.move(s.send)
+    assert.equal(s.app.aim_before?.(), null, 'Send is not held')
+    s.frame(() => { s.grow(93) })
+    assert.ok(s.calls.some(c => c.behavior === 'smooth'), 'the line is followed')
+    s.frame(() => { s.grow(93) })
+    assert.ok(s.calls.some(c => c.behavior === 'smooth' && c.top === 1386), 'the next line is followed too')
+  } finally { s.done() }
+})
+
+test('a resting hand on a button at the end keeps it still over ten lines and several seconds', () => {
+  const s = scene()
+  try {
+    s.frame()
+    s.move(s.in_chat)
+    assert.equal(s.in_chat.getBoundingClientRect().top, 500)
     for (let i = 1; i <= 10; i++) {
-      s.frame(() => { s.chat.scrollHeight += 93 })
-      assert.equal(s.chat.scrollTop, end(), 'at the end, scrollTop keeps up in the same frame')
-      assert.equal(rect(), 500, 'the button stays under the hand')
-      assert.ok(!s.calls.some(c => c.behavior === 'smooth'), 'no smooth slide under the hand')
+      s.advance(500)
+      s.frame(() => { s.grow(93) })
+      assert.equal(s.in_chat.getBoundingClientRect().top, 500, 'the button stays under the hand')
+      assert.equal(s.chat.scrollTop, s.end(), 'scrollTop moved by just the line above it')
+      assert.ok(!s.calls.some(c => c.behavior === 'smooth'), 'no smooth follow under the hand')
     }
-    // Reading up: the thread is not at its end, so nothing is scrolled while aiming.
-    s.chat.scrollTop = 100
+    const before = s.chat.scrollTop, top = s.app.aim_before()
+    s.grow_below(93); s.app.aim_after(top)
+    assert.equal(s.chat.scrollTop, before, 'a line below gives nothing')
     s.global('pointerup')
-    s.send('pointermove')
-    const calls = s.calls.length
-    s.frame(() => { s.chat.scrollHeight += 93 })
-    assert.equal(s.chat.scrollTop, 100)
-    assert.equal(s.calls.length, calls, 'no scroll away from the end')
+    assert.ok(s.calls.some(c => c.behavior === 'smooth' && c.top === s.chat.scrollHeight), 'following resumes smoothly')
   } finally { s.done() }
 })
 
-test('a smooth follow already under way ends at its goal when the pointer comes onto a button', () => {
+test('a forgotten mouse on a step button in the middle is held one second, then followed', () => {
   const s = scene()
   try {
     s.frame()
     globalThis.performance = { now: () => 20_000 }
-    // A new line starts a smooth follow while no hand is on a button.
-    s.frame(() => { s.chat.scrollHeight += 93 })
-    assert.ok(s.calls.some(c => c.behavior === 'smooth' && c.top === 1293))
-    assert.equal(s.chat.scrollTop, 880, 'the smooth slide has not arrived yet')
-    // The hand comes onto the button: the slide ends at once, in this event.
-    s.send('pointermove')
-    assert.equal(s.chat.scrollTop, 973)
-    // Letting go allows smooth following again.
-    s.global('pointerup')
-    s.frame(() => { s.chat.scrollHeight += 93 })
-    assert.ok(s.calls.some(c => c.behavior === 'smooth' && c.top === 1386))
+    s.set_above(-680) // the button stands in the middle of the thread, which is at its end
+    s.move(s.in_chat)
+    const held_top = s.in_chat.getBoundingClientRect().top
+    assert.equal(s.app.aim_before?.(), held_top, 'the button in the middle is held')
+    // A line below the button leaves the end behind while following: the hold stays for one second.
+    s.frame(() => { s.grow_below(93) })
+    assert.equal(s.in_chat.getBoundingClientRect().top, held_top, 'the held button does not move in the first second')
+    s.advance(1000)
+    assert.ok(s.calls.some(c => c.behavior === 'smooth' && c.top === s.chat.scrollHeight), 'the thread goes to the end at the second, without waiting for a line')
+    assert.equal(s.app.aim_before?.(), null, 'the hold is let go')
+    s.frame(() => { s.grow(93) })
+    assert.ok(s.calls.some(c => c.behavior === 'smooth' && c.top === s.chat.scrollHeight), 'later lines are followed')
   } finally { s.done() }
 })
 
-test('after a slide has arrived and a hand scrolls up, coming onto a button moves nothing', () => {
+test('a finger holds only while it is down', () => {
+  const s = scene()
+  try {
+    s.frame()
+    s.down(s.in_chat, 'touch')
+    assert.equal(s.app.aim_before?.(), 500)
+    s.frame(() => { s.grow(93) })
+    assert.equal(s.in_chat.getBoundingClientRect().top, 500, 'held while down')
+    s.advance(2000)
+    assert.equal(s.in_chat.getBoundingClientRect().top, 500, 'a finger is not let go by a timer')
+    s.global('pointerup')
+    assert.ok(s.calls.some(c => c.behavior === 'smooth' && c.top === s.chat.scrollHeight), 'finger up follows to the end')
+    assert.equal(s.app.aim_before?.(), null)
+  } finally { s.done() }
+})
+
+test('a hand scrolling up during a slide stops following until it reaches the end again', () => {
   const s = scene()
   try {
     s.frame()
     globalThis.performance = { now: () => 20_000 }
-    s.frame(() => { s.chat.scrollHeight += 93 })
-    assert.ok(s.calls.some(c => c.behavior === 'smooth'))
-    // The slide arrives: scrollend, and the end is reached.
-    s.chat.scrollTop = s.chat.scrollHeight - s.chat.clientHeight
-    s.fire('scrollend')
-    s.chat.scrollTop = 100
-    s.send('pointermove')
-    assert.equal(s.chat.scrollTop, 100, 'a hand that scrolled up is not jumped to the end')
-    const calls = s.calls.length
-    s.fire('wheel')
-    s.chat.scrollTop = 200
-    s.send('pointerup')
-    s.send('pointermove')
-    s.frame(() => { s.chat.scrollHeight += 93 })
-    assert.equal(s.chat.scrollTop, 200, 'wheel and arrived slide do not leave a snap behind')
-    assert.equal(s.calls.length, calls)
+    s.frame(() => { s.grow(93) })
+    s.chat.dataset.top = String(s.end())
+    s.chat.scrollTop = s.end() - 20
+    s.fire('scroll')
+    const calls = s.calls.length, held = s.chat.scrollTop
+    s.frame(() => { s.grow(93) })
+    assert.equal(s.calls.length, calls, 'later lines do not pull')
+    assert.equal(s.chat.scrollTop, held)
+    s.chat.scrollTop = s.end()
+    s.fire('scroll')
+    s.frame(() => { s.grow(93) })
+    assert.ok(s.calls.length > calls, 'the next line is followed again')
   } finally { s.done() }
 })
 
-test('sixty pixels off the end, coming onto a button moves nothing', () => {
-  const s = scene()
-  try {
-    s.frame()
-    s.chat.scrollTop = s.chat.scrollHeight - s.chat.clientHeight - 60
-    const calls = s.calls.length
-    s.send('pointermove')
-    assert.equal(s.chat.scrollTop, 820, 'a hand 60 px off the end stays where it was')
-    assert.equal(s.calls.length, calls, 'no scroll was asked for')
-  } finally { s.done() }
+test('typing or wheeling outside the thread during a slide does not stop following', () => {
+  for (const kind of ['key', 'wheel']) {
+    const s = scene()
+    try {
+      s.frame()
+      globalThis.performance = { now: () => 20_000 }
+      s.frame(() => { s.grow(93) })
+      assert.ok(s.calls.some(c => c.behavior === 'smooth'))
+      if (kind === 'key') s.global('keydown')
+      else s.fire('wheel', { closest: () => null })
+      const calls = s.calls.length
+      s.frame(() => { s.grow(93) })
+      assert.ok(s.calls.length > calls, 'the next line is still followed after $kind')
+    } finally { s.done() }
+  }
 })
