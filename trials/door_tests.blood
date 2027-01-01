@@ -73,7 +73,7 @@ test "a bot elsewhere leads a captain through the door, and the door keeps to it
     if !nothing.contains("Nothing waits for you") { fail broken("at first it hears: $tcode $nothing") }
     // You ask the captain something; the bot hears of it on its next turn.
     let ask = h.ask(.Some(1), "a door for the cat")?
-    assert until(10_000, { => read("${h.repo}/.toron/seats/duet/whose").trim() == "there" })
+    assert until(10_000, { => h.whose("duet") == "there" })
     let (_, heard) = door_tool(port, key, 3, "turn", "{}")?
     assert heard.contains("a door for the cat")
     // The bot asks its crew, and the crew answers.
@@ -217,13 +217,12 @@ test "a seat outside that starts anew with nothing waiting stands at rest" { pro
         w.seats[1].epoch > epoch && h.pids("toron door").len() == 1
         && door_try(port, key, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}").0 == 200
     })
-    let whose_dir = "${h.repo}/.toron/seats/duet"
     let changes = ""
     let last = ""
     let at_rest = 0i64
     let settled = false
     for _ in 0..260u64 {
-        let word = whose_at(whose_dir)
+        let word = h.whose("duet")
         if word != last { changes.push("\n${now()} $word"); last = word.clone() }
         if word == "rests" {
             if at_rest == 0 { at_rest = now() } else if now() - at_rest >= 3_000 { settled = true; break }
