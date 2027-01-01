@@ -12,7 +12,7 @@ when all are answered, and 2 when it could not look. `PARITY-core.md` beside thi
 code (`core`, `rows` or `left out` with the reason); `PARITY-core-answers.md` holds one answer by full commit id (`ask`, `ours` or
 `left out`, with the reason). Add `--answered` to see the answered ones too.
 
-Kept: 231. There: 231. Untested: 0. Partly: 0. Missing: 0. Left out: 53.
+Kept: 231. There: 231. Untested: 0. Partly: 0. Missing: 0. Left out: 54.
 
 `PARITY-small.md` lists the B, C and D differences inside kept rows: what t3code does there, and toron's other way or the reason they are left out.
 
@@ -243,6 +243,7 @@ Kept: 231. There: 231. Untested: 0. Partly: 0. Missing: 0. Left out: 53.
 | A terminal of your own, a browser, phones to try on | left out | Rex is your terminal; browser and phones were left out on December 23 | ThreadTerminalDrawer, preview, device |  |
 | Sends its makers how it is used | left out | toron sends nothing anywhere | TelemetrySettings |  |
 | Pages for pull requests and issues | left out | later, if you want them | components/pullRequest, issue |  |
+| Custom frontends (the desktop app shows its screens from a build folder or a dev server of yours) | left out | Thanh, January 1: leave it out; toron's page is one program with toron | DesktopCustomFrontend |  |
 | An app for the Mac | there, its own way | without a browser in it | desktop | “the sidebar and the page stand side by side with a gap, and their tops and bottoms are in line”<br>“in the smallest window there is nothing to press or read that cannot be reached, however long the lists” |
 
 ## Words and state on their way

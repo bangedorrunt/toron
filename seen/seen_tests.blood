@@ -1438,3 +1438,28 @@ test "a link to a thread in an answer shows its name and how it stands, and open
 test "words that wrap over two lines are pressed in the middle of their first line" {
     assert first_line([(10, 20, 30, 12), (10, 32, 30, 12)]) == (25, 26)
 }
+
+test "a new build of the page takes over without losing your place" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    b.opens("Queue edits made")?
+    let chat = "document.querySelector('.chat')"
+    b.waits("$chat.scrollHeight > $chat.clientHeight + 300 && $chat.scrollTop > 200")?
+    let _ = b.js("$chat.scrollTop = 40")?
+    let field = "document.querySelector('.comp textarea')"
+    b.press(field)?
+    b.types("hello world")?
+    let _ = b.js("$field.setSelectionRange(5, 5)")?
+    b.press("document.querySelector('.page .top .name')")?
+    b.waits("document.querySelector('.veil .dlg')")?
+    let _ = b.js("$field.focus({ preventScroll: true }); $field.setSelectionRange(5, 5); return document.querySelector('.veil .dlg')?.textContent ?? ''")?
+    b.picture("swap-waiting")?
+    b.waits("typeof window.toronSwap === 'function'")?
+    let _ = b.js("return window.toronSwap(await (await fetch('app.wasm', { cache: 'no-store' })).arrayBuffer())")?
+    b.waits("$field.value === 'hello world' && document.activeElement === $field && $field.selectionStart === 5 && $field.selectionEnd === 5 && document.querySelector('.veil .dlg') && $chat.scrollTop === 40")?
+    b.types(" there")?
+    b.waits("$field.value === 'hello there world'")?
+    let wrong: Vec<str> = []
+    b.looks("after-swap", mut wrong)?
+    assert std.text.join(wrong, "\n") == ""
+} }

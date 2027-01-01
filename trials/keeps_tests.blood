@@ -200,3 +200,56 @@ test "what toron did and what it turned away is written down, for the app and fo
     let core.Done.Health { health } = std.json.decode<core.Done>(how.trim())? else { fail broken(how) }
     assert health.log.contains("a page broke: it ended")
 } }
+
+test "a dead play's rex, programs and folder go when the next play starts" { provide { std.sys.Host } {
+    let h = House.new()?
+    h.terminal("rex")
+    let bo = h.join("bo")?
+    let _ = h.ask(.Some(1), "goal")?
+    let _ = bo.start()?
+    let rex = 0u64
+    for _ in 0..100u64 { rex = h.rex(); if rex != 0 { break }; rest(50) }
+    assert rex > 1 && !procs(h.top).is_empty()
+    slay(h.pid())
+    let _ = try std.sys.Fs.write_atomic("${h.top}/play", std.bytes.of_str("99999999 ${now()}\n"))
+    let next = House.bare(toron()?)?
+    defer next.end()
+    assert h.rex() == 0 && procs(h.top).is_empty() && !there(h.top)
+} }
+
+test "a stranger whose pid stands in a dead play's rex.pid lives on" { provide { std.sys.Host } {
+    let bin = toron()?
+    let h = House.bare(bin.clone())?
+    let _ = try std.sys.Fs.write_atomic("${h.top}/pid", std.bytes.of_str("99999999\n"))
+    let cmd = std.sys.argv_command(["sh", "-c", "sleep 30; : \"$1\"", "sh", h.top.clone()])
+    let child = std.sys.spawn_io(cmd, .{ stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true })?
+    let pid = std.sys.IoChild.pid(child).to_u64()
+    let _ = try std.sys.Fs.write_atomic("${h.top}/rex.pid", std.bytes.of_str("$pid\n"))
+    let next = House.bare(bin) catch { _ => { let _ = std.sys.IoChild.abort(move child); return } }
+    defer next.end()
+    let seen = runs("/", [], ["sh", "-c", "ps -p $1 -o command=", "sh", "$pid"]).said
+    let alive = seen.contains("sleep 30")
+    let _ = std.sys.IoChild.abort(move child)
+    if !alive { fail broken("STRANGER pid=$pid seen=$seen ") }
+} }
+
+test "a neighbour play that has no toron yet lives through a sweep" { provide { std.sys.Host } {
+    let h = House.bare(toron()?)?
+    let _ = try std.sys.Fs.write_atomic("${h.top}/play", std.bytes.of_str("${std.sys.Process.pid()} ${now()}\n"))
+    let next = House.bare(toron()?)?
+    defer next.end()
+    assert there(h.top)
+    let _ = try std.sys.Fs.remove("${h.top}/play")
+    clean(h.top)
+} }
+
+test "a neighbour play between two torons lives through a sweep" { provide { std.sys.Host } {
+    let h = House.bare(toron()?)?
+    let _ = try std.sys.Fs.write_atomic("${h.top}/play", std.bytes.of_str("${std.sys.Process.pid()} ${now()}\n"))
+    let _ = try std.sys.Fs.write_atomic("${h.top}/pid", std.bytes.of_str("99999999\n"))
+    let next = House.bare(toron()?)?
+    defer next.end()
+    assert there(h.top)
+    let _ = try std.sys.Fs.remove("${h.top}/play")
+    clean(h.top)
+} }
