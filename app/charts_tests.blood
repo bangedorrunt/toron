@@ -487,3 +487,14 @@ test "a tree has each commit in its branch's row, one step on, joined to those i
         }
     }
 }
+
+test "lives stand far enough apart that no words cross one that they are not about" {
+    let long = "a rather long thing that somebody says to somebody"
+    for (said, from, to) in [("A->>B: $long", 0u64, 1u64), ("B->>C: $long", 1, 2), ("A->>A: $long", 0, 1), ("B->>B: $long", 1, 2), ("Note right of A: $long", 0, 1), ("Note left of C: $long", 1, 2), ("A->>C: $long", 0, 2)] {
+        let all = chart_of("sequenceDiagram\n  participant A\n  participant B\n  participant C\n  $said")
+        let lives = of_class(all, "path", "life")
+        for t in all.filter({ p => p.tag == "text" && p.words.contains("long") || p.words.contains("somebody") }) {
+            assert "$said ${t.words} ${t.x0 > lives[from].x0 && t.x1 < lives[to].x0}" == "$said ${t.words} true"
+        }
+    }
+}

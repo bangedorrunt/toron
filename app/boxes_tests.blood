@@ -100,6 +100,8 @@ test "the slanted shapes are each other's mirror, and every shape holds its word
     assert shapes[2].x1 - shapes[2].x0 == shapes[3].x1 - shapes[3].x0 && rel[2] == sorted_by([(x, h - y) for (x, y) in rel[3]])
     assert rel[0] == sorted_by([(14, 0), (w, 0), (w - 14, h), (0, h)])
     assert rel[2] == sorted_by([(14, 0), (shapes[2].x1 - shapes[2].x0 - 14, 0), (shapes[2].x1 - shapes[2].x0, h), (0, h)])
+    let (six, tall) = (shapes[4].x1 - shapes[4].x0, shapes[4].y1 - shapes[4].y0)
+    assert rel[4] == sorted_by([(14, 0), (six - 14, 0), (six, tall / 2), (six - 14, tall), (14, tall), (0, tall / 2)])
     for (i, words) in [(0u64, "Lean one way"), (2, "Wide at the foot"), (4, "Six corners here"), (5, "A flag")] { assert "$words ${lies_in(words_at(all, words), shapes[i])}" == "$words true" }
 }
 priv fn corners(p: Drawn) -> Vec<(i64, i64)> { sorted_by([(x - p.x0, y - p.y0) for (x, y) in points_of(p.d)]) }
