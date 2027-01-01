@@ -1439,3 +1439,20 @@ test "a link to a thread in an answer shows its name and how it stands, and open
 test "words that wrap over two lines are pressed in the middle of their first line" {
     assert first_line([(10, 20, 30, 12), (10, 32, 30, 12)]) == (25, 26)
 }
+
+test "five questions of one agent don't climb in the Inbox, and a press on the row leads to the oldest of them" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    b.press("document.querySelector('.owes button')")?
+    let rows = "[...document.querySelectorAll('[aria-label=\"Waits for you\"] .card')]"
+    b.waits("$rows.length > 1")?
+    let titles = "return $rows.map(e => e.querySelector('.t').innerText).join('|')"
+    let before = b.js(titles)?
+    // Five more of ada's, under the first thing of lantern.
+    assert b.js("const w = JSON.parse(await (await fetch('p/1/world')).text()); for (let i = 0; i < 5; i++) { const r = await fetch('p/1/tell', { method: 'POST', body: JSON.stringify({ Ask: { by: 1, epoch: w.seats[1].epoch, parent: 0, to: 0, kind: { Reply: { choices: [] } }, text: 'And ' + i + '?', after: [], plan: false } }) }); if (r.status !== 200) return 'REFUSED ' + r.status } return 'told'")? == "told"
+    let row = "$rows.find(e => e.querySelector('.t').innerText.startsWith('Queue edits made'))"
+    b.waits("/[6-9] questions/.test($row.innerText)")?
+    assert b.js(titles)? == before
+    b.press(row)?
+    b.waits("(r => r && r.top >= 0 && r.top < innerHeight)(document.querySelector('.chat [data-name=\"ask 4\"]')?.getBoundingClientRect())")?
+} }

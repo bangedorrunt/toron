@@ -4,8 +4,8 @@ namespace toron
 
 pub struct Watch {
     pub w: core.World = core.World.new()
-    /// When each ask ended, as far as this page saw it; 0 before.
-    pub ended: Vec<i64> = []
+    /// When each ask was raised and ended, as far as this page saw it.
+    pub times: core.Times = core.Times {}
     /// What is being typed.
     pub line: str = ""
     /// The agent the arrows are on; 0 is none.
@@ -23,12 +23,10 @@ pub struct Watch {
 /// Folds one line of the log.
 pub fn Watch.fold(mut p: Watch, line: str) {
     if line.starts_with(core.SNAPSHOT_MARK) {
-        if (try std.json.decode<core.Snapshot>(line)) is .Ok(s) { p.w = s.world; p.ended = s.ended }
+        if (try std.json.decode<core.Snapshot>(line)) is .Ok(s) { p.w = s.world; p.times = core.Times.new(p.w, s.raised, s.ended, s.since); p.times.see(p.w, s.at) }
     } else if (try std.json.decode<core.Entry>(line)) is .Ok(e) {
-        let open: Vec<bool> = []
-        for a in 0..p.w.asks.len() { open.push(p.w.open(a)) }
         let _ = p.w.steps(e.all())
-        for a in 0..open.len() { if open[a] && !p.w.open(a) { while p.ended.len() <= a { p.ended.push(0) }; p.ended[a] = e.at } }
+        p.times.see(p.w, e.at)
     }
 }
 
@@ -41,13 +39,20 @@ pub fn Watch.walk(mut p: Watch, down: bool) {
     }
 }
 
+/// The questions that a key or a line answers, as they stand in what you owe.
+fn Watch.wants(p: Watch) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for o in p.w.owing(p.times) { for a in o.asks { if !p.w.planned(a) { out.push(a) } } }
+    out
+}
+
 /// How long a question has to be on top before a key answers it: what you were about to answer may
 /// have gone, and another come in its place.
 priv const SEEN: i64 = 700
 
 /// The page is on screen as it is now.
 pub fn Watch.seen(mut p: Watch) {
-    let wait = p.w.duties(core.YOU)
+    let wait = p.wants()
     let top = if wait.is_empty() { Option<u64>.None } else { Option<u64>.Some(wait[0]) }
     if top != p.top { p.top = top; p.top_at = p.now }
 }
@@ -55,7 +60,7 @@ pub fn Watch.seen(mut p: Watch) {
 /// What a key means: something to tell the daemon, or nothing yet.
 pub fn Watch.key(mut p: Watch, key: str) -> Option<core.In> {
     p.word = ""
-    let wait = p.w.duties(core.YOU)
+    let wait = p.wants()
     if p.line == "" && !wait.is_empty() && p.w.asks[wait[0]].kind is .Reply { choices } {
         let n = std.text.parse_u64(key) ?? 0
         if n >= 1 && n <= choices.len() && (p.top != .Some(wait[0]) || p.now - p.top_at < SEEN) { return .None }
@@ -102,15 +107,24 @@ pub fn Watch.shown(p: Watch, now: i64, width: u64, height: u64) -> str {
 pub fn Watch.page(p: Watch, now: i64, width: u64) -> str {
     let w = p.w
     let s = ""
-    let wait = w.duties(core.YOU)
-    s.push(if wait.is_empty() { bold("Nothing needs you") } else { bold("Needs you") })
+    let wait = p.wants()
+    let owing = w.owing(p.times)
+    s.push(if owing.is_empty() { bold("Nothing needs you") } else { bold("Needs you") })
     s.push("\n")
-    for a in wait {
-        s.push("\n")
-        for l in w.asks[a].text.split("\n") { s.push("  ${fit(l, width - 2)}\n") }
-        if w.asks[a].kind is .Reply { choices } { for i in 0..choices.len() { s.push("  ${bold(if a == wait[0] { "${i + 1}" } else { " " })}  ${fit(core.choice_words(choices[i]), width - 5)}\n") } }
+    for o in owing {
+        if o.thing is .None { s.push("\n  ${fit("Nothing goes on: ${o.why}", width - 2)}\n") }
+        for a in o.asks {
+            s.push("\n")
+            if w.planned(a) { s.push("  ${fit("The plan is there (toron go $a): ${w.asks[a].text.split("\n")[0]}", width - 2)}\n"); continue }
+            for l in w.asks[a].text.split("\n") { s.push("  ${fit(l, width - 2)}\n") }
+            if w.asks[a].kind is .Reply { choices } { for i in 0..choices.len() { s.push("  ${bold(if a == wait[0] { "${i + 1}" } else { " " })}  ${fit(core.choice_words(choices[i]), width - 5)}\n") } }
+        }
+        for (j, i) in o.steps {
+            let r = w.jobs[j].run
+            let why = if r.at[i] is .Stuck { why, .. } { why.clone() } else { "" }
+            s.push("\n  ${fit("${r.recipe.steps[i].name} of ${r.recipe.name} did not work (toron workflow again ${w.jobs[j].head}): $why", width - 2)}\n")
+        }
     }
-    if w.halt != "" { s.push("\n${bold("Something is in the way")}\n  ${fit(w.halt, width - 2)}\n") }
     s.push("\n${bold("Running")}\n")
     let some = false
     for i in 1..w.seats.len() {
@@ -127,7 +141,7 @@ pub fn Watch.page(p: Watch, now: i64, width: u64) -> str {
     let a = w.asks.len()
     while a > 0 && n < 8 {
         a -= 1
-        let at = if a < p.ended.len() { p.ended[a] } else { 0 }
+        let at = if a < p.times.ended.len() { p.times.ended[a] } else { 0 }
         if at == 0 || now - at > 86_400_000 || !(w.asks[a].end is .Paid { .. }) || !(w.asks[a].kind is .Work { .. }) && w.asks[a].parent is .Some(_) { continue }
         done.push("  ${fit(w.asks[a].text.split("\n")[0].clone(), width - 2)}\n")
         n += 1
@@ -178,7 +192,7 @@ pub fn watch_page(c: Caller, house: str) -> u8 needs { std.sys.Host } {
         p.now = std.time.wall_ns() / 1_000_000
         let page = p.shown(p.now, std.num.max(20, std.text.parse_u64(size[size.len() - 1]) ?? 80), std.text.parse_u64(size[0]) ?? 0)
         // A terminal shows somewhere that a pane rang.
-        let needs = p.w.duties(core.YOU).len()
+        let needs = p.wants().len()
         if needs > rang && drawn != "" { say("\u{7}") }
         rang = needs
         if page != drawn { say("\u{1b}[H\u{1b}[2J${page.replace("\n", "\r\n")}"); drawn = page }

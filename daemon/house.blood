@@ -74,7 +74,7 @@ pub fn House.open(dir: str, repo: str, by: str, now: i64) -> House needs { std.s
                 let s = std.json.decode<core.Snapshot>(renewed(text)?)?
                 w = s.world
                 w.count()
-                times = core.Times.new(s.raised, s.ended)
+                times = core.Times.new(w, s.raised, s.ended, s.since)
                 times.see(w, s.at)
                 hand = s.by
                 since = 0
@@ -107,7 +107,7 @@ pub fn House.open(dir: str, repo: str, by: str, now: i64) -> House needs { std.s
 /// Writes down the whole world.
 priv fn House.snapshot(mut h: House, now: i64) needs { std.sys.Fs } fails { HouseError } {
     h.whole.push(h.log.lines())
-    h.log.commit(std.bytes.of_str(std.json.encode(core.Snapshot { by: h.by.clone(), at: now, world: h.world.clone(), raised: h.times.raised.clone(), ended: h.times.ended.clone() }))) catch { e => fail .Log(e) }
+    h.log.commit(std.bytes.of_str(std.json.encode(core.Snapshot { by: h.by.clone(), at: now, world: h.world.clone(), raised: h.times.raised.clone(), ended: h.times.ended.clone(), since: h.times.since.clone() }))) catch { e => fail .Log(e) }
 }
 
 /// The line from which the world can be followed: far enough back to show what was done lately.

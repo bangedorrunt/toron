@@ -76,6 +76,7 @@ click button 'Hide the list' → set +bareyes  @ 0-72
 click button 'Ctrl+K' → find='' pick=0 hits=3  @ 0
 click button 'Add project' → dialog=Add hub= q=  @ 0-29,46-58,60,62-66,69-72
 click button 'New thread' → inside=yes  @ 0
+click button 'Inbox' → at="Inbox"; inside=yes  @ 0
 click button 'Automations' → at={"Routines":{"room":""}}; inside=yes  @ 0
 click button 'Settled without you' → at={"Settled":{"room":""}}; inside=yes  @ 0-3
 click button 'New captain' → dialog=Add hub= q=  @ 0
@@ -110,6 +111,7 @@ key / → find='' pick=0 hits=3  @ 0
 key hold → NOTHING  @ 0
 click button 'Ctrl+K' → find='' pick=0 hits=12; out +p/1/code .  @ 1-3,18-21,46-58,60,63-64,69-70,72
 click button 'New thread' → at={"Home":{"room":"1","seat":1}}; inside=yes; out +p/1/keys  @ 1-3
+click button 'Inbox 3' → at="Inbox"; inside=yes  @ 1-3
 click button 'Automations 1' → at={"Routines":{"room":""}}; inside=yes  @ 1-3
 click button 'New captain' → at={"Fresh":{"room":"1"}}; inside=yes; form=1 {"name":"ines","model":"","words":"","crew":[{"on":"","most":3,"stand":"","does":"Crew"}],"panes":"","stand":"","first":false}; out +wish "Have"  @ 1-3
 click button 'A ada lantern' → at={"Captain":{"room":"1","seat":1}}; inside=yes; form=1 {"name":"ada","model":"claude:opus","words":"","crew":[{"on":"opencode:x","most":2,"stand":"","does":"Crew"},{"on":"pi","most":1,"stand":"","does":"Crew"}],"panes":"rex","stand":"","first":false}  @ 1-3
@@ -163,6 +165,7 @@ click button 'Keep on top' → out +mark {"key":"3/0/pin","value":"yes"}  @ 2-3
 click button 'Back to what you looked at before' → at={"Home":{"room":"1","seat":1}}; out +p/1/keys  @ 4
 click button 'Ctrl+K' → find='' pick=0 hits=12  @ 4-17,65-66,71
 click button 'New thread' → at={"Home":{"room":"1","seat":1}}; out +p/1/keys  @ 4-29,46-58,60,62,69-70,72
+click button 'Inbox 3' → at="Inbox"  @ 4-29,46-58,62,69-70,72
 click button 'Automations 1' → at={"Routines":{"room":""}}  @ 4-29,46-58,60,62,69-70,72
 click button 'Settled without you' → at={"Settled":{"room":""}}  @ 4-29,46-58,60,62,69-70,72
 click button 'New captain' → at={"Fresh":{"room":"3"}}; form=3 {"name":"ines","model":"","words":"","crew":[{"on":"","most":3,"stand":"","does":"Crew"}],"panes":"","stand":"","first":false}; out +wish "Have"  @ 4-17,26-29
@@ -857,6 +860,7 @@ click button 'Back to what you looked at before' → at={"Thread":{"room":"3","a
 click button 'Ctrl+K' → menu=-; find='' pick=0 hits=12; out +p/1/code .  @ 30-39,59,61
 click button 'Add project' → menu=-; dialog=Add hub= q=  @ 30-39,59,61
 click button 'New thread' → at={"Home":{"room":"1","seat":1}}; menu=-; out +p/1/keys  @ 30-39,59,61
+click button 'Inbox 3' → at="Inbox"; menu=-  @ 30-39,59,61
 click button 'Automations 1' → at={"Routines":{"room":""}}; menu=-  @ 30-39,59,61
 click button 'Settled without you' → at={"Settled":{"room":""}}; menu=-  @ 30-39,59,61
 click button 'New captain' → at={"Fresh":{"room":"1"}}; menu=-; form=1 {"name":"ines","model":"","words":"","crew":[{"on":"","most":3,"stand":"","does":"Crew"}],"panes":"","stand":"","first":false}; out +wish "Have"  @ 30-39,59,61
@@ -958,6 +962,7 @@ click button 'Back to what you looked at before' → at={"Thread":{"room":"3","a
 click button 'Ctrl+K' → find=-  @ 40-45
 click button 'Add project' → dialog=Add hub= q=; find=-  @ 40-45
 click button 'New thread' → at={"Home":{"room":"1","seat":1}}; find=-; out +p/1/keys  @ 40-45
+click button 'Inbox 3' → at="Inbox"; find=-  @ 40-45
 click button 'Automations 1' → at={"Routines":{"room":""}}; find=-  @ 40-45
 click button 'Settled without you' → at={"Settled":{"room":""}}; find=-  @ 40-45
 click button 'New captain' → at={"Fresh":{"room":"1"}}; find=-; form=1 {"name":"ines","model":"","words":"","crew":[{"on":"","most":3,"stand":"","does":"Crew"}],"panes":"","stand":"","first":false}; out +wish "Have"  @ 40-45
@@ -1134,6 +1139,7 @@ key u → at={"Thread":{"room":"2","ask":0}}; menu=-; out +p/2/keys; out +p/2/to
 key mod+[ → at={"Settings":{"tab":"about","room":""}}; menu=-  @ 59,61
 key Enter → menu=-; drafts +{"Thread":{"room":"1","ask":0}} 'Look at `src`' ; put_by -Look at `src`  @ 59
 key mod+Backspace → menu=-; put_by -Look at `src`  @ 59
+click button 'Inbox 2' → at="Inbox"  @ 60
 shift+click on button 'QU quay Needs you Limit public search J june' → chosen +{"Thread":{"room":"2","ask":0}}; chosen +{"Thread":{"room":"3","ask":0}}; chosen +{"Thread":{"room":"1","ask":0}}  @ 60
 shift+click on button 'TI tidepool Needs you Move the nightly job O ott…' → chosen +{"Thread":{"room":"3","ask":0}}; chosen +{"Thread":{"room":"1","ask":0}}  @ 60
 click button 'LA lantern Working Queue edits made offline Look…' → NOTHING  @ 60
@@ -1175,6 +1181,7 @@ key mod+shift+f → panel=yes; tab=Files; out +p/2/code .; hand=into hunt  @ 62
 key mod+z → undo=-; out +mark {"key":"1/0","value":""}  @ 62
 click button 'Back to what you looked at before' → at={"Settings":{"tab":"about","room":""}}; within=-  @ 63
 click button 'New thread' → at={"Home":{"room":"1","seat":1}}; within=-; out +p/1/keys  @ 63
+click button 'Inbox 3' → at="Inbox"; within=-  @ 63
 click button 'Automations 1' → at={"Routines":{"room":""}}; within=-  @ 63
 click button 'Settled without you' → at={"Settled":{"room":""}}; within=-  @ 63
 click button 'New captain' → at={"Fresh":{"room":"1"}}; within=-; form=1 {"name":"ines","model":"","words":"","crew":[{"on":"","most":3,"stand":"","does":"Crew"}],"panes":"","stand":"","first":false}; out +wish "Have"  @ 63
@@ -1213,6 +1220,7 @@ key Escape → within=-; earlier=1/0/0  @ 63
 key mod+1 → within=-  @ 63
 click button 'Back to what you looked at before' → at={"Settings":{"tab":"about","room":""}}; chosen -{"Thread":{"room":"1","ask":0}}  @ 64
 click button 'New thread' → at={"Home":{"room":"1","seat":1}}; chosen -{"Thread":{"room":"1","ask":0}}; out +p/1/keys  @ 64
+click button 'Inbox 3' → at="Inbox"; chosen -{"Thread":{"room":"1","ask":0}}  @ 64
 click button 'Automations 1' → at={"Routines":{"room":""}}; chosen -{"Thread":{"room":"1","ask":0}}  @ 64
 click button 'Settled without you' → at={"Settled":{"room":""}}; chosen -{"Thread":{"room":"1","ask":0}}  @ 64
 click button 'New captain' → at={"Fresh":{"room":"1"}}; chosen -{"Thread":{"room":"1","ask":0}}; form=1 {"name":"ines","model":"","words":"","crew":[{"on":"","most":3,"stand":"","does":"Crew"}],"panes":"","stand":"","first":false}; out +wish "Have"  @ 64
@@ -1245,6 +1253,7 @@ key Escape → chosen -{"Thread":{"room":"1","ask":0}}  @ 64
 key mod+1 → chosen -{"Thread":{"room":"1","ask":0}}  @ 64
 click button 'Back to what you looked at before' → at={"Home":{"room":"1","seat":1}}; row_lift=-; out +p/1/keys  @ 65,71
 click button 'New thread' → at={"Home":{"room":"1","seat":1}}; row_lift=-; out +p/1/keys  @ 65,71
+click button 'Inbox 3' → at="Inbox"; row_lift=-  @ 65,71
 click button 'Automations 1' → at={"Routines":{"room":""}}; row_lift=-  @ 65,71
 click button 'Settled without you' → at={"Settled":{"room":""}}; row_lift=-  @ 65,71
 click button 'New captain' → at={"Fresh":{"room":"3"}}; row_lift=-; form=3 {"name":"ines","model":"","words":"","crew":[{"on":"","most":3,"stand":"","does":"Crew"}],"panes":"","stand":"","first":false}; out +wish "Have"  @ 65,71
@@ -1293,6 +1302,7 @@ key mod+1 → at={"Thread":{"room":"1","ask":0}}; row_lift=-; out +p/1/keys; out
 key / → at={"Settings":{"tab":"","room":""}}; row_lift=-; hand=see settings search  @ 65,71
 click button 'Back to what you looked at before' → at={"Home":{"room":"1","seat":1}}; sift=-; out +p/1/keys  @ 66
 click button 'New thread' → at={"Home":{"room":"1","seat":1}}; sift=-; out +p/1/keys  @ 66
+click button 'Inbox 3' → at="Inbox"; sift=-  @ 66
 click button 'Automations 1' → at={"Routines":{"room":""}}; sift=-  @ 66
 click button 'Settled without you' → at={"Settled":{"room":""}}; sift=-  @ 66
 click button 'New captain' → at={"Fresh":{"room":"3"}}; sift=-; form=3 {"name":"ines","model":"","words":"","crew":[{"on":"","most":3,"stand":"","does":"Crew"}],"panes":"","stand":"","first":false}; out +wish "Have"  @ 66
@@ -1346,6 +1356,7 @@ click button 'Back to what you looked at before' → at={"Settings":{"tab":"chan
 click button 'Ctrl+K' → find='' pick=0 hits=12; hears=-  @ 67
 click button 'Add project' → dialog=Add hub= q=; hears=-  @ 67
 click button 'New thread' → at={"Home":{"room":"1","seat":1}}; hears=-; out +p/1/keys  @ 67
+click button 'Inbox 3' → at="Inbox"; hears=-  @ 67
 click button 'Automations 1' → at={"Routines":{"room":""}}; hears=-  @ 67
 click button 'Settled without you' → at={"Settled":{"room":""}}; hears=-  @ 67
 click button 'New captain' → at={"Fresh":{"room":"3"}}; hears=-; form=3 {"name":"ines","model":"","words":"","crew":[{"on":"","most":3,"stand":"","does":"Crew"}],"panes":"","stand":"","first":false}; out +wish "Have"  @ 67
@@ -1447,6 +1458,7 @@ key hold → hears=-; set +key/newhold  @ 67
 click button 'Ctrl+K' → dialog=-; find='' pick=0 hits=12; out +p/1/code .  @ 68
 click button 'Add project' → NOTHING  @ 68
 click button 'New thread' → at={"Home":{"room":"1","seat":1}}; inside=yes; dialog=-; out +p/1/keys  @ 68
+click button 'Inbox 3' → at="Inbox"; inside=yes; dialog=-  @ 68
 click button 'Automations 1' → at={"Routines":{"room":""}}; inside=yes; dialog=-  @ 68
 click button 'Settled without you' → at={"Settled":{"room":""}}; inside=yes; dialog=-  @ 68
 click button 'New captain' → at={"Fresh":{"room":"1"}}; inside=yes; dialog=-; form=1 {"name":"ines","model":"","words":"","crew":[{"on":"","most":3,"stand":"","does":"Crew"}],"panes":"","stand":"","first":false}; out +wish "Have"  @ 68
