@@ -112,6 +112,13 @@ test('the same build swapped twenty times keeps the same page and sends each act
     assert.equal(close(), false)
   }
   assert.equal(globalThis.swap_sends.length, 0)
+  const box = current.querySelectorAll('textarea, input').find(n => n.tagName === 'TEXTAREA')
+  box.value = 'hi'
+  assert.equal(getLive().event('input', box, 'hi'), true)
+  getLive().draw()
+  const send = current.querySelectorAll('*').find(n => n.attrs?.['aria-label'] === 'Send')
+  assert.equal(getLive().event('click', send), true)
+  assert.ok(globalThis.swap_sends.length > 0, 'acts after a swap reach the daemon')
   assert.equal(globalThis.swap_streams.length, 20)
   assert.deepEqual([...new Set(globalThis.swap_streams.map(v => v.join()))], ['/1/0'])
   assert.equal(closed.length, 20)
@@ -178,6 +185,25 @@ test('a swap carries the caret, the marked words and every scroll place', async 
   assert.equal(document.activeElement, field2)
   assert.deepEqual([field2.selectionStart, field2.selectionEnd], [4, 8])
   assert.equal(field2.value, 'half-written sentence')
+})
+
+test('a half-written composer draft survives a swap with no dialog open', async () => {
+  setup(); stubs()
+  const root = node(), body = document.body
+  body.append(root)
+  const first = await played(root), seam = node(); seam.className = 'off-line'; body.append(seam)
+  setLive(first, root)
+  const box = () => root.querySelectorAll('textarea, input').find(n => n.tagName === 'TEXTAREA')
+  assert.ok(box())
+  box().value = 'half-written sentence'
+  assert.equal(first.event('input', box(), 'half-written sentence'), true)
+  first.draw()
+  assert.equal(box().value, 'half-written sentence')
+  await swap(wasm)
+  assert.equal(seam.textContent, '')
+  const into = body.childNodes.find(n => n.tagName === 'DIV' && n !== seam)
+  assert.equal(into.querySelectorAll('textarea, input').find(n => n.tagName === 'TEXTAREA')?.value, 'half-written sentence')
+  assert.equal(globalThis.swap_sends.length, 0)
 })
 
 test('restoring places also opens details that were open', () => {

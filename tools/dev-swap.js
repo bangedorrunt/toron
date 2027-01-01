@@ -3,7 +3,7 @@
 const swap_path = (r, node) => { const out = []; for (let n = node; n && n?.parentNode && n !== r; n = n.parentNode) { if (n.whole) out.length = 0; out.unshift([...n.parentNode.childNodes].indexOf(n)) }; return out }
 const swap_at = (r, at) => (at ?? []).reduce((n, i) => n?.childNodes?.[i], r)
 const swap_places = () => ({ holds: [...root.querySelectorAll('*')].filter(n => n.scrollTop || n.scrollLeft || n.tagName === 'DETAILS' && n.open).map(n => [swap_path(root, n), n.scrollTop, n.scrollLeft, n.open]),
-  focus: root.contains(document.activeElement) && document.activeElement?.matches?.('textarea, input') ? { label: document.activeElement.getAttribute('aria-label'), start: document.activeElement.selectionStart, end: document.activeElement.selectionEnd, dir: document.activeElement.selectionDirection ?? 'none' } : null })
+  focus: root.contains(document.activeElement) && document.activeElement?.matches?.('textarea, input') ? { label: document.activeElement.getAttribute('aria-label'), start: document.activeElement.selectionStart, end: document.activeElement.selectionEnd, dir: document.activeElement.selectionDirection ?? 'none' } : null, words: [...root.querySelectorAll('textarea, input')].map(n => [n.getAttribute('aria-label'), n.value ?? '']) })
 const swap_give = (state, into) => {
   for (const [at, top, left, open] of state.holds) { const n = swap_at(into, at); if (n) { n.scrollTop = top; n.scrollLeft = left; if (open) n.open = true } }
   const f = state.focus, n = f && [...into.querySelectorAll('textarea, input')].find(x => x.getAttribute('aria-label') === f.label)
@@ -24,8 +24,7 @@ const swap_record = (p, r) => {
   }
 }
 async function swap(bytes) {
-  if (swap_busy) return
-  swap_busy = true; const old = app, state = swap_places(), into = document.createElement('div'); root.after(into)
+  if (swap_busy) return; swap_busy = true; const old = app, state = swap_places(), into = document.createElement('div'); root.after(into)
   let next = null
   try {
     next = await open(bytes, into, swap_send, broke)
@@ -50,7 +49,8 @@ async function swap(bytes) {
   for (const k of ['heard', 'up', 'keep', 'copy', 'needs', 'ended', 'streams']) next[k] = old[k]
   root.remove(); app = next
   moves(into, app); says(into, app); reads(into, app, move); writes(into, app, says_so); likes(into, app, says_so); listen(into, app)
-  swap_give(state, into); swap_sent = false; swap_record(app, into); swap_busy = false
+  swap_give(state, into); swap_silent = true
+  for (const [label, value] of state.words) { const n = [...into.querySelectorAll('textarea, input')].find(x => x.getAttribute('aria-label') === label); if (n && n.value !== value) { n.value = value; next.event('input', n, value) } }; swap_silent = false; swap_sent = false; swap_record(app, into); swap_busy = false
 }
 const swap_watch = () => {
   swap_record(app, root); globalThis.toronSwap = swap // dev only: the browser test swaps without rebuilding
