@@ -92,3 +92,8 @@ test('read aloud skips a hidden markdown preview', () => {
   app.drawn()
   assert.deepEqual(spoken, ['Hello once.'])
 })
+
+test('rendered markdown has no lines to break, so the button for that is gone', () => {
+  const css = fs.readFileSync(new URL('../app.css', import.meta.url), 'utf8')
+  assert.match(css, /\.code\.previewing \[data-do=wrap\]\{display:none\}/)
+})
