@@ -11,12 +11,12 @@ execFileSync(process.execPath, ['tools/dev.js', 'web/app.js', 'tools/dev-swap.js
 const source = fs.readFileSync(`${tmp}/app.js`, 'utf8')
 const fragment = fs.readFileSync('tools/dev-swap.js', 'utf8')
 const wasm = fs.readFileSync(new URL('../app.wasm', import.meta.url))
-const { open, swap, set: setLive, record, give, places, watch, realAsk, get: getLive, reset } = new Function(
+const { open, swap, set: setLive, record, give, put, places, watch, realAsk, get: getLive, reset } = new Function(
   source.split('// ---- together')[0].replace(/^import .*$/gm, '').replace(/^export /gm, '')
   + '\nlet root = null, build = "", there = () => {}, gone = () => {}, says_so = () => {}'
   + '\nconst tell = why => { const at = document.querySelector(".off-line"); if (at) at.textContent = why }, broke = () => {}'
   + '\n' + fragment.replace('if (typeof document !== \'undefined\' && app) {', 'if (false) {')
-  + '\nreturn { open, swap, set: (a, r) => { app = a; root = r }, get: () => app, record: swap_record, give: swap_give, places: swap_places, watch: swap_watch, realAsk: ask, reset: () => { swap_tail.length = 0 } }'
+  + '\nreturn { open, swap, set: (a, r) => { app = a; root = r }, get: () => app, record: swap_record, give: swap_give, put: swap_put, places: swap_places, watch: swap_watch, realAsk: ask, reset: () => { swap_tail.length = 0 } }'
 )()
 
 const node = () => ({
@@ -204,6 +204,11 @@ test('a half-written composer draft survives a swap with no dialog open', async 
   const into = body.childNodes.find(n => n.tagName === 'DIV' && n !== seam)
   assert.equal(into.querySelectorAll('textarea, input').find(n => n.tagName === 'TEXTAREA')?.value, 'half-written sentence')
   assert.equal(globalThis.swap_sends.length, 0)
+  // The new wasm must have seen the draft, so Send actually asks the daemon.
+  const send = into.querySelectorAll('*').find(n => n.attrs?.['aria-label'] === 'Send')
+  assert.ok(send, 'Send stands once the draft is known')
+  assert.equal(getLive().event('click', send), true)
+  assert.ok(globalThis.swap_sends.some(u => u.includes('p/1/tell')), 'the draft reached the daemon')
 })
 
 test('restoring places also opens details that were open', () => {
@@ -216,10 +221,28 @@ test('restoring places also opens details that were open', () => {
   const newField = Object.assign(node(), { tagName: 'TEXTAREA', attrs: { 'aria-label': 'Say' } })
   old.append(oldField); into.append(newField)
   document.activeElement = oldField
-  give({ holds: [[[0], 0, 0, true]], focus: { label: 'Say', start: 3, end: 7, dir: 'none' } }, into)
+  give({ holds: [[[0], 0, 0, true]], focus: { label: 'Say', nth: 0, start: 3, end: 7, dir: 'none' } }, into)
   assert.equal(newDetails.open, true)
   assert.equal(document.activeElement, newField)
   assert.deepEqual([newField.selectionStart, newField.selectionEnd], [3, 7])
+})
+
+test('duplicate-labelled fields keep their own words and focus', () => {
+  setup()
+  const old = node(), into = node()
+  const mk = (r, value) => {
+    const n = Object.assign(node(), { tagName: 'INPUT', attrs: { 'aria-label': 'Time' }, value })
+    r.append(n); return n
+  }
+  const a = mk(old, '10:30'), b = mk(old, '14:00')
+  const x = mk(into, ''), y = mk(into, '')
+  setLive(null, old); document.activeElement = b
+  const state = places()
+  assert.deepEqual(state.words, [['Time', 0, '10:30'], ['Time', 1, '14:00']])
+  assert.equal(state.focus.nth, 1)
+  give(state, into); put(state, into, { event: () => true })
+  assert.equal(document.activeElement, y)
+  assert.deepEqual([x.value, y.value], ['10:30', '14:00'])
 })
 
 test('only the short tail is played, and acts sent to toron are never sent twice', async () => {
