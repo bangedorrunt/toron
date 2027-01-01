@@ -21,39 +21,61 @@ for (const e of document.querySelectorAll('.app *')) {
 }
 return [...new Set(bad)].slice(0, 12).join('\\n')"
 
+/// What must stand on both sides of a swap, in the same words.
+priv fn stands(words: str, caret: u64, finder: str, top: i64) -> str {
+    "document.querySelector('.comp textarea').value === ${std.json.encode(words)} && document.activeElement === document.querySelector('.comp textarea') && document.querySelector('.comp textarea').selectionStart === $caret && document.querySelector('.comp textarea').selectionEnd === $caret && $finder && document.querySelector('.chat').scrollTop === $top"
+}
+
 test "a new build of the page takes over without losing your place or the feed" { provide { std.sys.Host } {
     let s = scene()?
     defer s.end()
     let ada = s.h.now_at().seat("ada")
     let _ = ada.start()?
     let key = ada.key()
+    // Forty messages make the thread long enough to scroll up.
+    for i in 0..40 {
+        let line = "Long thread line $i of the story"
+        let _ = s.h.now_at().call("/said", .Some(std.json.encode(core.Said { at: trials.now() + i.to_i64(), id: "long $i", kind: "more", text: line.clone() })), key)?
+        let _ = s.h.now_at().call("/said", .Some(std.json.encode(core.Said { at: trials.now() + i.to_i64(), id: "long $i", kind: "text", text: line.clone() })), key)?
+    }
+    s.b.waits("document.querySelector('.chat')?.innerText.includes('Long thread line 39')")?
+    s.b.waits("document.querySelector('.chat').scrollHeight > document.querySelector('.chat').clientHeight + 100")?
+    let _ = s.b.js("document.querySelector('.chat').scrollTop = 40")?
+    let chat = "document.querySelector('.chat')"
+    let field = "document.querySelector('.comp textarea')"
+    let none = "!document.querySelector('.veil input')"
+
+    // First swap: a half-written sentence in the message box with the caret in its middle, no finder.
     let _ = s.h.now_at().call("/said", .Some(std.json.encode(core.Said { at: trials.now(), id: "m1", kind: "more", text: "Before the swap" })), key)?
     let _ = s.h.now_at().call("/said", .Some(std.json.encode(core.Said { at: trials.now(), id: "m1", kind: "text", text: "Before the swap" })), key)?
     s.b.waits("document.querySelector('.chat')?.innerText.includes('Before the swap')")?
-    let chat = "document.querySelector('.chat')"
-    let _ = s.b.js("$chat.scrollTop = 40")?
-    let field = "document.querySelector('.comp textarea')"
     s.b.press(field)?
     s.b.types("hello world")?
-    let _ = s.b.js("$field.setSelectionRange(5, 5)")?
-    s.b.press(seen.named("Search"))?
-    s.b.waits("document.querySelector('.veil input')")?
-    let _ = s.b.js("document.querySelector('.veil input').focus()")?
-    s.b.types("lim")?
-    s.b.waits("document.querySelector('.veil input').value === 'lim'")?
-    // The agent says something while the swap is being made.
-    let _ = s.b.js("$field.focus({ preventScroll: true }); $field.setSelectionRange(5, 5); await window.toronSwap(await (await fetch('app.wasm', { cache: 'no-store' })).arrayBuffer()); return true")?
-    let _ = s.h.now_at().call("/said", .Some(std.json.encode(core.Said { at: trials.now(), id: "m2", kind: "more", text: "During the swap" })), key)?
-    let _ = s.h.now_at().call("/said", .Some(std.json.encode(core.Said { at: trials.now(), id: "m2", kind: "text", text: "During the swap" })), key)?
-    s.b.waits("$field.value === 'hello world' && document.activeElement?.getAttribute('aria-label') === 'Say something to ada while it works' && $field.selectionStart === 5 && $field.selectionEnd === 5 && document.querySelector('.veil input')?.value === 'lim' && $chat.scrollTop === 40")?
-    s.b.waits("document.querySelector('.chat')?.innerText.includes('During the swap')")?
-    // The same feed goes on after the swap.
-    let _ = s.h.now_at().call("/said", .Some(std.json.encode(core.Said { at: trials.now(), id: "m3", kind: "more", text: "After the swap" })), key)?
-    let _ = s.h.now_at().call("/said", .Some(std.json.encode(core.Said { at: trials.now(), id: "m3", kind: "text", text: "After the swap" })), key)?
-    s.b.waits("document.querySelector('.chat')?.innerText.includes('After the swap')")?
-    let _ = s.b.js("$field.focus({ preventScroll: true }); $field.setSelectionRange(5, 5); return true")?
+    let _ = s.b.js("$field.setSelectionRange(5, 5); $chat.scrollTop = 40")?
+    let before1 = stands("hello world", 5, none, 40)
+    s.b.waits(before1)?
+    let _ = s.b.js("await window.toronSwap(await (await fetch('app.wasm', { cache: 'no-store' })).arrayBuffer())")?
+    s.b.waits(before1)?
     s.b.types(" there")?
     s.b.waits("$field.value === 'hello there world'")?
+    let _ = s.h.now_at().call("/said", .Some(std.json.encode(core.Said { at: trials.now(), id: "m2", kind: "more", text: "During the swap" })), key)?
+    let _ = s.h.now_at().call("/said", .Some(std.json.encode(core.Said { at: trials.now(), id: "m2", kind: "text", text: "During the swap" })), key)?
+    s.b.waits("document.querySelector('.chat')?.innerText.includes('During the swap')")?
+
+    // Second swap: the finder open with words and its own caret, and a draft in the message box.
+    let _ = s.b.js("$field.value = 'second draft'; $field.dispatchEvent(new InputEvent('input', { bubbles: true, data: 'second draft' }))")?
+    s.b.press(seen.named("Search"))?
+    s.b.waits("document.querySelector('.veil input')")?
+    let _ = s.b.js("const q = document.querySelector('.veil input'); q.value = 'lim'; q.dispatchEvent(new InputEvent('input', { bubbles: true, data: 'lim' })); q.focus({ preventScroll: true }); q.setSelectionRange(2, 2); $chat.scrollTop = 40")?
+    let before2 = "document.querySelector('.comp textarea').value === 'second draft' && document.activeElement === document.querySelector('.veil input') && document.querySelector('.veil input').value === 'lim' && document.querySelector('.veil input').selectionStart === 2 && document.querySelector('.veil input').selectionEnd === 2 && document.querySelector('.chat').scrollTop === 40"
+    s.b.waits(before2)?
+    let _ = s.h.now_at().call("/said", .Some(std.json.encode(core.Said { at: trials.now(), id: "m3", kind: "more", text: "After the swap" })), key)?
+    let _ = s.h.now_at().call("/said", .Some(std.json.encode(core.Said { at: trials.now(), id: "m3", kind: "text", text: "After the swap" })), key)?
+    let _ = s.b.js("await window.toronSwap(await (await fetch('app.wasm', { cache: 'no-store' })).arrayBuffer())")?
+    s.b.waits(before2)?
+    s.b.waits("document.querySelector('.chat')?.innerText.includes('After the swap')")?
+    s.b.types("a")?
+    s.b.waits("document.querySelector('.veil input')?.value === 'liam'")?
     assert s.b.js(SWAP_LIES)? == ""
     s.b.picture("after-swap")?
 } }
