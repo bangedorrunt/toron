@@ -138,7 +138,12 @@ test "what waits its turn is changed in place, and what began meanwhile is not" 
     m.on(.Reword { room: "1", ask: 1 })
     m.on(.Draft { to: to.clone(), text: "no" })
     m.on(.Asis)
-    assert m.w().asks[1].text == "Then something else" && m.draft(to) == "" && m.edits is .None
+    assert m.w().asks.len() == 3 && m.w().asks[1].text == "Then something else" && m.draft(to) == "" && m.draft(TALK) == "Half a thought\n\nno" && m.edits is .None
+    // Left as it was, nothing of it is added to what is being written in the thread.
+    m.on(.Reword { room: "1", ask: 1 })
+    m.on(.Draft { to: to.clone(), text: "Then something else" })
+    m.on(.Asis)
+    assert m.draft(to) == "" && m.draft(TALK) == "Half a thought\n\nno"
     // It begins while you change it: what you wrote is not lost, and takes nobody's place.
     m.on(.Reword { room: "1", ask: 1 })
     m.on(.Draft { to: to.clone(), text: "Too late" })
