@@ -91,82 +91,82 @@ priv fn kept_filled() -> Model needs { std.sys.Fs, std.sys.Env } fails { std.sys
     m
 }
 
-priv fn kept_block(move name: str, move copy: Model) -> (str, str) {
+priv fn kept_block(move name: str, move copy: Model) -> str {
     let lines: Vec<str> = []
     for l in kept_text(copy).split("\n") { if l.trim() != "" { lines.push(l.clone()) } }
-    (name.clone(), "== $name\n${std.text.join(lines, "\n")}")
+    "== $name\n${std.text.join(lines, "\n")}"
 }
 
-priv fn kept_states() -> Vec<(str, str)> needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
-    let out: Vec<(str, str)> = []
+fn kept_states() -> Vec<(str, Model)> needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let out: Vec<(str, Model)> = []
     // Empty app and the first page, desk and phone.
-    out.push(("00 empty", "== 00 empty\n${kept_text(Model { now: 1_798_200_000_000 })}"))
+    out.push(("00 empty", Model { now: 1_798_200_000_000 }))
     let m = kept_filled()?
-    out.push(kept_block("01 home desk", m.clone()))
+    out.push(("01 home desk", m.clone()))
     m.on(.Put { spot: .Here, key: "swipes", value: "pin:snooze" })
-    out.push(kept_block("02 home phone", m.clone()))
+    out.push(("02 home phone", m.clone()))
     m.on(.Put { spot: .Here, key: "side", value: "220" })
-    out.push(kept_block("03 home narrow side", m.clone()))
+    out.push(("03 home narrow side", m.clone()))
     m.on(.Put { spot: .Here, key: "side", value: "288" })
     m.on(.Put { spot: .Here, key: "swipes", value: SWIPES_DEFAULT })
     // Every page of the settings.
     for tab in ["general", "look", "write", "changes", "keys", "agents", "fresh", "work", "projects", "machines", "who", "took", "away", "about"] {
         m.on(.Go(.Settings { tab: tab.clone(), room: "" }))
-        out.push(kept_block("10 settings $tab", m.clone()))
+        out.push(("10 settings $tab", m.clone()))
     }
     // Threads of the example, whole and with what stands beside them.
     for (room, ask) in [(1u64, 0u64), (2, 0), (3, 0)] {
         m.on(.Go(.Thread { room: "$room", ask }))
-        out.push(kept_block("20 thread $room whole", m.clone()))
+        out.push(("20 thread $room whole", m.clone()))
         m.on(.Panel)
-        out.push(kept_block("21 thread $room panel", m.clone()))
+        out.push(("21 thread $room panel", m.clone()))
         m.on(.Panel)
         m.on(.Side(.Changes))
-        out.push(kept_block("22 thread $room changes", m.clone()))
+        out.push(("22 thread $room changes", m.clone()))
         m.on(.Side(.Files))
-        out.push(kept_block("23 thread $room files", m.clone()))
+        out.push(("23 thread $room files", m.clone()))
     }
     // Menus, finder, panel and waiting words.
     m.on(.Go(.Thread { room: "1", ask: 0 }))
     let menus: Vec<(str, Menu)> = [("Thread", .Thread), ("List", .List), ("Who", .Who), ("Runs", .Runs), ("Effort", .Effort), ("Crew", .Crew), ("Later", .Later), ("Acts", .Acts), ("Aside", .Aside), ("Machines", .Machines)]
     for (name, menu) in menus {
         m.on(.Menu(menu.clone()))
-        out.push(kept_block("30 menu $name", m.clone()))
+        out.push(("30 menu $name", m.clone()))
         m.on(.Shut)
     }
     for q in ["", "lantern", "settings", "a.rs"] {
         m.on(.Seek(q.clone()))
-        out.push(kept_block("40 finder $q", m.clone()))
+        out.push(("40 finder $q", m.clone()))
     }
     m.on(.Hush)
     for i in 0..4i64 { let _ = m.log("1", 1_798_200_000_000 + i * 1000, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "Wait $i ![shot](data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%3E%3C/svg%3E)", after: [] }) }
-    out.push(kept_block("41 waiting words", m.clone()))
+    out.push(("41 waiting words", m.clone()))
     m.on(.Fold("queue 0"))
-    out.push(kept_block("42 waiting unfolded", m.clone()))
+    out.push(("42 waiting unfolded", m.clone()))
     // Pages of a thread: landing, routines, recipes, agents, files, usage.
     let places: Vec<(str, Msg)> = [("landing", .Go(.Landed { room: "1", id: "" })), ("routines", .Go(.Routines("1"))), ("recipe", .Go(.Recipe { room: "1", id: .Some(0) })), ("agents", .Go(.Agents("1"))), ("settled", .Go(.Settled("1"))), ("file", .Go(.File { room: "1", path: "README.md", line: 0 }))]
     for (name, go) in places {
         m.on(go.clone())
-        out.push(kept_block("50 $name", m.clone()))
+        out.push(("50 $name", m.clone()))
     }
     // Charts, formulas, tables and files in an answer.
     m.on(.Go(.Thread { room: "1", ask: 0 }))
     let _ = m.log("1", 1_798_200_000_000, .Answer { by: 1, epoch: 0, ask: 0, ok: true, text: "$$x^2$$\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\n```mermaid\ngraph TD\n  a-->b\n```\n\n![shot](</h/files/1-shot.png>)" })
-    out.push(kept_block("60 answer rich", m.clone()))
+    out.push(("60 answer rich", m.clone()))
     // Each state of a seat as it stands in the list.
     let seats: Vec<(str, core.At, bool)> = [("needs you", .Idle, false), ("working", .Busy, false), ("done", .Idle, false), ("stopped", .Idle, true), ("off", .Off, false)]
     for (name, at, held) in seats {
         let s = m.clone()
         s.rooms[0].world.seats[1].at = at
         if held { let _ = s.log("1", 1_798_200_000_000, .Cap { seat: 1, epoch: 0, until: core.HELD, why: "you stopped it" }) }
-        out.push(kept_block("70 seat $name", s))
+        out.push(("70 seat $name", s))
     }
     out
 }
 
 test "every page stands as it was kept" { provide { std.sys.Host } {
     let pages = kept_states()?
-    let said = std.text.join([p.1.clone() for p in pages], "\n")
+    let said = std.text.join([kept_block(p.0.clone(), p.1.clone()) for p in pages], "\n")
     if std.sys.Env.var("KEEP") is .Some(_) {
         let _ = std.sys.Fs.make_dir_all("app/kept")?
         std.sys.Fs.write("app/kept/pages.txt", std.bytes.of_str(said))?
