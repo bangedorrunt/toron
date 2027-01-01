@@ -382,7 +382,9 @@ fn routine_page(m: Model, r: Room, id: Option<u64>) -> Vec<Node> {
     }
     if p.how != "hand" {
         if p.how != "github" { kids.push(set_line("Make up for a missed time", "Once, however many were missed while the machine slept or toron was down", flip("Make up for a missed time", set.late, .Plot { field: "late", value: if set.late { "no" } else { "yes" } }))) }
-        kids.push(set_line("At most in a day", if set.most == 0 { "As many as come up" } else { "Any more in the same 24 hours are skipped" }, el("span", "num3", [words("button", "", "−").with("aria-label", "One less").when("click", .Plot { field: "most", value: "${if set.most > 0 { set.most - 1 } else { 0 }}" }), words("span", "num", if set.most == 0 { "∞" } else { "${set.most}" }), words("button", "", "+").with("aria-label", "One more").when("click", .Plot { field: "most", value: "${set.most + 1}" })])))
+        let less = words("button", "", "−").with("aria-label", "One less").when("click", .Plot { field: "most", value: "${if set.most > 0 { set.most - 1 } else { 0 }}" })
+        if set.most == 0 { less = less.with("disabled", "") }
+        kids.push(set_line("At most in a day", if set.most == 0 { "As many as come up" } else { "Any more in the same 24 hours are skipped" }, el("span", "num3", [less, words("span", "num", if set.most == 0 { "∞" } else { "${set.most}" }), words("button", "", "+").with("aria-label", "One more").when("click", .Plot { field: "most", value: "${set.most + 1}" })])))
     }
     let fits = set.words.trim() != "" && (p.how == "hand" || p.why == "" && (p.how == "github" || !p.times.is_empty()))
     let changed = there is .None || there is .Some(x) && m.differs(r, x, p)
