@@ -1,0 +1,45 @@
+/// The development-only page swap: run with tools/dev.js joining dev-swap.js into web/app.js first.
+namespace seen
+
+priv const SWAP_DESK: (u64, u64) = (1440, 900)
+priv const SWAP_LIES: str = "
+const bad = [], wide = innerWidth, seen = e => { const r = e.getBoundingClientRect(), s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && +s.opacity > 0.01 }
+const what = e => (e.getAttribute('aria-label') || e.innerText || e.className || e.tagName).toString().trim().slice(0, 40)
+const meant = (e, stop) => { for (let n = e; n && n !== stop; n = n.parentElement) { const s = getComputedStyle(n); if (s.textOverflow === 'ellipsis' || /auto|scroll/.test(s.overflowX)) return true } return false }
+if (document.scrollingElement.scrollWidth > wide + 1) bad.push('the page is ' + document.scrollingElement.scrollWidth + ' wide')
+for (const e of [document.scrollingElement, document.body, ...document.querySelectorAll('.app, .page, .beside, .scroll')]) if (e.scrollLeft) bad.push('is moved sideways: ' + (e.className || e.tagName))
+for (const e of document.querySelectorAll('.app *')) {
+  if (!seen(e) || e.closest('svg, .acts, [inert]')) continue
+  const r = e.getBoundingClientRect(), over = e.closest('.side, .page, .beside, .dlg, .menu'), page = over?.getBoundingClientRect()
+  if (e.matches('.dlg, .menu') && (r.left < -1 || r.right > wide + 1)) bad.push('lies off the page: ' + what(e))
+  if (page && page.left >= -1 && page.right <= wide + 1 && (r.right > page.right + 2 || r.left < page.left - 2) && !meant(e, over)) bad.push('sticks out: ' + what(e))
+  if (e.matches('button, a, input, textarea, select') && !(e.getAttribute('aria-label') || e.innerText?.trim() || e.title || e.placeholder)) bad.push('has no name: ' + e.outerHTML.slice(0, 80))
+}
+return [...new Set(bad)].slice(0, 12).join('\\n')"
+
+test "a new build of the page takes over without losing your place" { provide { std.sys.Host } {
+    let b = Browser.filled(SWAP_DESK.0, SWAP_DESK.1, false)?
+    defer { b.close() }
+    b.press("[...document.querySelectorAll('.card')].find(e => e.innerText.includes('Queue edits made'))")?
+    let chat = "document.querySelector('.chat')"
+    b.waits("$chat.scrollHeight > $chat.clientHeight + 300 && $chat.scrollTop > 200")?
+    let _ = b.js("$chat.scrollTop = 40")?
+    let field = "document.querySelector('.comp textarea')"
+    b.press(field)?
+    b.types("hello world")?
+    let _ = b.js("$field.setSelectionRange(5, 5)")?
+    b.press(named("Search"))?
+    b.waits("document.querySelector('.veil input')")?
+    b.types("lim")?
+    b.waits("document.querySelector('.veil input').value === 'lim'")?
+    let _ = b.js("$field.focus({ preventScroll: true }); $field.setSelectionRange(5, 5); return true")?
+    b.picture("swap-waiting")?
+    b.waits("typeof window.toronSwap === 'function'")?
+    let _ = b.js("return window.toronSwap(await (await fetch('app.wasm', { cache: 'no-store' })).arrayBuffer())")?
+    b.waits("$field.value === 'hello world' && document.activeElement === $field && $field.selectionStart === 5 && $field.selectionEnd === 5 && document.querySelector('.veil input')?.value === 'lim' && $chat.scrollTop === 40")?
+    b.types(" there")?
+    b.waits("$field.value === 'hello there world'")?
+    b.picture("after-swap")?
+    let said = b.js(SWAP_LIES)?
+    assert said == ""
+} }
