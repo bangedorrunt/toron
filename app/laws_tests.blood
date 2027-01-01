@@ -1,0 +1,199 @@
+/// Laws that hold for every case of a small made-up family: what a page shows and what a press does.
+namespace app
+
+const VALUES: [str; 3] = ["a", "b", "c"]
+
+/// What is yours stays, what you did not touch follows, and you are told where both changed it.
+priv fn merged(was: str, mine: str, now: str) -> (str, bool) {
+    (if mine != was { mine.clone() } else { now.clone() }, mine != was && now != was && mine != now)
+}
+
+test "what was changed elsewhere comes in where you did not, and is said where you both did" {
+    for was in VALUES {
+        for mine in VALUES {
+            for now in VALUES {
+                let (kept, torn) = merged(was, mine, now)
+                let case = "$was $mine $now"
+                // A workflow.
+                let m = started()?
+                m.log("1", 2000, .Recipe(.Keep { id: .None, text: "# One\n\n## A\n$was\n" }))
+                m.on(.Go(.Recipe { room: "1", id: .Some(0) }))
+                m.on(.Dish { field: "text", value: "# One\n\n## A\n$mine\n" })
+                m.log("1", 2000, .Recipe(.Keep { id: .Some(0), text: "# One\n\n## A\n$now\n" }))
+                assert "$case ${m.dish is .Some(d) && d.text == "# One\n\n## A\n$kept\n"}" == "$case true"
+                assert "$case ${m.says("changed elsewhere")}" == "$case $torn"
+                // An automation.
+                let m = started()?
+                let one = core.Routine { name: "Look", words: was.clone(), to: 1, when: "0 9 * * 1-5", next: 9000 }
+                m.log("1", 2000, .Routine(.Set { id: .None, set: one.clone() }))
+                m.on(.Go(.Routine { room: "1", id: .Some(0) }))
+                m.on(.Plot { field: "words", value: mine.clone() })
+                m.log("1", 2000, .Routine(.Set { id: .Some(0), set: core.Routine { words: now.clone(), ..one } }))
+                assert "$case ${m.plot is .Some(p) && p.set.words == kept}" == "$case true"
+                assert "$case ${m.says("changed elsewhere")}" == "$case $torn"
+                // A captain.
+                let m = started()?
+                m.log("1", 2000, .Lead { seat: .Some(1), post: core.Post { words: was.clone(), ..post_of(m.w().seats[1]) } })
+                m.on(.Go(.Captain { room: "1", seat: 1 }))
+                m.on(.Set { field: "words", value: mine.clone() })
+                m.log("1", 3000, .Lead { seat: .Some(1), post: core.Post { words: now.clone(), ..post_of(m.w().seats[1]) } })
+                assert "$case ${m.form is .Some(f) && f.post.words == kept}" == "$case true"
+                assert "$case ${m.says("changed elsewhere")}" == "$case $torn"
+            }
+        }
+    }
+}
+
+/// What is told again, else what was told before.
+priv fn again_or(new: str, old: str) -> str { if new == "" { old.clone() } else { new.clone() } }
+
+test "a tool told again keeps what is not told again" {
+    for text in ["", "new text"] {
+        for name in ["", "new name"] {
+            for given in ["", "new given"] {
+                for (at, ms, took) in [(5i64, 0i64, 0i64), (9, 0, 4), (9, 2, 2)] {
+                    let a = Act.of(core.Said { at: 5, id: "7", kind: "tool", text: "old text", name: "old name", given: "old given", bad: true }, 0, "")
+                    a.more(core.Said { at, id: "7", kind: "tool", text: text.clone(), name: name.clone(), given: given.clone(), ms })
+                    assert a.said.text == again_or(text.clone(), "old text")
+                    assert a.said.name == again_or(name.clone(), "old name")
+                    assert a.said.given == again_or(given.clone(), "old given")
+                    assert a.said.ms == took && a.said.bad && a.said.at == 5
+                }
+            }
+        }
+    }
+}
+
+test "a file is named from the folder that agents see, and anything else stays as it was" {
+    for (lead, whole) in [("/home/x/view/", true), ("/view/", true), ("home/view/", false), ("/home/x/", false), ("ls /view/", false), ("", false)] {
+        for rest in ["a.rs", "src/b c.rs", "src/b.rs"] {
+            let path = "$lead$rest"
+            let there = whole && !rest.contains(" ")
+            assert in_folder(path) == if there { rest.clone() } else { path.clone() }
+        }
+    }
+}
+
+test "words stand together over a blank end of line, and never past a heading" {
+    let f = Finder.new()
+    let .Some(what) = f.sought("nightly queue") else { assert false }
+    for (before, heading) in [("", false), ("#", true), ("##", true), ("######", true), ("   ##", true), ("#######", false), ("    ##", false), ("#x", false), ("-", false), ("```\n#", false), ("~~~\n```\n#", false)] {
+        for tail in [" ", " last "] {
+            let said = "${before}${tail}nightly\nqueue"
+            let together = (f.fits(said.clone(), what) ?? Fit { quality: 0, at: 0 }).quality >= WHOLE + TOGETHER
+            assert "$said $together" == "$said ${!heading}"
+        }
+    }
+}
+
+test "an accent that you typed counts: the word with it is the one you mean" {
+    let f = Finder.new()
+    for (plain, marked) in [("resume", "résumé"), ("cafe", "café"), ("naive", "naïve")] {
+        for said in ["$plain and $marked", "$marked and $plain", "$plain, $plain, $marked"] {
+            let .Some(sought) = f.sought(marked.clone()) else { assert false }
+            let fit = f.fits(said.clone(), sought) ?? Fit { quality: 0, at: 99 }
+            assert "$said ${fit.at}" == "$said ${std.text.find(said, marked) ?? 0}"
+        }
+    }
+}
+
+test "every find of the settings leads to its page with the search put away" {
+    let m = started()?
+    for q in ["a", "the", "key", "color", "sound"] {
+        m.on(.Go(.Settings { tab: "general" }))
+        m.on(.Sift(q.clone()))
+        let rows = m.sift_rows()
+        assert !rows.is_empty()
+        for (tab, _, target) in rows {
+            m.on(.Sift(q.clone()))
+            m.on(.SiftAlong(1))
+            m.on(.SiftOpen { tab: tab.clone(), target: target.clone() })
+            assert "$q $target ${m.sift}/${m.sift_at}" == "$q $target /0"
+            assert m.at is .Settings { tab: at, .. } && at == tab
+        }
+    }
+}
+
+/// The fields of an automation that are asked only where they can matter.
+priv fn Model.asks_for(m: Model) -> (bool, bool, bool) { (m.says("Look first, if you like"), m.says("Make up for a missed time"), m.says("At most in a day")) }
+
+test "an automation can be kept only with words and times that hold, and asks only what its kind has" {
+    for how in ["days", "each", "once", "line", "github", "hand"] {
+        for words in ["", "See what broke"] {
+            for ok in [true, false] {
+                for times in [true, false] {
+                    let m = started()?
+                    m.on(.Go(.Routine { room: "1", id: .None }))
+                    m.on(.Plot { field: "words", value: words.clone() })
+                    m.out = []
+                    m.on(.Plot { field: "how", value: how.clone() })
+                    if how == "line" { m.on(.Plot { field: "line", value: "0 9 * * *" }) }
+                    if how == "once" { m.on(.Plot { field: "date", value: "2030-01-01" }) }
+                    for o in m.out.clone() { if o.path.ends_with("/when") { m.reply(o.id, ok, if ok { std.json.encode(core.Coming { when: "", zone: "", times: if times { [9000] } else { [] } }) } else { "that time has passed" }) } }
+                    // By hand there are no times to ask for.
+                    let holds = words != "" && (how == "hand" || m.plot is .Some(p) && p.why == "" && (how == "github" || !p.times.is_empty()))
+                    let case = "$how '$words' $ok $times"
+                    let off = stands_there(view(m), { e => e.tag == "button" && read_all(.El(e.clone())).trim() == "Create" && e.attr("disabled") is .Some(_) }) is .Some(_)
+                    assert "$case $off" == "$case ${!holds}"
+                    let (first, late, most) = m.asks_for()
+                    assert "$case $first $late $most" == "$case ${how != "hand" && how != "github"} ${how != "hand" && how != "github"} ${how != "hand"}"
+                }
+            }
+        }
+    }
+}
+
+test "words put in place of ones that wait say which words they replace" {
+    let m = started("Pick a store")?
+    let _ = m.wakes(1)
+    for n in ["Then this", "And that"] { m.on(.Draft { to: .Thread { room: "1", ask: 0 }, text: n.clone() }); m.on(.Other(.Thread { room: "1", ask: 0 })); m.sent(3000)? }
+    for ask in [1u64, 2] {
+        m.on(.Reword { room: "1", ask })
+        let was = match m.edits.clone() { .Some((_, _, words)) => words, .None => "none" }
+        m.out = []
+        m.types(.Waits { room: "1", ask }, "Other words $ask")
+        assert "$ask ${m.out.any({ o => o.path.contains(was.clone()) })}" == "$ask true"
+        m.sent(3500)?
+    }
+}
+
+test "what you type as an answer answers that very question with yes" {
+    for n in [1u64, 2] {
+        let m = started("Pick a store")?
+        let epoch = m.wakes(1)
+        for i in 0..n { m.log("1", 3000, .Ask { by: 1, epoch, parent: .Some(0), to: .Some(core.YOU), kind: .Reply { choices: [] }, text: "Question $i", after: [] }) }
+        let ask = m.w().asks.len() - 1
+        m.out = []
+        m.types(.Answer { room: "1", ask }, "Blue")
+        m.sent(4000)?
+        assert m.w().asks[ask].end is .Paid { said: "Blue" }
+        assert n == 1 || m.w().asks[ask - 1].end is .Open
+    }
+}
+
+test "what a dialog is asked to make goes out, and the dialog stays to say it is at it" {
+    for kind in [Asking.New, .Folder, .Github, .Machine] {
+        for typed in ["", "lamp"] {
+            let m = started()?
+            m.on(.Ask { kind: kind.clone(), hub: "", back: false })
+            m.on(.Type(typed.clone()))
+            let before = match m.dialog.clone() { .Some(d) => d.busy.clone(), .None => "shut" }
+            m.out = []
+            m.on(.Ok)
+            assert "${std.json.encode(typed)} ${m.out.len()}" == "${std.json.encode(typed)} ${if typed == "" { 0u64 } else { 1u64 }}"
+            let after = match m.dialog.clone() { .Some(d) => d.busy.clone(), .None => "shut" }
+            assert "$typed ${after == before}" == "$typed ${typed == ""}"
+            assert after != "shut"
+
+        }
+    }
+}
+
+test "found words are marked in what is shown as words, and nowhere that is not" {
+    for (tag, class, marks) in [("code", "", 3u64), ("code", "hl", 3), ("div", "md", 3), ("div", "line md wide", 3), ("div", "", 0), ("span", "mdx", 0)] {
+        let rows: Vec<Node> = [el("div", "set", [el(tag, class, []).with("html", "<p>ab, ab and ab</p>")])]
+        let ends = mark_all(mut rows, "ab", 0)
+        assert "$tag $class ${ends[ends.len() - 1]}" == "$tag $class $marks"
+        assert read_all(rows[0]).contains("<mark") == (marks > 0)
+    }
+}
