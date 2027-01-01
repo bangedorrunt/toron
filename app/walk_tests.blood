@@ -4,6 +4,19 @@ namespace app
 
 const WALK_KEYS: [str; 18] = ["Escape", "Enter", " ", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Tab", "F6", "shift+F6", "/", "mod+f", "mod+k", "mod+e", "Backspace", "1", "2", "Home"]
 const WALK_WORDS: [str; 9] = ["a", "hello", "queue", "src/a.rs", "2", "no", "yes", "lamp", "today"]
+// Words that reach every reader of text: Markdown, formulas, tables, charts, code, scripts, wide and right-to-left letters, paths and signs.
+const KEPT_WORDS: [str; 32] = [
+    "# A heading\n\n*bold* and _italic_ and ~~gone~~", "> Quoted **words** and [a link](https://example.com/a?b=1)", "- one\n- two\n  - nested\n- [ ] task\n- [x] done", "1. first\n2. second"
+    "| a | b |\n| --- | --- |\n| 1 | 2 |", "$$x^2 + \\frac{1}{2}$$", "$$E = mc^2$$", "<math><mi>x</mi><mo>+</mo><mn>1</mn></math>"
+    "```mermaid\ngraph TD\n  a-->b\n  b-->c\n```", "```mermaid\nsequenceDiagram\n  A->>B: hello\n  B-->>A: done\n```", "```mermaid\npie\n  \"a\": 1\n  \"b\": 2\n```", "```json\n{\"a\":1,\"b\":[2,3]}\n```"
+    "```rust\nfn main() { let x = 1; }\n```", "```python\nprint('hello')\n```", "```bash\necho $$HOME\n```", "```diff\n-a\n+b\n```"
+    "مرحبا بالعالم", "שלום עולם", "日本語のテキスト", "한국어 글자와声调"
+    "中文字符", "😀🎉 wide signs", "![shot](</files/1-shot.png>)", "src/a.rs:12 and /code src/a.rs"
+    "/model opus and :name", "@ada $$HOME/path", "$$5 and :skill-name", "\u{1b}[31mred\u{1b}[0m and plain"
+    "a && b < c > d", "---\ntitle: note\n---", "hello", "today"
+]
+const KEPT_SEEDS: [u64; 24] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+const KEPT_STEPS: u64 = 40
 const WALK_PLACES: [Place; 24] = [
     Place.Home { room: "", seat: 0 }, Place.Settings { tab: "general", room: "" }
     Place.Settings { tab: "look", room: "" }, Place.Settings { tab: "write", room: "" }
@@ -24,7 +37,7 @@ struct WalkCover { pages: Vec<str> = [], buttons: Vec<str> = [], keys: Vec<str> 
 struct Wait { pub out: Out, pub said: play.Said, pub at: u64 }
 struct WalkAct { pub event: str, pub msg: Msg, pub tag: str, pub who: str, pub value: str }
 struct WalkField { pub value: str, pub msg: Msg }
-struct Walk { m: Model = Model {}, p: play.Play = play.Play {}, now: i64 = 1_798_200_000_000, log: Vec<str> = [], draft: str = "", sent: bool = false, waits: Vec<Wait> = [], step_no: u64 = 0, routes: Vec<str> = [], typed: u64 = 0, maxfields: u64 = 0, seen: Vec<str> = [], presses: Vec<str> = [], keys: Vec<str> = [], well: u64 = 0, badly: u64 = 0, pages: Vec<str> = [], acts: Vec<WalkAct> = [], fields: Vec<WalkField> = [] }
+struct Walk { m: Model = Model {}, p: play.Play = play.Play {}, now: i64 = 1_798_200_000_000, log: Vec<str> = [], draft: str = "", sent: bool = false, waits: Vec<Wait> = [], step_no: u64 = 0, routes: Vec<str> = [], typed: u64 = 0, maxfields: u64 = 0, seen: Vec<str> = [], presses: Vec<str> = [], keys: Vec<str> = [], well: u64 = 0, badly: u64 = 0, pages: Vec<str> = [], acts: Vec<WalkAct> = [], fields: Vec<WalkField> = [], words: Vec<str> = [], page: Node = .Text("") }
 
 fn walk_identity(e: El) -> str {
     let name = e.attr("aria-label") ?? e.attr("title") ?? e.attr("data-name") ?? e.attr("data-row-lane") ?? walk_words(.El(e.clone())).trim()
@@ -107,10 +120,11 @@ fn open_windows(m: Model) -> u64 {
 }
 
 fn draft_held(m: Model, els: Vec<El>, text: str) -> bool {
-    if text == "" { return true }
-    if m.kept.drafts.any({ d => d.text == text.clone() }) || m.kept.aside.any({ a => a.text == text.clone() }) || m.kept.out.any({ o => o.text == text.clone() }) { return true }
+    let want = text.trim()
+    if want == "" { return true }
+    if m.kept.drafts.any({ d => d.text.trim() == want }) || m.kept.aside.any({ a => a.text.trim() == want }) || m.kept.out.any({ o => o.text.trim() == want }) { return true }
     for e in els {
-        if e.tag == "textarea" && (e.attr("value") ?? "") == text {
+        if e.tag == "textarea" && (e.attr("value") ?? "").trim() == want {
             for (name, msg) in e.on.clone() { if name == "input" && msg is .Draft { .. } { return true } }
         }
     }
@@ -221,7 +235,8 @@ fn walk_broke(mut t: std.Tape, w: Walk, move law: str) -> str {
 /// One step by chance; returns the law that broke, or "" when all hold.
 fn Walk.step(mut w: Walk, mut t: std.Tape) -> str {
     w.step_no += 1
-    let kind = t.pick(10)
+    let words = if w.words.is_empty() { WALK_WORDS.to_vec() } else { w.words.clone() }
+    let kind = if w.words.is_empty() { t.pick(10) } else { t.pick(12) }
     w.sent = false
     w.maxfields = std.num.max(w.maxfields, w.fields.len())
     if kind == 5 {
@@ -233,7 +248,7 @@ fn Walk.step(mut w: Walk, mut t: std.Tape) -> str {
         let fresh = [a.clone() for a in w.acts.clone() if !w.seen.contains(a.who.clone())]
         let pool = if !fresh.is_empty() && t.pick(10) != 0 { fresh } else { w.acts.clone() }
         let a = pool[t.pick(pool.len())].clone()
-        let word = WALK_WORDS[t.pick(WALK_WORDS.len())].clone()
+        let word = words[t.pick(words.len())].clone()
         let value = if a.event == "rowdrop" { "middle:1" }
             else if a.event == "input" && a.msg is .Draft { .. } { "${a.value}$word" }
             else { word.clone() }
@@ -248,7 +263,7 @@ fn Walk.step(mut w: Walk, mut t: std.Tape) -> str {
         w.m.on(msg)
     } else if kind == 6 && !w.fields.is_empty() {
         let f = w.fields[t.pick(w.fields.len())].clone()
-        let word = WALK_WORDS[t.pick(WALK_WORDS.len())].clone()
+        let word = words[t.pick(words.len())].clone()
         let value = "${f.value}$word"
         w.log.push("type $word into ${f.value}")
         w.draft = value.clone()
@@ -258,13 +273,19 @@ fn Walk.step(mut w: Walk, mut t: std.Tape) -> str {
         w.answer(mut t, true)
     } else if kind == 8 {
         w.answer(mut t, false)
-    } else {
+    } else if kind <= 9 {
         let other = t.pick(5)
         if other == 0 {
             w.now += 500 + t.pick(10).to_i64() * 500
             let _ = w.p.tick(w.now)
             w.feed()
             w.log.push("news at ${w.now}")
+            if !w.words.is_empty() {
+                let word = words[t.pick(words.len())].clone()
+                w.m.on(.Go(.Thread { room: "1", ask: 0 }))
+                let _ = w.m.log("1", w.m.now, .Answer { by: 1, epoch: 0, ask: 0, ok: true, text: word.clone() })
+                w.log.push("toron says ${word[..std.num.min(word.len(), 60)]}")
+            }
         } else if other == 1 {
             w.m.now += 1000 + t.pick(10).to_i64() * 1000
             w.now = w.m.now
@@ -285,6 +306,28 @@ fn Walk.step(mut w: Walk, mut t: std.Tape) -> str {
             w.log.push("go to ${std.json.encode(place)}")
             w.m.on(.Go(place))
         }
+    } else if kind == 10 {
+        if t.pick(3) == 0 {
+            let word = words[t.pick(words.len())].clone()
+            w.m.on(.Go(.Thread { room: "1", ask: 0 }))
+            if w.m.within is .Some(_) {
+                w.m.on(.Within(word.clone()))
+                w.m.on(.Along(1))
+                w.log.push("find $word")
+            } else {
+                let key = if w.m.at is .Settings { .. } { "mod+k" } else { "mod+f" }
+                if w.m.key(key.clone()) is .Some(msg) { w.m.on(msg); w.log.push("open find with $key") }
+            }
+        } else {
+            let place = WALK_PLACES[t.pick(WALK_PLACES.len())].clone()
+            w.log.push("go to ${std.json.encode(place)}")
+            w.m.on(.Go(place))
+        }
+    } else {
+        let word = words[t.pick(words.len())].clone()
+        w.m.on(.Go(.Thread { room: "1", ask: 0 }))
+        let _ = w.m.log("1", w.m.now, .Answer { by: 1, epoch: 0, ask: 0, ok: true, text: word.clone() })
+        w.log.push("toron says ${word[..std.num.min(word.len(), 60)]}")
     }
     let new_out = w.m.out.clone()
     w.collect()
@@ -293,6 +336,7 @@ fn Walk.step(mut w: Walk, mut t: std.Tape) -> str {
     if w.sent { w.draft = "" }
     // One drawing of the page: the laws, Escape on a copy, and the handlers for the next step.
     let v = view(w.m)
+    w.page = v.clone()
     let els = walk_els(v)
     let note = std.text.join(w.log, "\n")
     let current = ""
@@ -302,9 +346,11 @@ fn Walk.step(mut w: Walk, mut t: std.Tape) -> str {
         }
     }
     let held = draft_held(w.m, els.clone(), w.draft.clone())
-    if !held && current.starts_with(w.draft.clone()) && current != w.draft { w.draft = current }
-    else if w.draft != "" && !w.sent && !held { return walk_broke(mut t, w, "what you wrote is gone") }
-    else if current.starts_with(w.draft.clone()) { w.draft = current }
+    let want = w.draft.trim()
+    let now = current.trim()
+    if !held && now.starts_with(want) && now != want { w.draft = current }
+    else if want != "" && !w.sent && !held { return walk_broke(mut t, w, "what you wrote is gone") }
+    else if now.starts_with(want) { w.draft = current }
     let dup = keys_apart(v.clone())
     if dup != "" { return walk_broke(mut t, w, "keys are not apart ($dup)") }
     if !named_els(els.clone()) { return walk_broke(mut t, w, "a button or field has no name") }
@@ -320,7 +366,7 @@ fn Walk.step(mut w: Walk, mut t: std.Tape) -> str {
         }
         copy.on(msg)
         if open_windows(copy) != open - 1 { return walk_broke(mut t, w, "Escape does not take one cover") }
-        if w.draft != "" && !(copy.kept.drafts.any({ d => d.text == w.draft.clone() }) || copy.kept.aside.any({ a => a.text == w.draft.clone() }) || copy.kept.out.any({ o => o.text == w.draft.clone() })) {
+        if !draft_held(copy, els.clone(), w.draft.clone()) {
             return walk_broke(mut t, w, "Escape took what you wrote")
         }
     }
@@ -350,7 +396,7 @@ test "a walk over the whole page by chance keeps the laws after every step" { pr
         let w = walk_filled(mut t)
         for _ in 0..WALK_STEPS {
             let broke = w.step(mut t)
-            if broke != "" { return false }
+            if broke != "" { std.test.fail_msg("walk broke on '$broke' after:\n${std.text.join(w.log, "\n")}") }
         }
         walk_merge(cover, w)
         true
@@ -414,3 +460,68 @@ test "pressing a key and then opening a dialog leaves one window for Escape to c
     m.on(m.key("Escape") ?? .Stay)
     assert open_windows(m) == 0
 }
+
+/// Kept walks: one digest per step of the whole page and of what that step sent.
+fn walk_page(n: Node) -> str { let w = std.json.Writer.new(); put(n, mut w); w.finish() }
+fn walk_hex(d: [u8; 32]) -> str { std.text.to_hex(d[..6].to_vec()) }
+
+fn walk_kept_lines(seed: u64) -> Vec<str> needs { std.sys.Fs, std.test.Asserts } {
+    let t = std.tape.fresh(seed)
+    let w = walk_filled(mut t)
+    w.words = KEPT_WORDS.to_vec()
+    let out: Vec<str> = []
+    while w.step_no < KEPT_STEPS {
+        let broke = w.step(mut t)
+        if broke != "" { std.test.fail_msg("walk $seed step ${w.step_no} broke on $broke after ${std.text.join(w.log, " / ")}") }
+        let calls = [x.out.path.clone() for x in w.waits if x.at == w.step_no]
+        let pressed = if w.log.is_empty() { "none" } else { w.log[w.log.len() - 1].clone() }
+        let what = "${pressed}\n${w.m.call}\n${std.text.join(calls, "\n")}"
+        let digest = walk_hex(std.hash.blake3(std.bytes.of_str("${walk_page(w.page.clone())}\n$what")))
+        out.push("$seed ${w.step_no} $digest")
+    }
+    out
+}
+
+/// On a difference, walk again up to that step and show what was pressed and what was new in the page.
+fn walk_kept_report(seed: u64, at: u64) -> str needs { std.sys.Fs, std.test.Asserts } {
+    let t = std.tape.fresh(seed)
+    let w = walk_filled(mut t)
+    w.words = KEPT_WORDS.to_vec()
+    let prev: Node = .Text("")
+    let pressed = "none"
+    let calls = ""
+    while w.step_no < at {
+        prev = w.page.clone()
+        let broke = w.step(mut t)
+        if broke != "" { return "broke on $broke" }
+        pressed = if w.log.is_empty() { "none" } else { w.log[w.log.len() - 1].clone() }
+        calls = std.text.join([x.out.path.clone() for x in w.waits if x.at == w.step_no], " ")
+    }
+    let new_part = diff(prev, w.page.clone())
+    "pressed '$pressed' calls '$calls'; new in page: ${new_part[..std.num.min(new_part.len(), 300)]}"
+}
+
+@timeout(ms: 120000)
+test "kept walks see the same page at every step" { provide { std.sys.Host } {
+    let all: Vec<str> = []
+    for seed in KEPT_SEEDS { for l in walk_kept_lines(seed) { all.push(l.clone()) } }
+    let said = std.text.join(all, "\n")
+    if std.sys.Env.var("KEEP") is .Some(_) {
+        let _ = std.sys.Fs.make_dir_all("app/kept")?
+        std.sys.Fs.write("app/kept/walks.txt", std.bytes.of_str(said))?
+    } else {
+        let was = std.sys.Fs.read_text("app/kept/walks.txt") catch { std.sys.IoError { .. } => "", std.Malformed { .. } => "" }
+        if was == "" { std.test.fail_msg("no kept walks; run KEEP=1 blood test app -k 'kept walks'") }
+        let a = said.split("\n")
+        let b = was.trim().split("\n")
+        let i = 0u64
+        while i < a.len() && i < b.len() && a[i] == b[i] { i += 1 }
+        if i < a.len() || i < b.len() {
+            let where_at = if i < a.len() { a[i].clone() } else { b[i].clone() }
+            let parts = where_at.split(" ")
+            let seed = std.text.parse_u64(parts[0]) ?? 0u64
+            let step = std.text.parse_u64(parts[1]) ?? 0u64
+            std.test.fail_msg("kept walk differs at line ${i + 1}: ${where_at} ${walk_kept_report(seed, step)}")
+        }
+    }
+} }
