@@ -45,7 +45,7 @@ priv fn boxes_in(svg: str) -> Vec<(i64, i64, i64, i64)> {
 priv fn at_of(s: str, key: str) -> i64 { let i = std.text.find(s, " $key=\"") ?? return 0; let from = i + key.len() + 3; let z = std.text.find_from(s, "\"", from) ?? return 0; std.text.parse_i64(s[from..z]) ?? 0 }
 
 test "what cannot be read is not drawn, and what an agent writes in it stays words" {
-    for bad in ["", "flowchart TD\n  A -->", "flowchart TD\n  subgraph x\n  A", "graph TD\n A[no end", "sequenceDiagram\n  loop x\n  A->>B: y", "sequenceDiagram\n  nothing", "pie\n  \"a\" : -1", "gantt\n  x : after nobody, 3d", "sankey-beta\n a,b,1", "nothing\n a", "erDiagram\n  A -- B", "stateDiagram-v2\n  state A {", "gitGraph\n  merge nobody", "xychart-beta\n  bar [1, x]"] { assert "$bad ${diagram(bad) is .None}" == "$bad true" }
+    for bad in ["", "flowchart TD\n  A -->", "flowchart TD\n  subgraph x\n  A", "graph TD\n A[no end", "sequenceDiagram\n  loop x\n  A->>B: y", "sequenceDiagram\n  else alone\n  A->>B: y", "sequenceDiagram\n  end\n  A->>B: y", "sequenceDiagram\n  nothing", "pie\n  \"a\" : -1", "gantt\n  x : after nobody, 3d", "sankey-beta\n a,b,1", "nothing\n a", "erDiagram\n  A -- B", "stateDiagram-v2\n  state A {", "gitGraph\n  merge nobody", "xychart-beta\n  bar [1, x]"] { assert "$bad ${diagram(bad) is .None}" == "$bad true" }
     let d = diagram("flowchart TD\n  A[\"<img src=x onerror=alert(1)><b>bold</b> & more\"] --> B[\"#quot;said#quot;\"]\n  style A fill:url(//x.org),stroke:#f00,background:red\n  click A \"javascript:alert(1)\"") ?? "none"
     assert !d.contains("<img") && !d.contains("url") && !d.contains("javascript") && !d.contains("background") && d.contains("bold &amp; more") && d.contains("&quot;said&quot;") && d.contains("stroke:#f00;")
     // It takes the place of its words, which stay beside it.
@@ -167,4 +167,19 @@ test "a line that leads back goes round with its own curve" {
         if cx - x == 46 { round = true }
     }
     assert round
+}
+
+test "a sequence frame stays wide enough for its actors and notes" {
+    let long = SAMPLES[5].1.replace("participant C as Captain", "participant C as Captain of the whole wide world and its crew")
+    let svg = diagram(long) ?? ""
+    let edges: Vec<i64> = []
+    for part in svg.split("<rect class=\"frame\"") {
+        if part.starts_with("<svg") { continue }
+        edges.push(at_of(part, "x") + at_of(part, "width"))
+    }
+    let texts: Vec<i64> = []
+    for part in svg.split("<text") { if part.starts_with("<svg") { continue }; texts.push(at_of(part, "x")) }
+    let far = texts.fold(0i64, { a, b => if b > a { b } else { a } })
+    let near = edges.fold(1_000_000i64, { a, b => if b < a { b } else { a } })
+    assert !edges.is_empty() && near >= far - 100
 }
