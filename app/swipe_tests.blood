@@ -89,3 +89,14 @@ test "a swipe setting that no longer makes sense falls back to the default pair"
     assert swipes_of("settle:bogus") == ("settle", "snooze")
     assert swipes_of("") == ("settle", "snooze")
 }
+
+priv fn dead(m: Model) -> Vec<bool> { [b.attr("disabled") is .Some(_) for b in acts_of(m, "t1/0")] }
+
+test "a swipe button that cannot do anything for a thread stays in its place and does nothing" {
+    let m = started("Say hello")?
+    m.on(.Put { spot: .Here, key: "swipe_second", value: "unread" })
+    assert dead(m) == [false, true]
+    let e = m.wakes(1)
+    m.log("1", 5000, .Ask { by: 1, epoch: e, parent: .Some(0), to: .Some(core.YOU), kind: .Reply { choices: [] }, text: "Which one?", after: [] })
+    assert dead(m) == [true, true]
+}
