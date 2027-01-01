@@ -181,3 +181,70 @@ test('sliding off a held middle button before the second still follows to the en
     s.global('pointerup')
   } finally { s.done() }
 })
+
+test('the very first scroll up after opening or a draw is seen, without any dataset on .chat', () => {
+  for (const after_draw of [false, true]) {
+    const s = scene()
+    try {
+      s.chat.scrollHeight = 5000
+      s.chat.scrollTop = 4680
+      s.app.paged()
+      s.frame()
+      if (after_draw) s.frame()
+      assert.equal(s.chat.dataset.top, undefined, '.chat keeps no dataset.top')
+      // First scroll event: a hand goes from the end up to 4680 -> 4000.
+      s.chat.scrollTop = 4000
+      s.fire('scroll')
+      const calls = s.calls.length, held = s.chat.scrollTop
+      s.frame(() => { s.grow(93) })
+      assert.equal(JSON.stringify(s.calls.slice(calls)), '[]', 'the next line does not pull after draw=' + after_draw + ' top=' + s.chat.scrollTop + ' calls=' + JSON.stringify(s.calls))
+      assert.equal(s.chat.scrollTop, held)
+      // Reaching the end by hand follows again.
+      s.chat.scrollTop = s.end()
+      s.fire('scroll')
+      s.frame(() => { s.grow(93) })
+      assert.ok(s.calls.length > calls, 'follows again at the end')
+    } finally { s.done() }
+  }
+})
+
+test('a running output box keeps its last place across a draw without dataset.top', () => {
+  const src2 = src
+  let listeners = {}, timers = new Map(), tid = 1, clock = 0
+  const gave = {
+    _top: 400, clientHeight: 200, scrollHeight: 600,
+    get scrollTop() { return this._top },
+    set scrollTop(v) { this._top = Math.min(Math.max(0, v), Math.max(0, this.scrollHeight - this.clientHeight)) },
+    dataset: {},
+    closest: sel => sel.includes('.gave') ? gave : null,
+  }
+  const root = {
+    dataset: {}, style: {}, children: [],
+    querySelector: () => null,
+    querySelectorAll: sel => sel.includes('.gave-edge') ? [] : sel.includes('.gave') ? [gave] : [],
+    addEventListener(type, fn) { (listeners[type] ??= []).push(fn) },
+  }
+  const prev = {}
+  for (const k of ['addEventListener', 'document', 'matchMedia', 'innerWidth', 'innerHeight', 'setTimeout', 'clearTimeout', 'getComputedStyle', 'ResizeObserver', 'performance']) prev[k] = globalThis[k]
+  globalThis.addEventListener = () => {}
+  globalThis.document = { documentElement: { dataset: {}, style: { setProperty() {} } }, body: { style: { setProperty() {} }, classList: { add() {}, remove() {} }, append() {} }, activeElement: null, addEventListener() {} }
+  globalThis.matchMedia = () => ({ matches: false })
+  globalThis.innerWidth = 1280; globalThis.innerHeight = 800
+  globalThis.setTimeout = (fn, ms) => { const id = tid++; timers.set(id, { at: clock + ms, fn }); return id }
+  globalThis.clearTimeout = id => timers.delete(id)
+  globalThis.getComputedStyle = () => ({ getPropertyValue: () => '' })
+  globalThis.ResizeObserver = undefined
+  globalThis.performance = { now: () => 10_000 }
+  const app = {}
+  eval(src2.replace(/export /g, '') + '; moves')(root, app)
+  try {
+    app.before()(); app.drawn()
+    gave.dataset.top = undefined // a draw renews its attributes
+    gave.scrollTop = 100
+    for (const fn of listeners.scroll ?? []) fn({ target: gave })
+    assert.equal(gave.dataset.follow, 'no', 'the first hand scroll up after a draw is seen')
+    gave.scrollHeight += 93
+    app.drawn()
+    assert.equal(gave.scrollTop, 100, 'new output does not pull the reader back')
+  } finally { for (const k in prev) globalThis[k] = prev[k] }
+})
