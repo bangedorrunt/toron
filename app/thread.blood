@@ -175,6 +175,19 @@ priv fn turn(m: Model, r: Room, t: Vec<u64>, a: u64, mut out: Vec<Bit>) {
     let from = r.times.raised[a]
     let to = r.times.ended[a]
     let open = w.open(a)
+    // A memory being shortened says so while it is asked for, and leaves a divider with its token counts.
+    if m.out.any({ o => o.path.contains("/mind/") && o.path.ends_with("/less") }) {
+        out.push(Bit { at: END, node: el("div", "who msg", [icon("brain"), words("span", "", "Compacting...")]).with("role", "status").with("aria-live", "polite").keyed("compacting$a") })
+    }
+    for s in m.streams {
+        if s.room != r.who { continue }
+        for i in 0..s.acts.len() {
+            let x = s.acts[i]
+            if x.said.name != "compact" { continue }
+            let why = if x.said.bad && x.said.text.trim() != "" { " · ${x.said.text.trim()}" } else { "" }
+            out.push(Bit { at: x.said.at, node: el("div", "who msg", [icon("brain"), words("span", "", "Context compacted"), words("span", "small mute", "(${tokens(x.said.read)} → ${tokens(x.said.wrote)} tokens)$why")]).keyed("compact${x.said.id}") })
+        }
+    }
     let name = r.name_of(w.asks[a].to)
     // A run says what it is by its steps; what one of them asked of you is a question.
     if r.job([a]) is .Some(j) { out.push(Bit { at: from, node: run_card(m, r, j).keyed("q$a") }); return }
