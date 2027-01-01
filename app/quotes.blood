@@ -112,14 +112,17 @@ fn quote_line_of(patch: str, row: u64) -> u64 {
     0
 }
 
-/// Whether the rows of `patch` for `path` hold `wanted`, and where its lines stand now.
-fn find_excerpt(patch: str, path: str, wanted: Vec<str>) -> Option<(u64, u64)> {
+/// Whether the rows of `patch` for `path` hold `wanted`, and where its lines stand now: of several such places
+/// the one nearest `near`, so lines that did not move stay.
+fn find_excerpt(patch: str, path: str, wanted: Vec<str>, near: u64) -> Option<(u64, u64)> {
     let rows: Vec<Row> = []
     let seen = false
     for f in files_of(patch) {
         if f.path == path { rows = f.rows.clone(); seen = true; break }
     }
     if !seen || wanted.is_empty() { return .None }
+    let best: Option<(u64, u64)> = .None
+    let off = 0u64
     for i in 0..rows.len() {
         if i + wanted.len() > rows.len() { break }
         let same = true
@@ -131,10 +134,12 @@ fn find_excerpt(patch: str, path: str, wanted: Vec<str>) -> Option<(u64, u64)> {
         if same {
             let a = rows[i]
             let z = rows[i + wanted.len() - 1]
-            return .Some((if a.kind == "minus" { a.old } else { a.new }, if z.kind == "minus" { z.old } else { z.new }))
+            let from = if a.kind == "minus" { a.old } else { a.new }
+            let far = if from > near { from - near } else { near - from }
+            if best is .None || far < off { best = .Some((from, if z.kind == "minus" { z.old } else { z.new })); off = far }
         }
     }
-    .None
+    best
 }
 
 /// Follows a waiting remark only when a newer program of the same asks arrived:
@@ -154,7 +159,7 @@ fn Model.refile(mut m: Model) {
             if r.world.programs[n].asks == q.asks && r.world.programs[n].patch != "" { newest = n.to_i64() }
         }
         if newest < 0 { kept.push(q.clone()); continue }
-        let moved = find_excerpt(r.world.programs[newest.to_u64()].patch, q.path.clone(), quote_lines(q.excerpt.clone()))
+        let moved = find_excerpt(r.world.programs[newest.to_u64()].patch, q.path.clone(), quote_lines(q.excerpt.clone()), q.from)
         if moved is .Some((from, to)) {
             let label = if from == to { "L$from" } else { "L$from to L$to" }
             kept.push(Quote { text: "${label}\n\n```diff\n${q.excerpt}\n```", from, to_line: to, program: newest.to_u64(), stale: false, ..q.clone() })

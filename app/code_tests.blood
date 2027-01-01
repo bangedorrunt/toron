@@ -634,3 +634,16 @@ test "a long line with a catastrophic pattern stays alive" {
     let (spans, why) = app.found_at(line, core.Sought { text: "(a+)+$", pattern: true, exact: true })
     assert why == "" && spans.is_empty()
 }
+
+test "a remark on lines that stand twice stays on its own" {
+    let m = altered(TWO)?
+    m.on(.Line { program: 0, row: 3, range: false })
+    m.on(.Draft { to: .Line { room: "1", program: 0, row: 3, last: 3 }, text: "This one" })
+    m.on(.Collect(.Line { room: "1", program: 0, row: 3, last: 3 }))
+    assert quote_range(m.kept.quotes[0]) == "L4"
+    // The new program adds the same line at the top as well.
+    let twice = "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -0,0 +1 @@\n+4\n@@ -3,2 +4 @@\n+4\n"
+    m.rooms[0].world.programs.push(core.Program { asks: m.rooms[0].world.programs[0].asks.clone(), patch: twice })
+    m.refile()
+    assert quote_range(m.kept.quotes[0]) == "L4"
+}
