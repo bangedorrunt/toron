@@ -244,17 +244,17 @@ priv fn file_body(m: Model, r: Room, path: str, line: u64) -> Vec<Node> {
     match kind {
         "words" => {
             let inner = html_of(body, "", r.files)
-            if m.file_find is .Some(q) && q.text.trim() != "" {
+            if m.file_find is .Some(q) {
                 let l = Bare.of(inner)
-                let found = Finder.new().find(l.text, q.text.clone())
+                let found = m.file_found(q.text.clone())
                 let all = found.len()
                 let at = if all == 0 { 0 } else { q.at % all }
-                let marked = marked(Finder.new(), inner, q.text.clone(), mut 0, at)
-                let field = El { tag: "input", attrs: [("autofocus", ""), ("autocomplete", "off"), ("spellcheck", "false"), ("placeholder", "Find in this file"), ("aria-label", "Find in this file"), ("value", q.text.clone())], on: [("input", .FileFind("")), ("Enter", .FileAlong(1)), ("Escape", .FileFind(""))] }
-                let bar = el("div", "within g", [icon("search", "mute"), .El(field), words("span", if all == 0 { "num bad" } else { "num mute" }, if all == 0 { "0/0" } else { "${at + 1}/$all" }).with("role", "status"), tool("chevron-up", "The one before", .FileAlong(-1)), tool("chevron-down", "The next one", .FileAlong(1)), tool("x", "Close", .FileFind(""))]).with("role", "search")
+                let marked = if q.text.trim() == "" { inner } else { marked(Finder.new(), inner, q.text.clone(), mut 0, at) }
+                let field = El { tag: "input", attrs: [("autofocus", ""), ("autocomplete", "off"), ("spellcheck", "false"), ("placeholder", "Find in this file"), ("aria-label", "Find in this file"), ("value", q.text.clone())], on: [("input", .FileTyped("")), ("Enter", .FileAlong(1)), ("shift+Enter", .FileAlong(-1)), ("Escape", .FileFind(""))] }
+                let bar = el("div", "within g", [icon("search", "mute"), .El(field), words("span", if all == 0 { "num bad" } else { "num mute" }, if q.text.trim() == "" { "" } else if all == 0 { "0/0" } else { "${at + 1}/$all" }).with("role", "status"), find_step(all, "chevron-up", "The one before", .FileAlong(-1)), find_step(all, "chevron-down", "The next one", .FileAlong(1)), tool("x", "Close", .FileFind(""))]).with("role", "search")
                 return [bar, html("div", "md look", marked)]
             }
-            return [el("div", "btns", [btn("Find in this file", "sm", .FileFind("a"))]), html("div", "md look", inner)]
+            return [el("div", "btns", [btn("Find in this file", "sm", .FileTyped(""))]), html("div", "md look", inner)]
         }
         "drawing" => if diagram(body) is .Some(svg) { return [html("div", "md look", "<div class=\"code drawn\"><div class=\"rolls\">$svg</div></div>")] }
         "sheet" => return sheet_of(body, if std.text.lower(path).ends_with(".tsv") { '\t' } else { ',' })
