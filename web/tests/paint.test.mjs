@@ -296,3 +296,14 @@ test('words still being typed go onto the picture at the next press, Add to chat
     assert.deepEqual(w.p.marks().map(m => m.text), ['First', 'Second'], what)
   }
 })
+
+test('Undo is greyed while there is nothing to take back', () => {
+  const w = scene()
+  const undo = w.buttons.find(b => b.dataset.paint === 'undo'), canvas = w.buttons.find(b => b.tag === 'canvas')
+  assert.equal(undo.disabled, true)
+  canvas.listeners.pointerdown({ clientX: 10, clientY: 10, pointerId: 1, stopPropagation() {} })
+  canvas.listeners.pointerup({ pointerId: 1, stopPropagation() {} })
+  assert.equal(undo.disabled, false)
+  w.p.undo()
+  assert.equal(undo.disabled, true)
+})

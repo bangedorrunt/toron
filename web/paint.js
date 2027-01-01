@@ -24,6 +24,7 @@ const distance = (x, y, ax, ay, bx, by) => {
 
 export function painter(veil, pic, app, onDone = () => {}, opts = {}) {
   const width = pic.naturalWidth || pic.width || 800, height = pic.naturalHeight || pic.height || 600
+  let undo_button
   let scale = 1, stroke = 4, label_size = 20
   let tool = 'draw', color = 0, marks = [], past = [], live = null, live_id = null, input = null
   const canvas = Object.assign(document.createElement('canvas'), { className: 'paint', width, height })
@@ -67,7 +68,7 @@ export function painter(veil, pic, app, onDone = () => {}, opts = {}) {
     b.dataset.color = String(i)
     groups.append(b)
   }
-  button('undo', 'Undo', undo)
+  undo_button = button('undo', 'Undo', undo)
   button('save', 'Save', () => { keep_words(); save() })
   const deliver = () => canvas.toBlob(blob => {
     if (!blob) return
@@ -106,6 +107,7 @@ export function painter(veil, pic, app, onDone = () => {}, opts = {}) {
     ctx.drawImage(pic, 0, 0, width, height)
     for (const m of marks) mark(m)
     if (live) mark(live)
+    if (undo_button) undo_button.disabled = !past.length
   }
   // The upper mark touched by `x, y` goes first, by distance to its stroke rather than a loose box.
   function erase(x, y) {
