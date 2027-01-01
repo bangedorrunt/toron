@@ -184,3 +184,12 @@ test "a rowdrop carries its lane and place into the layout" {
     m.on(Msg.RowAct { key: "project", what: "" }.saying("hidden"))
     assert m.row_layout().hidden.any({ t => t.id == "project" })
 }
+
+test "there is nothing to reset while the row is as it came" {
+    let m = some_threads(["One"])?
+    m.on(.Go(.Settings { tab: "general" }))
+    assert view(m).all_of("sm").any({ e => e.on.any({ n => n.1 == .RowReset }) && e.attr("disabled") is .Some(_) })
+    m.on(.RowSpace { key: "project" })
+    m.on(.RowMove { key: "project", lane: "middle", at: 0 })
+    assert view(m).all_of("sm").any({ e => e.on.any({ n => n.1 == .RowReset }) && e.attr("disabled") is .None })
+}
