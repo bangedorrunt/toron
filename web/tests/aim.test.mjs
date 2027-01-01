@@ -276,3 +276,26 @@ test('keys on the separator under output count from how tall the output is now',
     assert.deepEqual(sent, ['44', '76', '16', '300', ''])
   } finally { for (const k in prev) globalThis[k] = prev[k] }
 })
+
+test('opening a step makes the tool calls region that much taller', () => {
+  const heard = {}
+  const step = { offsetHeight: 250, firstElementChild: { offsetHeight: 28 } }
+  let open = [step]
+  const region = { style: {}, scrollTop: 0, scrollHeight: 0, clientHeight: 0, matches: sel => sel === '.tool-calls', querySelectorAll: () => open, classList: { toggle() {} } }
+  const root = { dataset: {}, style: {}, children: [], querySelector: () => null, querySelectorAll: sel => sel.includes('.tool-calls') ? [region] : [], addEventListener(type, fn) { (heard[type] ??= []).push(fn) } }
+  const prev = {}
+  for (const k of ['addEventListener', 'document', 'matchMedia', 'ResizeObserver', 'setTimeout', 'requestAnimationFrame']) prev[k] = globalThis[k]
+  globalThis.addEventListener = () => {}
+  globalThis.document = { documentElement: { dataset: {}, style: { setProperty() {} } }, body: { style: { setProperty() {} }, classList: { add() {}, remove() {} }, append() {} }, activeElement: null, addEventListener() {} }
+  globalThis.matchMedia = () => ({ matches: false })
+  globalThis.ResizeObserver = undefined
+  globalThis.setTimeout = globalThis.requestAnimationFrame = () => 0
+  try {
+    eval(src.replace(/export /g, '') + '; moves')(root, { event() {} })
+    for (const fn of heard.toggle ?? []) fn({ target: step })
+    assert.equal(region.style.maxHeight, 'calc(min(18rem, 50dvh) + 222px)')
+    open = []
+    for (const fn of heard.toggle) fn({ target: step })
+    assert.equal(region.style.maxHeight, '')
+  } finally { for (const k in prev) globalThis[k] = prev[k] }
+})

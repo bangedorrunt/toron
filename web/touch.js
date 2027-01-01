@@ -147,9 +147,15 @@ export function moves(root, app) {
     if (at_end(gave) || Math.abs(now - drawnEnd) <= 8) gave.dataset.follow = ''
     else if (now < was - 1) gave.dataset.follow = 'no'
   }, true)
-  const fades = () => { for (const n of $$('.tool-calls, .list')) { n.classList.toggle('fade-top', n.scrollTop > 1); n.classList.toggle('fade-bottom', n.scrollHeight - n.clientHeight - n.scrollTop > 1) } }
+  // A step opened inside the region makes it that much taller, so its output does not scroll in a slot.
+  const grown = n => {
+    const more = [...n.querySelectorAll('details[open]')].reduce((h, d) => h + d.offsetHeight - d.firstElementChild.offsetHeight, 0)
+    n.style.maxHeight = more ? 'calc(min(18rem, 50dvh) + ' + more + 'px)' : ''
+  }
+  const fades = () => { for (const n of $$('.tool-calls, .list')) { if (n.matches?.('.tool-calls')) grown(n); n.classList.toggle('fade-top', n.scrollTop > 1); n.classList.toggle('fade-bottom', n.scrollHeight - n.clientHeight - n.scrollTop > 1) } }
   root.addEventListener('scroll', ev => { if (ev.target.closest?.('.tool-calls, .list')) fades() }, true)
   addEventListener('resize', () => { slides(); fades() })
+  root.addEventListener('toggle', fades, true)
 
   // ---- the row under the mouse says more about itself after a moment
   let over = null, soon = 0
