@@ -2,24 +2,24 @@
 namespace toron
 
 /// Replaces machine times, keys, hashes and folder names with words, so a walk is the same anywhere.
+priv fn is_hex(b: u8) -> bool { b >= '0' && b <= '9' || b >= 'a' && b <= 'f' || b >= 'A' && b <= 'F' }
+priv fn is_up(b: u8) -> bool { b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' }
+
 priv fn walk_plain(s: str, dir: str, owner: str, tree: str, seat: str, stale: str, wrong: str) -> str {
     let out = s.replace(dir.clone(), "DIR")
     for k in [owner.clone(), tree.clone(), seat.clone(), stale.clone(), wrong.clone()] { out = out.replace(k, "KEY") }
     let clean = ""
     let i = 0u64
     while i < out.len() {
-        let c = out.byte(i)
-        let hex = c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'
-        if hex {
-            let j = i
-            while j < out.len() {
-                let b = out.byte(j)
-                if !(b >= '0' && b <= '9' || b >= 'a' && b <= 'f' || b >= 'A' && b <= 'F') { break }
-                j += 1
-            }
-            if j - i >= 10 { clean.push("HEX") } else { clean.push(out[i..j].clone()) }
-            i = j
-        } else { clean.push(out[i..i + 1].clone()); i += 1 }
+        let h = i
+        while h < out.len() && is_hex(out.byte(h)) { h += 1 }
+        let w = i
+        while w < out.len() && is_up(out.byte(w)) { w += 1 }
+        let j = if h > w { h } else { w }
+        if j == i { clean.push(out[i..i + 1].clone()); i += 1 }
+        else if j - i >= 10 { clean.push("HEX"); i = j }
+        else if j - i >= 8 && w == j { clean.push("WORD"); i = j }
+        else { clean.push(out[i..j].clone()); i = j }
     }
     clean
 }
@@ -119,6 +119,13 @@ test "fixed walks over the daemon's routes stand as they were kept" { provide { 
             for l in walk_lines(seed, h, keys.clone(), dir.clone()) { lines.push(l.clone()) }
         }
     }
+    let hub = std.sync.Shared.new_mutex<Hub>(Hub { home: "$dir/home", me: "/bin/toron", key: owner.clone(), name: "kept", port: 7717, shelf: Shelf {}, projects: [], machines: [] })
+    defer hub.release_mutex_with({ move h => {} })
+    provide { Hall(hub, "$dir/web"), http.WorkerLane.None, http.SseHub.None, http.Ticker.None, http.PipeLane.None, http.LiteralLookup } {
+        for seed in 0..3u64 {
+            for l in hall_lines(seed, hub, dir.clone(), owner.clone()) { lines.push(l.clone()) }
+        }
+    }
     let said = "${std.text.join(lines, "\n")}\n"
     let kept = std.sys.Fs.read_text("daemon/kept/walks.txt") ?? ""
     if std.sys.Env.var("KEEP") is .Some(_) {
@@ -135,3 +142,35 @@ test "fixed walks over the daemon's routes stand as they were kept" { provide { 
         assert "SAME($at) before=$before\n  kept=$a_line\n  new =$b_line" == "SHOW"
     }
 } }
+
+/// A walk over the hub's own routes, with the same seeds and a made-up house behind it.
+priv fn hall_step(n: u64) -> (str, str, str, str) {
+    let routes: Vec<(str, str)> = [
+        ("GET", "/"), ("GET", "/index.html"), ("GET", "/feed"), ("GET", "/ready"),
+        ("GET", "/need"), ("GET", "/limits"), ("GET", "/alerts"), ("GET", "/signed"),
+        ("GET", "/pack/1"), ("GET", "/p/1/world"), ("GET", "/p/1/log"), ("GET", "/p/1/now"),
+        ("GET", "/m/there/p/1/world"), ("GET", "/?key=wrong"), ("GET", "/app.wasm"),
+        ("POST", "/wish"), ("POST", "/reach/there"), ("POST", "/steer"), ("POST", "/gone"),
+        ("POST", "/broke"), ("POST", "/down"), ("POST", "/mark"), ("POST", "/pair"),
+        ("POST", "/enter"), ("POST", "/need"), ("POST", "/limits/look"),
+        ("POST", "/alerts"), ("POST", "/coming/abc"), ("POST", "/p/1/tell"), ("POST", "/m/there/p/1/tell"),
+    ]
+    let bodies: Vec<str> = ["", "{}", "not json", "{\"key\":\"set/theme\",\"value\":\"=night\"}", "{\"when\":{\"at\":\"12:00\"}}"]
+    let r = routes[(n * 7 + 1) % routes.len()].clone()
+    (r.0, r.1, bodies[(n * 11 + 3) % bodies.len()].clone(), if n % 5 == 0 { "If-None-Match" } else { "" })
+}
+
+priv fn hall_lines(seed: u64, hub: std.sync.Shared<std.sync.Mutex<Hub>>, dir: str, key: str) -> Vec<str> needs { http.Exchange } {
+    let out: Vec<str> = []
+    for s in 0..40u64 {
+        let (method, path, body, header) = hall_step(s + seed * 100)
+        let req = if method == "GET" { http.TestReq.get(path.clone()) } else { http.TestReq.post(path.clone()) }
+        let req = req.bearer(key.clone()).body_text(body.clone())
+        let req = if header != "" { req.header(header.clone(), "1") } else { req }
+        let res = http.call_exchange(req)
+        let text = std.text.from_utf8_lossy(res.body.view_of())
+        let digest = core.short_hash(std.bytes.of_str(walk_plain(text, dir, key.clone(), "", "", "", "")))
+        out.push("${seed} ${s} H $method $path ${res.status} $digest")
+    }
+    out
+}
