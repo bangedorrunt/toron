@@ -48,10 +48,10 @@ export function moves(root, app) {
   }
   const hold = (el, chat) => {
     if (aim_el === el) return
-    if (el && chat) chat.scrollTo({ top: chat.scrollTop, behavior: 'instant' })
-    else if (!el) clearTimeout(aim_timer)
+    if (!el) { loosen(); return }
+    if (chat) chat.scrollTo({ top: chat.scrollTop, behavior: 'instant' })
     aim_el = el; aim_timer = 0
-    if (el && chat && !at_end(chat)) aim_timer = setTimeout(loosen, 1000)
+    if (chat && !at_end(chat)) aim_timer = setTimeout(loosen, 1000)
   }
   app.aim_before = () => aims() ? aim_el.getBoundingClientRect().top : null
   app.aim_after = top => {
