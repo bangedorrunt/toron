@@ -4,7 +4,7 @@ namespace app
 
 pub fn view(m: Model) -> Node {
     let bare = m.rooms.is_empty()
-    let beside = m.panel && m.at is .Thread { .. }
+    let beside = m.panel_beside()
     let class = "app"
     if beside { class.push(if m.full { " panel full" } else { " panel" }) }
     if bare { class.push(" bare in") } else if m.inside { class.push(" in") }
@@ -227,6 +227,9 @@ fn composer(m: Model, to: To, hint: str, big: bool) -> Node {
     kids.push(el("div", "bar", bar).keyed("bar"))
     el("div", if big { "comp" } else { "comp g lit" }, kids).keyed("comp")
 }
+
+/// Whether the panel stands beside what is on the page.
+fn Model.panel_beside(m: Model) -> bool { m.panel && m.at is .Thread { .. } }
 
 // Menus
 

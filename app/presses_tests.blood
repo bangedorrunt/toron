@@ -1,0 +1,283 @@
+/// Every press on every kept page, and what is different after it, so nothing that a press does changes unseen.
+/// `KEEP=1 blood test app -k "every press does what it was kept doing"` writes `app/kept/presses.txt` anew.
+namespace app
+
+/// What a person types: two words, and one that finds nothing.
+priv const TYPED: [str; 3] = ["lantern", "queue", "zzqx"]
+
+priv fn kept_short(s: str, most: u64) -> str {
+    let one = s.replace("\n", "⏎")
+    if one.len() <= most { return one }
+    let end = most
+    while !std.text.is_char_boundary(one, end) { end -= 1 }
+    "${one[..end]}…"
+}
+
+priv fn kept_menu(m: Menu) -> str {
+    match m { .Thread => "Thread", .List => "List", .Who => "Who", .Runs => "Runs", .Effort => "Effort", .Crew => "Crew", .Later => "Later", .Acts => "Acts", .Aside => "Aside", .Machines => "Machines", .File { room, path } => "File $room:$path" }
+}
+
+priv fn kept_asking(a: Asking) -> str {
+    match a { .Add => "Add", .New => "New", .Folder => "Folder", .Github => "Github", .Far => "Far", .On => "On", .Machine => "Machine", .Phone => "Phone", .Join { room } => "Join $room", .Name { room, ask } => "Name $room/$ask", .Until { room, ask } => "Until $room/$ask", .Called { hub } => "Called $hub", .Road { hub } => "Road $hub", .Sure { title, .. } => "Sure '$title'" }
+}
+
+priv fn kept_slot(s: Slot) -> str {
+    match s { .Form { field } => "form $field", .Seat { room, seat, field } => "seat $room/$seat $field", .Put { key, .. } => "put $key" }
+}
+
+priv fn kept_places(all: Vec<Place>) -> Vec<str> { [std.json.encode(p) for p in all] }
+
+/// What a hand would see of the model: each thing by its name, a list item by item.
+priv fn kept_one(name: str, value: str) -> (str, Vec<str>) { (name.clone(), [value.clone()]) }
+priv fn kept_flag(name: str, on: bool) -> (str, Vec<str>) { kept_one(name, if on { "yes" } else { "" }) }
+
+priv fn kept_model(m: Model) -> Vec<(str, Vec<str>)> {
+    let o: Vec<(str, Vec<str>)> = []
+    o.push(kept_one("at", std.json.encode(m.at)))
+    o.push(kept_flag("inside", m.inside))
+    o.push(kept_one("list", m.list))
+    o.push(kept_flag("panel", m.panel))
+    o.push(kept_one("tab", match m.tab { .Crew => "Crew", .Changes => "Changes", .Files => "Files", .Mail => "Mail", .Panes => "Panes" }))
+    o.push(kept_one("one", if m.one is .Some(x) { "$x" } else { "" }))
+    o.push(kept_flag("full", m.full))
+    o.push(kept_flag("aside", m.aside))
+    o.push(kept_one("menu", if m.menu.clone() is .Some(x) { kept_menu(x) } else { "" }))
+    o.push(kept_one("row", if m.row.clone() is .Some(p) { std.json.encode(p) } else { "" }))
+    o.push(kept_one("dialog", if m.dialog is .Some(d) { "${kept_asking(d.kind.clone())} hub=${d.hub} q=${d.q}${if d.busy != "" { " busy=${d.busy}" } else { "" }}${if d.why != "" { " why=${d.why}" } else { "" }}" } else { "" }))
+    o.push(kept_one("find", if m.find is .Some(f) { "'${f.text}' pick=${f.pick} hits=${f.hits.len()}" } else { "" }))
+    o.push(kept_one("slot", if m.slot.clone() is .Some(s) { kept_slot(s) } else { "" }))
+    o.push(kept_one("rail", m.rail))
+    o.push(kept_one("sift", m.sift))
+    o.push(kept_one("sift_at", "${m.sift_at}"))
+    o.push(("open", m.open.clone()))
+    o.push(kept_one("within", if m.within is .Some(w) { "'${w.text}' at=${w.at} beside=${w.beside} exact=${w.exact} word=${w.word} pattern=${w.pattern}" } else { "" }))
+    o.push(kept_one("file_find", if m.file_find is .Some(w) { "'${w.text}' at=${w.at}" } else { "" }))
+    o.push(kept_one("hunt", if m.hunt is .Some(h) { "'${h.q.text}' exact=${h.q.exact} word=${h.q.word} pattern=${h.q.pattern}" } else { "" }))
+    o.push(kept_one("hears", m.hears ?? ""))
+    o.push(kept_one("key_name", m.key_name))
+    o.push(kept_one("edits", if m.edits is .Some((room, ask, _)) { "$room/$ask" } else { "" }))
+    o.push(kept_one("word", m.word))
+    o.push(kept_flag("choosing", m.choosing))
+    o.push(("chosen", kept_places(m.several.clone())))
+    o.push(kept_one("line", if m.line is .Some(l) { "${l.program} ${l.from}-${l.to}" } else { "" }))
+    o.push(kept_one("sight", "${m.sight.path}${if m.sight.line != 0 { ":${m.sight.line}" } else { "" }}"))
+    o.push(kept_one("main", if m.main is .Some(x) { "${x.room} ${x.all.len()}${if x.waits { " waits" } else { "" }}" } else { "" }))
+    o.push(kept_one("column", if m.column is .Some(c) { "$c" } else { "" }))
+    o.push(kept_flag("plan", m.plan))
+    o.push(kept_one("row_at", m.row_at))
+    o.push(kept_one("row_lift", m.row_lift))
+    o.push(kept_flag("recent", m.recent_shown))
+    o.push(kept_one("numbers", if m.numbers.is_empty() { "" } else { "${m.numbers.len()}" }))
+    o.push(kept_one("earlier", if m.earlier is .Some((room, n)) { "$room/$n" } else { "" }))
+    o.push(kept_one("reads", if m.reads is .Some(r) { "${kept_short(r.of, 30)}${if r.paused { " paused" } else { "" }}" } else { "" }))
+    o.push(kept_one("undo", if m.undo is .Some(u) { u.what.clone() } else { "" }))
+    o.push(("took_off", m.took_off.clone()))
+    o.push(kept_flag("seeking", m.seeking))
+    o.push(kept_one("invite", if m.invite is .Some(_) { "shown" } else { "" }))
+    o.push(kept_one("way", if m.way is .Some(w) { "${w.at} ${w.why}" } else { "" }))
+    o.push(kept_one("leaf", if m.leaf is .Some((to, i, _)) { "${std.json.encode(to)} $i" } else { "" }))
+    o.push(kept_one("form", if m.form is .Some(f) { "${f.room} ${kept_short(std.json.encode(f.post), 200)}" } else { "" }))
+    o.push(kept_one("routine", if m.plot is .Some(p) { "${p.how} ${p.time} ${p.days} ${p.n} ${p.unit} ${kept_short(std.json.encode(p.set), 200)}" } else { "" }))
+    o.push(kept_one("recipe", if m.dish is .Some(d) { "${d.room} '${kept_short(d.text, 60)}' given=${d.given.len()}" } else { "" }))
+    o.push(("drafts", [kept_short("${std.json.encode(d.to)} '${d.text}' ${std.text.join(d.files, ",")}", 120) for d in m.kept.drafts]))
+    o.push(("quotes", [kept_short(std.json.encode(q), 100) for q in m.kept.quotes]))
+    o.push(("put_by", [kept_short(a.text, 60) for a in m.kept.aside]))
+    o.push(kept_one("by", "${m.by}"))
+    o.push(("set", [kept_short("${s.key}${s.value}", 100) for s in m.kept.set]))
+    o.push(("unsent", [kept_short("${s.path} ${s.text}", 80) for s in m.kept.out]))
+    o.push(("out", [kept_short("${x.path}${if x.body is .Some(b) { " ${kept_short(b, 80)}" } else { "" }}", 160) for x in m.out]))
+    o.push(kept_one("copies", kept_short(m.copies, 80)))
+    o.push(kept_one("hand", if m.hand_at == 0 { "" } else { "${m.hand_at} ${kept_short(m.hand, 60)}" }))
+    o
+}
+
+/// What is different, shortly; empty when nothing is.
+priv fn kept_did(was: Vec<(str, Vec<str>)>, now: Vec<(str, Vec<str>)>) -> str {
+    let out: Vec<str> = []
+    for i in 0..now.len() {
+        let (name, a, b) = (now[i].0.clone(), was[i].1.clone(), now[i].1.clone())
+        if a == b { continue }
+        if ["open", "chosen", "took_off", "drafts", "quotes", "put_by", "set", "unsent", "out"].any({ x => x == name }) {
+            let gone = [x.clone() for x in a if !b.contains(x.clone())]
+            let came = [x.clone() for x in b if !a.contains(x.clone())]
+            for x in gone { out.push("$name -$x") }
+            for x in came { out.push("$name +$x") }
+            if gone.is_empty() && came.is_empty() { out.push("$name in another order") }
+        } else if name == "hand" {
+            let what = b[0].split(" ")
+            out.push("hand=${std.text.join([what[i].clone() for i in 1..what.len()], " ")}")
+        } else { out.push("$name=${if b[0] == "" { "-" } else { b[0].clone() }}") }
+    }
+    std.text.join(out, "; ")
+}
+
+/// What is pressed, chosen or typed, and what it says to the app.
+priv struct KeptPress { what: str, msg: Msg }
+
+priv fn kept_said(n: Node, mut out: Vec<str>) {
+    match n { .Text(s) => if s.trim() != "" { out.push(s.trim().clone()) }, .El(e) => for k in e.kids { kept_said(k, mut out) } }
+}
+
+priv fn kept_all_said(n: Node) -> str {
+    let out: Vec<str> = []
+    kept_said(n, mut out)
+    std.text.join(out, " ")
+}
+
+priv fn kept_pressable(n: Node, mut out: Vec<KeptPress>) {
+    let .El(e) = n else { return }
+    let off = e.attr("disabled") is .Some(_) || (e.attr("class") ?? "").split(" ").contains("off")
+    let said = e.attr("aria-label") ?? e.attr("title") ?? e.attr("placeholder") ?? kept_all_said(n)
+    let name = "${e.tag} '${kept_short(said, 48)}'"
+    if !off {
+        for (event, msg) in e.on {
+            if event == "click" { out.push(KeptPress { what: "click $name", msg: msg.clone() }) }
+            else if e.tag == "select" && (event == "input" || event == "change") {
+                for k in e.kids {
+                    let .El(o) = k else { continue }
+                    if o.attr("selected") is .Some(_) { continue }
+                    let value = o.attr("value") ?? ""
+                    out.push(KeptPress { what: "choose '$value' in $name", msg: msg.clone().saying(value) })
+                }
+            } else if (e.tag == "input" || e.tag == "textarea") && (event == "input" || event == "change") {
+                for word in TYPED { out.push(KeptPress { what: "$event '$word' in $name", msg: msg.clone().saying(word) }) }
+            } else if ["Enter", "mod+Enter", "mod+alt+Enter", "Escape", "ArrowUp", "ArrowDown", "rowspace", "shift+click", "rest", "unrest"].any({ x => x == event }) {
+                // Those that carry no words of their own.
+                out.push(KeptPress { what: "$event on $name", msg: msg.clone() })
+            }
+        }
+    }
+    for k in e.kids { kept_pressable(k, mut out) }
+}
+
+/// `1-3,7` for the states a line holds in.
+priv fn kept_from(states: Vec<(str, Model)>, name: str) -> Model {
+    for s in states { if s.0 == name { return s.1.clone() } }
+    Model {}
+}
+
+/// Pages that no kept state shows, each a few presses on from one that is.
+priv fn kept_further(states: Vec<(str, Model)>) -> Vec<(str, Model)> {
+    let out: Vec<(str, Model)> = []
+    let thread = kept_from(states, "20 thread 1 whole")
+    let to = To.Thread { room: "1", ask: 0 }
+    let typed = thread.clone()
+    typed.on(.Draft { to: to.clone(), text: "Look at `src`" })
+    out.push(("80 words typed", typed.clone()))
+    let put = typed.clone()
+    put.on(.Stash { to: to.clone() })
+    put.on(.Menu(.Aside))
+    out.push(("81 words put by", put))
+    // Nothing is asked of you there, so words go to the captain itself.
+    let busy = thread.clone()
+    let _ = busy.log("1", busy.now, .Answer { by: core.YOU, epoch: 0, ask: 4, ok: true, text: "Keep both" })
+    busy.on(.Draft { to: to.clone(), text: "Look at `src`" })
+    busy.rooms[0].world.seats[1].at = .Busy
+    busy.on(.Put { spot: .Here, key: "busy", value: "next" })
+    out.push(("82 words while somebody works", busy))
+    let models = thread.clone()
+    models.on(.Runs(.Seat { room: "1", seat: 1, field: "model" }))
+    out.push(("83 models", models))
+    let away = thread.clone()
+    away.on(.Away { room: "1", ask: 0, on: true })
+    out.push(("84 just put away", away))
+    let within = thread.clone()
+    within.on(.Hunt)
+    within.on(.Within { text: "queue" })
+    out.push(("85 find in thread", within))
+    let chosen = thread.clone()
+    chosen.on(.Choose { place: .Thread { room: "1", ask: 0 }, range: false })
+    out.push(("86 threads chosen", chosen))
+    let row = kept_from(states, "10 settings general")
+    row.on(.RowSpace { key: "captain" })
+    out.push(("87 row part lifted", row))
+    let sifted = kept_from(states, "10 settings general")
+    sifted.on(.Sift("font"))
+    out.push(("88 settings searched", sifted))
+    let heard = kept_from(states, "10 settings keys")
+    heard.on(.Hear("new"))
+    out.push(("89 waiting for a key", heard))
+    let asking = kept_from(states, "01 home desk")
+    asking.on(.Ask { kind: .Add, hub: "", back: false })
+    out.push(("90 add a project", asking))
+    let routine = kept_from(states, "50 routines")
+    routine.on(.Go(.Routine { room: "1", id: .None }))
+    out.push(("91 new routine", routine))
+    let copied = thread.clone()
+    copied.on(.Copy { text: "Queue edits" })
+    out.push(("92 just copied", copied))
+    let title = kept_from(states, "10 settings general")
+    title.on(.RowMove { key: "title", lane: "bottom", at: 0 })
+    title.on(.RowSpace { key: "title" })
+    out.push(("93 title lifted", title))
+    let failed = thread.clone()
+    let _ = failed.log("1", failed.now, .Answer { by: 1, epoch: 0, ask: 0, ok: false, text: "It would not build." })
+    out.push(("94 an ask that failed", failed))
+    out
+}
+
+priv fn kept_runs(all: Vec<u64>) -> str {
+    let out: Vec<str> = []
+    let i = 0u64
+    while i < all.len() {
+        let j = i
+        while j + 1 < all.len() && all[j + 1] == all[j] + 1 { j += 1 }
+        out.push(if j == i { "${all[i]}" } else { "${all[i]}-${all[j]}" })
+        i = j + 1
+    }
+    std.text.join(out, ",")
+}
+
+test "every press does what it was kept doing" { provide { std.sys.Host } {
+    let lines: Vec<str> = []
+    let found: Vec<Vec<u64>> = []
+    let at: std.Map<str, u64> = std.Map.new()
+    let head: Vec<str> = []
+    let states = kept_states()?
+    for s in kept_further(states.clone()) { states.push((s.0.clone(), s.1.clone())) }
+    for n in 0..states.len() {
+        let (name, base) = (states[n].0.clone(), states[n].1.clone())
+        head.push("$n = $name")
+        base.readies()
+        let page = view(base)
+        base.shown()
+        // What it asked for before the press has gone.
+        base.out = []
+        let was = kept_model(base)
+        let all: Vec<KeptPress> = []
+        kept_pressable(page, mut all)
+        for c in base.keyed_things() {
+            let key = base.bound(c)
+            if key == "" { continue }
+            if base.key(key) is .Some(msg) { all.push(KeptPress { what: "key $key", msg }) }
+        }
+        for key in ["Escape", "Enter", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Tab", "mod+Enter", "mod+Backspace", "mod+1", "1", "/", "lift", "hold"] {
+            if base.key(key) is .Some(msg) { all.push(KeptPress { what: "key $key", msg }) }
+        }
+        for p in all {
+            let m = base.clone()
+            m.on(p.msg.clone().with_caret(0))
+            m.readies()
+            m.shown()
+            let did = kept_did(was, kept_model(m))
+            let line = "${p.what} → ${if did == "" { "NOTHING" } else { did }}"
+            let i = at.get(line) ?? lines.len()
+            if i == lines.len() { at.insert(line.clone(), i); lines.push(line); found.push([]) }
+            if !found[i].contains(n) { found[i].push(n) }
+        }
+    }
+    let said = "${std.text.join(head, "\n")}\n\n${std.text.join(["${lines[i]}  @ ${kept_runs(found[i].clone())}" for i in 0..lines.len()], "\n")}\n"
+    if std.sys.Env.var("KEEP") is .Some(_) {
+        std.sys.Fs.write("app/kept/presses.txt", std.bytes.of_str(said))?
+    } else {
+        let was = std.sys.Fs.read_text("app/kept/presses.txt") catch { std.sys.IoError { .. } => "", std.Malformed { .. } => "" }
+        if was == "" { std.test.fail_msg("no kept presses; run KEEP=1 blood test app -k 'every press does what it was kept doing'") }
+        if said != was {
+            let a = said.split("\n")
+            let b = was.split("\n")
+            let i = 0u64
+            while i < a.len() && i < b.len() && a[i] == b[i] { i += 1 }
+            std.test.fail_msg("a press does something else at line ${i + 1}: now '${if i < a.len() { a[i] } else { "" }}', kept '${if i < b.len() { b[i] } else { "" }}'")
+        }
+    }
+} }

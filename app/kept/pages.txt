@@ -477,8 +477,6 @@
                         'Full'
                       select | label=Move Project
                         option | 'Move…'
-                        option | value=earlier | 'Earlier'
-                        option | value=later | 'Later'
                         option | value=middle | 'To Middle'
                         option | value=bottom | 'To Bottom'
                         option | value=hidden | 'To Hidden'
@@ -492,8 +490,6 @@
                         'Full'
                       select | label=Move Thread title
                         option | 'Move…'
-                        option | value=earlier | 'Earlier'
-                        option | value=later | 'Later'
                         option | value=top | 'To Top'
                         option | value=bottom | 'To Bottom'
                         option | value=form:truncate | 'Show as Full'
@@ -504,7 +500,6 @@
                         'Captain'
                       select | label=Move Captain
                         option | 'Move…'
-                        option | value=earlier | 'Earlier'
                         option | value=later | 'Later'
                         option | value=top | 'To Top'
                         option | value=middle | 'To Middle'
@@ -514,7 +509,6 @@
                       select | label=Move Machine
                         option | 'Move…'
                         option | value=earlier | 'Earlier'
-                        option | value=later | 'Later'
                         option | value=top | 'To Top'
                         option | value=middle | 'To Middle'
                         option | value=hidden | 'To Hidden'
@@ -524,7 +518,6 @@
                         'Model'
                       select | label=Move Model
                         option | 'Move…'
-                        option | value=earlier | 'Earlier'
                         option | value=later | 'Later'
                         option | value=top | 'To Top'
                         option | value=middle | 'To Middle'
@@ -543,7 +536,6 @@
                       select | label=Move When something last happened
                         option | 'Move…'
                         option | value=earlier | 'Earlier'
-                        option | value=later | 'Later'
                         option | value=top | 'To Top'
                         option | value=middle | 'To Middle'
                         option | value=bottom | 'To Bottom'
