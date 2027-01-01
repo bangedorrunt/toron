@@ -168,7 +168,10 @@ priv fn kept_further(states: Vec<(str, Model)>) -> Vec<(str, Model)> {
     put.on(.Stash { to: to.clone() })
     put.on(.Menu(.Aside))
     out.push(("81 words put by", put))
-    let busy = typed.clone()
+    // Nothing is asked of you there, so words go to the captain itself.
+    let busy = thread.clone()
+    let _ = busy.log("1", busy.now, .Answer { by: core.YOU, epoch: 0, ask: 4, ok: true, text: "Keep both" })
+    busy.on(.Draft { to: to.clone(), text: "Look at `src`" })
     busy.rooms[0].world.seats[1].at = .Busy
     busy.on(.Put { spot: .Here, key: "busy", value: "next" })
     out.push(("82 words while somebody works", busy))
@@ -200,6 +203,16 @@ priv fn kept_further(states: Vec<(str, Model)>) -> Vec<(str, Model)> {
     let routine = kept_from(states, "50 routines")
     routine.on(.Go(.Routine { room: "1", id: .None }))
     out.push(("91 new routine", routine))
+    let copied = thread.clone()
+    copied.on(.Copy { text: "Queue edits" })
+    out.push(("92 just copied", copied))
+    let title = kept_from(states, "10 settings general")
+    title.on(.RowMove { key: "title", lane: "bottom", at: 0 })
+    title.on(.RowSpace { key: "title" })
+    out.push(("93 title lifted", title))
+    let failed = thread.clone()
+    let _ = failed.log("1", failed.now, .Answer { by: 1, epoch: 0, ask: 0, ok: false, text: "It would not build." })
+    out.push(("94 an ask that failed", failed))
     out
 }
 

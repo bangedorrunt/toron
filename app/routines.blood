@@ -171,7 +171,14 @@ fn Model.replot(mut m: Model, field: str, value: str) {
     let .Some(p) = m.plot.clone() else { return }
     let (was, zone) = (p.when(), p.set.zone.clone())
     match field {
-        "room" => { m.go(.Routine { room: value.clone(), id: .None }); if m.plot is .Some(q) { let set = p.set.clone(); set.to = q.set.to; m.plot = .Some(Plot { room: value.clone(), set, ..p.clone() }) }; m.foresee(); return }
+        "room" => {
+            m.go(.Routine { room: value.clone(), id: .None })
+            let asked = if m.plot is .Some(q) { q.when() == was && q.set.zone == zone } else { false }
+            if m.plot is .Some(q) { let set = p.set.clone(); set.to = q.set.to; m.plot = .Some(Plot { room: value.clone(), set, ..p.clone() }) }
+            // The page that came has asked for its own times already.
+            if !asked { m.foresee() }
+            return
+        }
         "name" => p.set.name = value.clone()
         "words" => p.set.words = value.clone()
         "gate" => p.set.gate = value.clone()

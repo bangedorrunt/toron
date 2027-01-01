@@ -68,20 +68,23 @@
 67 = 89 waiting for a key
 68 = 90 add a project
 69 = 91 new routine
+70 = 92 just copied
+71 = 93 title lifted
+72 = 94 an ask that failed
 
-click button 'Hide the list' → set +bareyes  @ 0-69
+click button 'Hide the list' → set +bareyes  @ 0-72
 click button 'Ctrl+K' → find='' pick=0 hits=3  @ 0
-click button 'Add project' → dialog=Add hub= q=  @ 0-29,46-58,60,62-66,69
+click button 'Add project' → dialog=Add hub= q=  @ 0-29,46-58,60,62-66,69-72
 click button 'New thread' → inside=yes  @ 0
 click button 'Automations' → at={"Routines":{"room":""}}; inside=yes  @ 0
 click button 'Settled without you' → at={"Settled":{"room":""}}; inside=yes  @ 0-3
 click button 'New captain' → dialog=Add hub= q=  @ 0
-click button 'Which threads show, and in what order' → menu=List  @ 0-30,32-39,46-66,69
+click button 'Which threads show, and in what order' → menu=List  @ 0-30,32-39,46-66,69-72
 click button 'Settings' → at={"Settings":{"tab":"general","room":""}}; inside=yes  @ 0-3
 click button 'Machines' → at={"Settings":{"tab":"machines","room":""}}; inside=yes  @ 0-3
 click button 'What it took' → at={"Settings":{"tab":"usage","room":""}}; inside=yes; out +wish "Prices"  @ 0
 click button 'Threads' → NOTHING  @ 0
-click button 'Captains' → list=captains  @ 0-69
+click button 'Captains' → list=captains  @ 0-72
 click button 'Settings' → at={"Settings":{"tab":"","room":""}}; inside=yes; list=settings  @ 0-3
 click button 'New project An empty folder with a first commit;…' → dialog=New hub= q=  @ 0,68
 click button 'A folder on this machine A repository you alread…' → dialog=Folder hub= q= busy=Looking; out +wish {"Look":{"at":"~"}}  @ 0
@@ -89,46 +92,46 @@ click button 'From GitHub Pick one of yours or paste an addres…' → dialog=Gi
 click button 'On another machine The code and the agents stay …' → dialog=Far hub= q=  @ 0,68
 key mod+k → find='' pick=0 hits=3  @ 0
 key n → inside=yes  @ 0
-key j → NOTHING  @ 0,26-29
-key k → NOTHING  @ 0,18-21,30-39,52-61,63-64
+key j → NOTHING  @ 0,26-29,60
+key k → NOTHING  @ 0,18-21,30-39,52-59,61,63-64,70,72
 key u → NOTHING  @ 0
-key mod+e → NOTHING  @ 0-29,46-58,60,62-66,69
+key mod+e → NOTHING  @ 0-29,46-58,60,62-66,69-72
 key mod+[ → NOTHING  @ 0-3
-key mod+] → NOTHING  @ 0-39,46-66,69
-key mod+b → set +bareyes  @ 0-39,46-66,69
+key mod+] → NOTHING  @ 0-39,46-66,69-72
+key mod+b → set +bareyes  @ 0-39,46-66,69-72
 key p → plan=yes  @ 0-3
-key mod+s → NOTHING  @ 0-3,18-29,52-57,62-64
+key mod+s → NOTHING  @ 0-3,18-29,52-57,62-64,70,72
 key mod+shift+h → menu=Who  @ 0-3
-key F6 → hand=part 1  @ 0-39,46-66,69
-key shift+F6 → hand=part -1  @ 0-39,46-66,69
+key F6 → hand=part 1  @ 0-39,46-66,69-72
+key shift+F6 → hand=part -1  @ 0-39,46-66,69-72
 key mod+u → at={"Settings":{"tab":"usage","room":""}}; inside=yes; out +wish "Prices"  @ 0
 key mod+, → at={"Settings":{"tab":"general","room":""}}; inside=yes  @ 0-3
 key / → find='' pick=0 hits=3  @ 0
 key hold → NOTHING  @ 0
-click button 'Ctrl+K' → find='' pick=0 hits=12; out +p/1/code .  @ 1-3,18-21,46-58,60,63-64,69
+click button 'Ctrl+K' → find='' pick=0 hits=12; out +p/1/code .  @ 1-3,18-21,46-58,60,63-64,69-70,72
 click button 'New thread' → at={"Home":{"room":"1","seat":1}}; inside=yes; out +p/1/keys  @ 1-3
 click button 'Automations 1' → at={"Routines":{"room":""}}; inside=yes  @ 1-3
 click button 'New captain' → at={"Fresh":{"room":"1"}}; inside=yes; form=1 {"name":"ines","model":"","words":"","crew":[{"on":"","most":3,"stand":"","does":"Crew"}],"panes":"","stand":"","first":false}; out +wish "Have"  @ 1-3
 click button 'A ada lantern' → at={"Captain":{"room":"1","seat":1}}; inside=yes; form=1 {"name":"ada","model":"claude:opus","words":"","crew":[{"on":"opencode:x","most":2,"stand":"","does":"Crew"},{"on":"pi","most":1,"stand":"","does":"Crew"}],"panes":"rex","stand":"","first":false}  @ 1-3
 click button 'J june quay' → at={"Captain":{"room":"2","seat":1}}; inside=yes; form=2 {"name":"june","model":"opencode:x","words":"","crew":[{"on":"opencode:x","most":2,"stand":"","does":"Crew"},{"on":"pi","most":1,"stand":"","does":"Crew"}],"panes":"rex","stand":"","first":false}  @ 1-3
 click button 'O otto tidepool' → at={"Captain":{"room":"3","seat":1}}; inside=yes; form=3 {"name":"otto","model":"claude:opus","words":"","crew":[{"on":"opencode:x","most":2,"stand":"","does":"Crew"},{"on":"pi","most":1,"stand":"","does":"Crew"}],"panes":"rex","stand":"","first":false}  @ 1-3
-click button 'Later' → dialog=Until 1/0 hub= q=  @ 1-29,46-58,60,62-66,68-69
+click button 'Later' → dialog=Until 1/0 hub= q=  @ 1-29,46-58,60,62-66,68-72
 click button 'LA lantern Needs you Queue edits made offline A …' → at={"Thread":{"room":"1","ask":0}}; inside=yes; out +p/1/keys; out +p/1/took; out +wish {"Models":{"harness":"opencode"}}; out +wish {"Models":{"harness":"pi"}}; out +/limits  @ 1-3
-shift+click on button 'LA lantern Needs you Queue edits made offline A …' → chosen +{"Thread":{"room":"1","ask":0}}  @ 1-21,40-57,63,65-69
-rest on button 'LA lantern Needs you Queue edits made offline A …' → NOTHING  @ 1-57,59,61-69
-unrest on button 'LA lantern Needs you Queue edits made offline A …' → NOTHING  @ 1-57,59,61-69
-click button 'Later' → dialog=Until 2/0 hub= q=  @ 1-29,46-58,60,62-66,68-69
+shift+click on button 'LA lantern Needs you Queue edits made offline A …' → chosen +{"Thread":{"room":"1","ask":0}}  @ 1-21,40-57,63,65-72
+rest on button 'LA lantern Needs you Queue edits made offline A …' → NOTHING  @ 1-57,59,61-72
+unrest on button 'LA lantern Needs you Queue edits made offline A …' → NOTHING  @ 1-57,59,61-72
+click button 'Later' → dialog=Until 2/0 hub= q=  @ 1-29,46-58,60,62-66,68-72
 click button 'QU quay Needs you Limit public search J june' → at={"Thread":{"room":"2","ask":0}}; inside=yes; out +p/2/keys; out +p/2/took; out +wish {"Models":{"harness":"opencode"}}; out +wish {"Models":{"harness":"pi"}}; out +/limits  @ 1-3
-shift+click on button 'QU quay Needs you Limit public search J june' → chosen +{"Thread":{"room":"2","ask":0}}  @ 1-17,22-25,46-51,62,64-69
-rest on button 'QU quay Needs you Limit public search J june' → NOTHING  @ 1-69
-unrest on button 'QU quay Needs you Limit public search J june' → NOTHING  @ 1-69
-click button 'Later' → dialog=Until 3/0 hub= q=  @ 1-29,46-58,60,62-66,68-69
+shift+click on button 'QU quay Needs you Limit public search J june' → chosen +{"Thread":{"room":"2","ask":0}}  @ 1-17,22-25,46-51,62,64-69,71
+rest on button 'QU quay Needs you Limit public search J june' → NOTHING  @ 1-72
+unrest on button 'QU quay Needs you Limit public search J june' → NOTHING  @ 1-72
+click button 'Later' → dialog=Until 3/0 hub= q=  @ 1-29,46-58,60,62-66,68-72
 click button 'TI tidepool Needs you Move the nightly job O ott…' → at={"Thread":{"room":"3","ask":0}}; inside=yes; out +p/3/keys; out +p/3/took; out +wish {"Models":{"harness":"opencode"}}; out +wish {"Models":{"harness":"pi"}}; out +/limits  @ 1-3
-shift+click on button 'TI tidepool Needs you Move the nightly job O ott…' → chosen +{"Thread":{"room":"3","ask":0}}  @ 1-17,26-29,46-51,65-69
-rest on button 'TI tidepool Needs you Move the nightly job O ott…' → NOTHING  @ 1-69
-unrest on button 'TI tidepool Needs you Move the nightly job O ott…' → NOTHING  @ 1-69
+shift+click on button 'TI tidepool Needs you Move the nightly job O ott…' → chosen +{"Thread":{"room":"3","ask":0}}  @ 1-17,26-29,46-51,65-69,71
+rest on button 'TI tidepool Needs you Move the nightly job O ott…' → NOTHING  @ 1-72
+unrest on button 'TI tidepool Needs you Move the nightly job O ott…' → NOTHING  @ 1-72
 click button 'What it took' → at={"Settings":{"tab":"usage","room":""}}; inside=yes; out +wish "Prices"; out +p/1/took; out +p/2/took; out +p/3/took  @ 1-3
-click button 'Threads 3' → NOTHING  @ 1-69
+click button 'Threads 3' → NOTHING  @ 1-59,61-72
 click button 'Back' → NOTHING  @ 1-3,68
 input 'lantern' in textarea 'Describe the result you want' → drafts +"New" 'lantern'   @ 1-3,68
 input 'queue' in textarea 'Describe the result you want' → drafts +"New" 'queue'   @ 1-3,68
@@ -139,49 +142,49 @@ ArrowUp on textarea 'Describe the result you want' → leaf="New" 0; drafts +"Ne
 mod+alt+Enter on textarea 'Describe the result you want' → NOTHING  @ 1-3,68
 click button 'Who gets this' → menu=Who  @ 1-3
 click button 'Plan first' → plan=yes  @ 1-3,68
-click button 'What ada runs on' → menu=Runs; slot=seat 1/1 model; out +wish {"Models":{"harness":"claude"}}; out +wish {"Models":{"harness":"opencode"}}; out +wish {"Models":{"harness":"pi"}}  @ 1-3,18-21,30-32,34-39,52-60,63-64
-click button 'How many work at once, and on what' → menu=Crew  @ 1-3,18-34,36-39,52-64
-key mod+k → find='' pick=0 hits=12; out +p/1/code .  @ 1-3,18-21,46-58,60,63-64,69
+click button 'What ada runs on' → menu=Runs; slot=seat 1/1 model; out +wish {"Models":{"harness":"claude"}}; out +wish {"Models":{"harness":"opencode"}}; out +wish {"Models":{"harness":"pi"}}  @ 1-3,18-21,30-32,34-39,52-60,63-64,70,72
+click button 'How many work at once, and on what' → menu=Crew  @ 1-3,18-34,36-39,52-64,70,72
+key mod+k → find='' pick=0 hits=12; out +p/1/code .  @ 1-3,18-21,46-58,60,63-64,69-70,72
 key n → at={"Home":{"room":"1","seat":1}}; inside=yes; out +p/1/keys  @ 1-3
 key j → at={"Thread":{"room":"1","ask":0}}; inside=yes; out +p/1/keys; out +p/1/took; out +wish {"Models":{"harness":"opencode"}}; out +wish {"Models":{"harness":"pi"}}  @ 1-3
 key k → at={"Thread":{"room":"1","ask":0}}; inside=yes; out +p/1/keys; out +p/1/took; out +wish {"Models":{"harness":"opencode"}}; out +wish {"Models":{"harness":"pi"}}  @ 1-3
 key u → at={"Thread":{"room":"1","ask":0}}; inside=yes; out +p/1/keys; out +p/1/took; out +wish {"Models":{"harness":"opencode"}}; out +wish {"Models":{"harness":"pi"}}  @ 1-3
 key f → at={"File":{"room":"1","path":"","line":0}}; inside=yes; out +p/1/code .  @ 1-3
 key mod+shift+f → at={"File":{"room":"1","path":"","line":0}}; inside=yes; out +p/1/code .; hand=into hunt  @ 1-3
-key m → menu=Runs; slot=seat 1/1 model; out +wish {"Models":{"harness":"claude"}}; out +wish {"Models":{"harness":"opencode"}}; out +wish {"Models":{"harness":"pi"}}  @ 1-3,18-21,30-32,34-39,52-60,63-64
-key c → menu=Crew  @ 1-3,18-34,36-39,52-64
+key m → menu=Runs; slot=seat 1/1 model; out +wish {"Models":{"harness":"claude"}}; out +wish {"Models":{"harness":"opencode"}}; out +wish {"Models":{"harness":"pi"}}  @ 1-3,18-21,30-32,34-39,52-60,63-64,70,72
+key c → menu=Crew  @ 1-3,18-34,36-39,52-64,70,72
 key mod+u → at={"Settings":{"tab":"usage","room":""}}; inside=yes; out +wish "Prices"; out +p/1/took; out +p/2/took; out +p/3/took  @ 1-3
 key mod+1 → at={"Thread":{"room":"1","ask":0}}; inside=yes; out +p/1/keys; out +p/1/took; out +wish {"Models":{"harness":"opencode"}}; out +wish {"Models":{"harness":"pi"}}; out +/limits  @ 1-3
-key / → find='' pick=0 hits=12; out +p/1/code .  @ 1-3,18-21,46-58,60,63-64,69
-key hold → numbers=3  @ 1-39,58-66
+key / → find='' pick=0 hits=12; out +p/1/code .  @ 1-3,18-21,46-58,60,63-64,69-70,72
+key hold → numbers=3  @ 1-39,58-66,70-72
 click button 'Keep on top' → out +mark {"key":"1/0/pin","value":"yes"}  @ 2-3
 click button 'Keep on top' → out +mark {"key":"2/0/pin","value":"yes"}  @ 2-3
 click button 'Keep on top' → out +mark {"key":"3/0/pin","value":"yes"}  @ 2-3
 click button 'Back to what you looked at before' → at={"Home":{"room":"1","seat":1}}; out +p/1/keys  @ 4
-click button 'Ctrl+K' → find='' pick=0 hits=12  @ 4-17,65-66
-click button 'New thread' → at={"Home":{"room":"1","seat":1}}; out +p/1/keys  @ 4-29,46-58,60,62,69
-click button 'Automations 1' → at={"Routines":{"room":""}}  @ 4-29,46-58,60,62,69
-click button 'Settled without you' → at={"Settled":{"room":""}}  @ 4-29,46-58,60,62,69
+click button 'Ctrl+K' → find='' pick=0 hits=12  @ 4-17,65-66,71
+click button 'New thread' → at={"Home":{"room":"1","seat":1}}; out +p/1/keys  @ 4-29,46-58,60,62,69-70,72
+click button 'Automations 1' → at={"Routines":{"room":""}}  @ 4-29,46-58,60,62,69-70,72
+click button 'Settled without you' → at={"Settled":{"room":""}}  @ 4-29,46-58,60,62,69-70,72
 click button 'New captain' → at={"Fresh":{"room":"3"}}; form=3 {"name":"ines","model":"","words":"","crew":[{"on":"","most":3,"stand":"","does":"Crew"}],"panes":"","stand":"","first":false}; out +wish "Have"  @ 4-17,26-29
-click button 'A ada lantern' → at={"Captain":{"room":"1","seat":1}}; form=1 {"name":"ada","model":"claude:opus","words":"","crew":[{"on":"opencode:x","most":2,"stand":"","does":"Crew"},{"on":"pi","most":1,"stand":"","does":"Crew"}],"panes":"rex","stand":"","first":false}  @ 4-29,46-58,60,62,69
-click button 'J june quay' → at={"Captain":{"room":"2","seat":1}}; form=2 {"name":"june","model":"opencode:x","words":"","crew":[{"on":"opencode:x","most":2,"stand":"","does":"Crew"},{"on":"pi","most":1,"stand":"","does":"Crew"}],"panes":"rex","stand":"","first":false}  @ 4-29,46-58,60,62,69
-click button 'O otto tidepool' → at={"Captain":{"room":"3","seat":1}}; form=3 {"name":"otto","model":"claude:opus","words":"","crew":[{"on":"opencode:x","most":2,"stand":"","does":"Crew"},{"on":"pi","most":1,"stand":"","does":"Crew"}],"panes":"rex","stand":"","first":false}  @ 4-29,46-58,60,62,69
+click button 'A ada lantern' → at={"Captain":{"room":"1","seat":1}}; form=1 {"name":"ada","model":"claude:opus","words":"","crew":[{"on":"opencode:x","most":2,"stand":"","does":"Crew"},{"on":"pi","most":1,"stand":"","does":"Crew"}],"panes":"rex","stand":"","first":false}  @ 4-29,46-58,60,62,69-70,72
+click button 'J june quay' → at={"Captain":{"room":"2","seat":1}}; form=2 {"name":"june","model":"opencode:x","words":"","crew":[{"on":"opencode:x","most":2,"stand":"","does":"Crew"},{"on":"pi","most":1,"stand":"","does":"Crew"}],"panes":"rex","stand":"","first":false}  @ 4-29,46-58,60,62,69-70,72
+click button 'O otto tidepool' → at={"Captain":{"room":"3","seat":1}}; form=3 {"name":"otto","model":"claude:opus","words":"","crew":[{"on":"opencode:x","most":2,"stand":"","does":"Crew"},{"on":"pi","most":1,"stand":"","does":"Crew"}],"panes":"rex","stand":"","first":false}  @ 4-29,46-58,60,62,69-70,72
 click button 'LA lantern Needs you Queue edits made offline A …' → at={"Thread":{"room":"1","ask":0}}; out +p/1/keys; out +p/1/took; out +wish {"Models":{"harness":"opencode"}}; out +wish {"Models":{"harness":"pi"}}; out +/limits  @ 4-9
 click button 'QU quay Needs you Limit public search J june' → at={"Thread":{"room":"2","ask":0}}; out +p/2/keys; out +p/2/took; out +wish {"Models":{"harness":"opencode"}}; out +wish {"Models":{"harness":"pi"}}; out +/limits  @ 4-9
 click button 'TI tidepool Needs you Move the nightly job O ott…' → at={"Thread":{"room":"3","ask":0}}; out +p/3/keys; out +p/3/took; out +wish {"Models":{"harness":"opencode"}}; out +wish {"Models":{"harness":"pi"}}; out +/limits  @ 4-9
-click button 'Settings' → NOTHING  @ 4,65-66
-click button 'Machines' → at={"Settings":{"tab":"machines","room":""}}  @ 4-12,14-29,46-58,60,62,69
-click button 'What it took' → at={"Settings":{"tab":"usage","room":""}}; out +wish "Prices"; out +p/1/took; out +p/2/took; out +p/3/took  @ 4-29,46-58,60,62,69
-click button 'Settings' → at={"Settings":{"tab":"","room":""}}; list=settings  @ 4-29,46-58,60,62,69
+click button 'Settings' → NOTHING  @ 4,65-66,71
+click button 'Machines' → at={"Settings":{"tab":"machines","room":""}}  @ 4-12,14-29,46-58,60,62,69-70,72
+click button 'What it took' → at={"Settings":{"tab":"usage","room":""}}; out +wish "Prices"; out +p/1/took; out +p/2/took; out +p/3/took  @ 4-29,46-58,60,62,69-70,72
+click button 'Settings' → at={"Settings":{"tab":"","room":""}}; list=settings  @ 4-29,46-58,60,62,69-70,72
 click button 'Back' → at={"Settings":{"tab":"","room":""}}  @ 4-17
-input 'lantern' in input 'Search the settings' → sift=lantern  @ 4-17,65-67
-input 'queue' in input 'Search the settings' → sift=queue  @ 4-17,65-67
-input 'zzqx' in input 'Search the settings' → sift=zzqx  @ 4-17,65-67
-Escape on input 'Search the settings' → NOTHING  @ 4-17,65,67
-ArrowDown on input 'Search the settings' → NOTHING  @ 4-17,65,67
-ArrowUp on input 'Search the settings' → NOTHING  @ 4-17,65,67
-Enter on input 'Search the settings' → NOTHING  @ 4-17,65,67
-click button 'General Notices, the list, your editor' → NOTHING  @ 4,65-66
+input 'lantern' in input 'Search the settings' → sift=lantern  @ 4-17,65-67,71
+input 'queue' in input 'Search the settings' → sift=queue  @ 4-17,65-67,71
+input 'zzqx' in input 'Search the settings' → sift=zzqx  @ 4-17,65-67,71
+Escape on input 'Search the settings' → NOTHING  @ 4-17,65,67,71
+ArrowDown on input 'Search the settings' → NOTHING  @ 4-17,65,67,71
+ArrowUp on input 'Search the settings' → NOTHING  @ 4-17,65,67,71
+Enter on input 'Search the settings' → NOTHING  @ 4-17,65,67,71
+click button 'General Notices, the list, your editor' → NOTHING  @ 4,65-66,71
 click button 'Look Colors, glass, motion, text' → at={"Settings":{"tab":"look","room":""}}  @ 4,6-17
 click button 'Conversations Sending, planning, what shows' → at={"Settings":{"tab":"write","room":""}}  @ 4-5,7-17
 click button 'Changes How a diff reads' → at={"Settings":{"tab":"changes","room":""}}  @ 4-6,8-17
@@ -196,26 +199,26 @@ click button 'Who gets in Phones and other machines' → at={"Settings":{"tab":"
 click button 'What it took Steps and tokens' → at={"Settings":{"tab":"usage","room":""}}; out +wish "Prices"; out +p/1/took; out +p/2/took; out +p/3/took  @ 4-17
 click button 'Put away Threads you are done with' → at={"Settings":{"tab":"away","room":""}}  @ 4-15,17
 click button 'About Version, a newer one, and starting by itse…' → at={"Settings":{"tab":"about","room":""}}  @ 4-16
-choose 'all' in select 'Tell me' → set +tellall  @ 4,65
-choose 'off' in select 'Tell me' → set +telloff  @ 4,65
-click button 'Status only' → set +announcestatus  @ 4,65
-click button 'Messages too' → set +announcemessages  @ 4,65
-click button 'Everything' → set +announceeverything  @ 4,65
-click button 'None' → set +soundoff  @ 4,65
-click button 'Soft' → set +soundsoft  @ 4,65
-click button 'Bell' → set +soundbell  @ 4,65
-click button 'Wood' → set +soundwood  @ 4,65
-click button 'As this machine' → set +hoursauto  @ 4,65
-click button '12 hours' → set +hours12  @ 4,65
-click button '24 hours' → set +hours24  @ 4,65
-choose 'new' in select 'Order of threads' → set +ordernew  @ 4,65
-choose 'project' in select 'Order of threads' → set +orderproject  @ 4,65
-choose 'mine' in select 'Order of threads' → set +ordermine  @ 4,65
+choose 'all' in select 'Tell me' → set +tellall  @ 4,65,71
+choose 'off' in select 'Tell me' → set +telloff  @ 4,65,71
+click button 'Status only' → set +announcestatus  @ 4,65,71
+click button 'Messages too' → set +announcemessages  @ 4,65,71
+click button 'Everything' → set +announceeverything  @ 4,65,71
+click button 'None' → set +soundoff  @ 4,65,71
+click button 'Soft' → set +soundsoft  @ 4,65,71
+click button 'Bell' → set +soundbell  @ 4,65,71
+click button 'Wood' → set +soundwood  @ 4,65,71
+click button 'As this machine' → set +hoursauto  @ 4,65,71
+click button '12 hours' → set +hours12  @ 4,65,71
+click button '24 hours' → set +hours24  @ 4,65,71
+choose 'new' in select 'Order of threads' → set +ordernew  @ 4,65,71
+choose 'project' in select 'Order of threads' → set +orderproject  @ 4,65,71
+choose 'mine' in select 'Order of threads' → set +ordermine  @ 4,65,71
 click button 'Spacer' → row_at=space-0; set +partstop:project|middle:title|bottom:captain,machine|hidden:model,changes,age; hand=see row chip  @ 4,65
-click button 'Move Project, 1 of 1' → row_at=project; hand=see row chip  @ 4,65
-rowspace on button 'Move Project, 1 of 1' → row_at=project; row_lift=project; hand=see row chip  @ 4,65
+click button 'Move Project, 1 of 1' → row_at=project; hand=see row chip  @ 4,65,71
+rowspace on button 'Move Project, 1 of 1' → row_at=project; row_lift=project; hand=see row chip  @ 4,65,71
 click button 'Show Project as' → row_at=project; set +partstop:project:compact|middle:title|bottom:captain,machine|hidden:model,changes,age; hand=see row chip  @ 4,65
-choose '' in select 'Move Project' → NOTHING  @ 4,65
+choose '' in select 'Move Project' → NOTHING  @ 4,65,71
 choose 'middle' in select 'Move Project' → row_at=project; set +partstop:|middle:title,project|bottom:captain,machine|hidden:model,changes,age; hand=see row chip  @ 4,65
 choose 'bottom' in select 'Move Project' → row_at=project; set +partstop:|middle:title|bottom:captain,machine,project|hidden:model,changes,age; hand=see row chip  @ 4,65
 choose 'hidden' in select 'Move Project' → row_at=project; set +partstop:|middle:title|bottom:captain,machine|hidden:model,changes,age,project; hand=see row chip  @ 4,65
@@ -224,142 +227,142 @@ choose 'form:compact' in select 'Move Project' → row_at=project; set +partstop
 click button 'Move Thread title, 1 of 1' → row_at=title; hand=see row chip  @ 4,65
 rowspace on button 'Move Thread title, 1 of 1' → row_at=title; row_lift=title; hand=see row chip  @ 4,65
 click button 'Show Thread title as' → row_at=title; set +partstop:project|middle:title:wrap|bottom:captain,machine|hidden:model,changes,age; hand=see row chip  @ 4,65
-choose '' in select 'Move Thread title' → NOTHING  @ 4,65
+choose '' in select 'Move Thread title' → NOTHING  @ 4,65,71
 choose 'top' in select 'Move Thread title' → row_at=title; set +partstop:project,title|middle:|bottom:captain,machine|hidden:model,changes,age; hand=see row chip  @ 4,65
 choose 'bottom' in select 'Move Thread title' → row_at=title; set +partstop:project|middle:|bottom:captain,machine,title|hidden:model,changes,age; hand=see row chip  @ 4,65
 choose 'form:truncate' in select 'Move Thread title' → row_at=title; set +partstop:project|middle:title:truncate|bottom:captain,machine|hidden:model,changes,age; hand=see row chip  @ 4,65
 choose 'form:wrap' in select 'Move Thread title' → row_at=title; set +partstop:project|middle:title:wrap|bottom:captain,machine|hidden:model,changes,age; hand=see row chip  @ 4,65
 click button 'Move Captain, 1 of 2' → row_at=captain; hand=see row chip  @ 4
 rowspace on button 'Move Captain, 1 of 2' → row_at=captain; row_lift=captain; hand=see row chip  @ 4
-choose '' in select 'Move Captain' → NOTHING  @ 4,65
+choose '' in select 'Move Captain' → NOTHING  @ 4,65,71
 choose 'later' in select 'Move Captain' → row_at=captain; set +partstop:project|middle:title|bottom:machine,captain|hidden:model,changes,age; hand=see row chip  @ 4
 choose 'top' in select 'Move Captain' → row_at=captain; set +partstop:project,captain|middle:title|bottom:machine|hidden:model,changes,age; hand=see row chip  @ 4
 choose 'middle' in select 'Move Captain' → row_at=captain; set +partstop:project|middle:title,captain|bottom:machine|hidden:model,changes,age; hand=see row chip  @ 4
 choose 'hidden' in select 'Move Captain' → row_at=captain; set +partstop:project|middle:title|bottom:machine|hidden:model,changes,age,captain; hand=see row chip  @ 4
 click button 'Move Machine, 2 of 2' → row_at=machine; hand=see row chip  @ 4,65
 rowspace on button 'Move Machine, 2 of 2' → row_at=machine; row_lift=machine; hand=see row chip  @ 4,65
-choose '' in select 'Move Machine' → NOTHING  @ 4,65
+choose '' in select 'Move Machine' → NOTHING  @ 4,65,71
 choose 'earlier' in select 'Move Machine' → row_at=machine; set +partstop:project|middle:title|bottom:machine,captain|hidden:model,changes,age; hand=see row chip  @ 4,65
 choose 'top' in select 'Move Machine' → row_at=machine; set +partstop:project,machine|middle:title|bottom:captain|hidden:model,changes,age; hand=see row chip  @ 4,65
 choose 'middle' in select 'Move Machine' → row_at=machine; set +partstop:project|middle:title,machine|bottom:captain|hidden:model,changes,age; hand=see row chip  @ 4,65
 choose 'hidden' in select 'Move Machine' → row_at=machine; set +partstop:project|middle:title|bottom:captain|hidden:model,changes,age,machine; hand=see row chip  @ 4,65
-click button 'Move Model, 1 of 3' → row_at=model; hand=see row chip  @ 4,65
-rowspace on button 'Move Model, 1 of 3' → row_at=model; row_lift=model; hand=see row chip  @ 4,65
-choose '' in select 'Move Model' → NOTHING  @ 4,65
+click button 'Move Model, 1 of 3' → row_at=model; hand=see row chip  @ 4,65,71
+rowspace on button 'Move Model, 1 of 3' → row_at=model; row_lift=model; hand=see row chip  @ 4,65,71
+choose '' in select 'Move Model' → NOTHING  @ 4,65,71
 choose 'later' in select 'Move Model' → row_at=model; set +partstop:project|middle:title|bottom:captain,machine|hidden:changes,model,age; hand=see row chip  @ 4,65
 choose 'top' in select 'Move Model' → row_at=model; set +partstop:project,model|middle:title|bottom:captain,machine|hidden:changes,age; hand=see row chip  @ 4,65
 choose 'middle' in select 'Move Model' → row_at=model; set +partstop:project|middle:title,model|bottom:captain,machine|hidden:changes,age; hand=see row chip  @ 4,65
 choose 'bottom' in select 'Move Model' → row_at=model; set +partstop:project|middle:title|bottom:captain,machine,model|hidden:changes,age; hand=see row chip  @ 4,65
-click button 'Move What it changed, 2 of 3' → row_at=changes; hand=see row chip  @ 4,65
-rowspace on button 'Move What it changed, 2 of 3' → row_at=changes; row_lift=changes; hand=see row chip  @ 4,65
-choose '' in select 'Move What it changed' → NOTHING  @ 4,65
+click button 'Move What it changed, 2 of 3' → row_at=changes; hand=see row chip  @ 4,65,71
+rowspace on button 'Move What it changed, 2 of 3' → row_at=changes; row_lift=changes; hand=see row chip  @ 4,65,71
+choose '' in select 'Move What it changed' → NOTHING  @ 4,65,71
 choose 'earlier' in select 'Move What it changed' → row_at=changes; set +partstop:project|middle:title|bottom:captain,machine|hidden:changes,model,age; hand=see row chip  @ 4,65
 choose 'later' in select 'Move What it changed' → row_at=changes; set +partstop:project|middle:title|bottom:captain,machine|hidden:model,age,changes; hand=see row chip  @ 4,65
 choose 'top' in select 'Move What it changed' → row_at=changes; set +partstop:project,changes|middle:title|bottom:captain,machine|hidden:model,age; hand=see row chip  @ 4,65
 choose 'middle' in select 'Move What it changed' → row_at=changes; set +partstop:project|middle:title,changes|bottom:captain,machine|hidden:model,age; hand=see row chip  @ 4,65
 choose 'bottom' in select 'Move What it changed' → row_at=changes; set +partstop:project|middle:title|bottom:captain,machine,changes|hidden:model,age; hand=see row chip  @ 4,65
-click button 'Move When something last happened, 3 of 3' → row_at=age; hand=see row chip  @ 4,65
-rowspace on button 'Move When something last happened, 3 of 3' → row_at=age; row_lift=age; hand=see row chip  @ 4,65
-choose '' in select 'Move When something last happened' → NOTHING  @ 4,65
+click button 'Move When something last happened, 3 of 3' → row_at=age; hand=see row chip  @ 4,65,71
+rowspace on button 'Move When something last happened, 3 of 3' → row_at=age; row_lift=age; hand=see row chip  @ 4,65,71
+choose '' in select 'Move When something last happened' → NOTHING  @ 4,65,71
 choose 'earlier' in select 'Move When something last happened' → row_at=age; set +partstop:project|middle:title|bottom:captain,machine|hidden:model,age,changes; hand=see row chip  @ 4,65
 choose 'top' in select 'Move When something last happened' → row_at=age; set +partstop:project,age|middle:title|bottom:captain,machine|hidden:model,changes; hand=see row chip  @ 4,65
 choose 'middle' in select 'Move When something last happened' → row_at=age; set +partstop:project|middle:title,age|bottom:captain,machine|hidden:model,changes; hand=see row chip  @ 4,65
 choose 'bottom' in select 'Move When something last happened' → row_at=age; set +partstop:project|middle:title|bottom:captain,machine,age|hidden:model,changes; hand=see row chip  @ 4,65
-click button 'Machine' → set +factscaptain,crew,changes,mail,panes,servers,memory,time  @ 4,65
-click button 'Captain' → set +factsmachine,crew,changes,mail,panes,servers,memory,time  @ 4,65
-click button 'Crew' → set +factsmachine,captain,changes,mail,panes,servers,memory,time  @ 4,65
-click button 'Changes' → set +factsmachine,captain,crew,mail,panes,servers,memory,time  @ 4,65
-click button 'Mail' → set +factsmachine,captain,crew,changes,panes,servers,memory,time  @ 4,65
-click button 'Panes' → set +factsmachine,captain,crew,changes,mail,servers,memory,time  @ 4,65
-click button 'Servers that run' → set +factsmachine,captain,crew,changes,mail,panes,memory,time  @ 4,65
-click button 'How full its memory is' → set +factsmachine,captain,crew,changes,mail,panes,servers,time  @ 4,65
-click button 'How long it took' → set +factsmachine,captain,crew,changes,mail,panes,servers,memory  @ 4,65
-choose 'today' in select 'When' → set +laterafter 180,today 18:00,tomorrow 09:00,monday 09:00,today 09:00  @ 4,65
-choose 'tomorrow' in select 'When' → set +laterafter 180,today 18:00,tomorrow 09:00,tomorrow 09:00,monday 09:00  @ 4,65
-choose 'monday' in select 'When' → set +laterafter 180,today 18:00,tomorrow 09:00,monday 09:00,monday 09:00  @ 4,65
-choose 'tuesday' in select 'When' → set +laterafter 180,today 18:00,tomorrow 09:00,monday 09:00,tuesday 09:00  @ 4,65
-choose 'wednesday' in select 'When' → set +laterafter 180,today 18:00,tomorrow 09:00,monday 09:00,wednesday 09:00  @ 4,65
-choose 'thursday' in select 'When' → set +laterafter 180,today 18:00,tomorrow 09:00,monday 09:00,thursday 09:00  @ 4,65
-choose 'friday' in select 'When' → set +laterafter 180,today 18:00,tomorrow 09:00,monday 09:00,friday 09:00  @ 4,65
-choose 'saturday' in select 'When' → set +laterafter 180,today 18:00,saturday 09:00,tomorrow 09:00,monday 09:00  @ 4,65
-choose 'sunday' in select 'When' → set +laterafter 180,today 18:00,tomorrow 09:00,sunday 09:00,monday 09:00  @ 4,65
-change 'lantern' in input 'How many' → set +laterafter 60,after 180,today 18:00,tomorrow 09:00,monday 09:00  @ 4,65
-change 'queue' in input 'How many' → set +laterafter 60,after 180,today 18:00,tomorrow 09:00,monday 09:00  @ 4,65
-change 'zzqx' in input 'How many' → set +laterafter 60,after 180,today 18:00,tomorrow 09:00,monday 09:00  @ 4,65
-choose 'minutes' in select 'Of what' → set +laterafter 1,after 180,today 18:00,tomorrow 09:00,monday 09:00  @ 4,65
-choose 'days' in select 'Of what' → set +laterafter 180,today 18:00,tomorrow 09:00,after 1440,monday 09:00  @ 4,65
-click button 'Take it out' → set +laterafter 180,today 18:00,tomorrow 09:00,monday 09:00  @ 4,65
-choose 'today' in select 'When' → set +laterafter 60,today 18:00,tomorrow 09:00,monday 09:00,today 09:00  @ 4,65
-choose 'tomorrow' in select 'When' → set +laterafter 60,today 18:00,tomorrow 09:00,tomorrow 09:00,monday 09:00  @ 4,65
-choose 'monday' in select 'When' → set +laterafter 60,today 18:00,tomorrow 09:00,monday 09:00,monday 09:00  @ 4,65
-choose 'tuesday' in select 'When' → set +laterafter 60,today 18:00,tomorrow 09:00,monday 09:00,tuesday 09:00  @ 4,65
-choose 'wednesday' in select 'When' → set +laterafter 60,today 18:00,tomorrow 09:00,monday 09:00,wednesday 09:00  @ 4,65
-choose 'thursday' in select 'When' → set +laterafter 60,today 18:00,tomorrow 09:00,monday 09:00,thursday 09:00  @ 4,65
-choose 'friday' in select 'When' → set +laterafter 60,today 18:00,tomorrow 09:00,monday 09:00,friday 09:00  @ 4,65
-choose 'saturday' in select 'When' → set +laterafter 60,today 18:00,saturday 09:00,tomorrow 09:00,monday 09:00  @ 4,65
-choose 'sunday' in select 'When' → set +laterafter 60,today 18:00,tomorrow 09:00,sunday 09:00,monday 09:00  @ 4,65
-choose 'minutes' in select 'Of what' → set +laterafter 3,after 60,today 18:00,tomorrow 09:00,monday 09:00  @ 4,65
-choose 'days' in select 'Of what' → set +laterafter 60,today 18:00,tomorrow 09:00,monday 09:00,after 4320  @ 4,65
-click button 'Take it out' → set +laterafter 60,today 18:00,tomorrow 09:00,monday 09:00  @ 4,65
-choose 'after' in select 'When' → set +laterafter 60,after 60,after 180,tomorrow 09:00,monday 09:00  @ 4,65
-choose 'tomorrow' in select 'When' → set +laterafter 60,after 180,tomorrow 09:00,tomorrow 18:00,monday 09:00  @ 4,65
-choose 'monday' in select 'When' → set +laterafter 60,after 180,tomorrow 09:00,monday 09:00,monday 18:00  @ 4,65
-choose 'tuesday' in select 'When' → set +laterafter 60,after 180,tomorrow 09:00,monday 09:00,tuesday 18:00  @ 4,65
-choose 'wednesday' in select 'When' → set +laterafter 60,after 180,tomorrow 09:00,monday 09:00,wednesday 18:00  @ 4,65
-choose 'thursday' in select 'When' → set +laterafter 60,after 180,tomorrow 09:00,monday 09:00,thursday 18:00  @ 4,65
-choose 'friday' in select 'When' → set +laterafter 60,after 180,tomorrow 09:00,monday 09:00,friday 18:00  @ 4,65
-choose 'saturday' in select 'When' → set +laterafter 60,after 180,tomorrow 09:00,saturday 18:00,monday 09:00  @ 4,65
-choose 'sunday' in select 'When' → set +laterafter 60,after 180,tomorrow 09:00,sunday 18:00,monday 09:00  @ 4,65
-change 'lantern' in input 'Time' → NOTHING  @ 4,65
-change 'queue' in input 'Time' → NOTHING  @ 4,65
-change 'zzqx' in input 'Time' → NOTHING  @ 4,65
-click button 'Take it out' → set +laterafter 60,after 180,tomorrow 09:00,monday 09:00  @ 4,65
-choose 'after' in select 'When' → set +laterafter 60,after 60,after 180,today 18:00,monday 09:00  @ 4,65
-choose 'today' in select 'When' → set +laterafter 60,after 180,today 18:00,monday 09:00,today 09:00  @ 4,65
-choose 'monday' in select 'When' → set +laterafter 60,after 180,today 18:00,monday 09:00,monday 09:00  @ 4,65
-choose 'tuesday' in select 'When' → set +laterafter 60,after 180,today 18:00,monday 09:00,tuesday 09:00  @ 4,65
-choose 'wednesday' in select 'When' → set +laterafter 60,after 180,today 18:00,monday 09:00,wednesday 09:00  @ 4,65
-choose 'thursday' in select 'When' → set +laterafter 60,after 180,today 18:00,monday 09:00,thursday 09:00  @ 4,65
-choose 'friday' in select 'When' → set +laterafter 60,after 180,today 18:00,monday 09:00,friday 09:00  @ 4,65
-choose 'saturday' in select 'When' → set +laterafter 60,after 180,today 18:00,saturday 09:00,monday 09:00  @ 4,65
-choose 'sunday' in select 'When' → set +laterafter 60,after 180,today 18:00,sunday 09:00,monday 09:00  @ 4,65
-click button 'Take it out' → set +laterafter 60,after 180,today 18:00,monday 09:00  @ 4,65
-choose 'after' in select 'When' → set +laterafter 60,after 60,after 180,today 18:00,tomorrow 09:00  @ 4,65
-choose 'today' in select 'When' → set +laterafter 60,after 180,today 18:00,tomorrow 09:00,today 09:00  @ 4,65
-choose 'tomorrow' in select 'When' → set +laterafter 60,after 180,today 18:00,tomorrow 09:00,tomorrow 09:00  @ 4,65
-choose 'tuesday' in select 'When' → set +laterafter 60,after 180,today 18:00,tomorrow 09:00,tuesday 09:00  @ 4,65
-choose 'wednesday' in select 'When' → set +laterafter 60,after 180,today 18:00,tomorrow 09:00,wednesday 09:00  @ 4,65
-choose 'thursday' in select 'When' → set +laterafter 60,after 180,today 18:00,tomorrow 09:00,thursday 09:00  @ 4,65
-choose 'friday' in select 'When' → set +laterafter 60,after 180,today 18:00,tomorrow 09:00,friday 09:00  @ 4,65
-choose 'saturday' in select 'When' → set +laterafter 60,after 180,today 18:00,tomorrow 09:00,saturday 09:00  @ 4,65
-choose 'sunday' in select 'When' → set +laterafter 60,after 180,today 18:00,tomorrow 09:00,sunday 09:00  @ 4,65
-click button 'Take it out' → set +laterafter 60,after 180,today 18:00,tomorrow 09:00  @ 4,65
-click button 'Add a time' → set +laterafter 30,after 60,after 180,today 18:00,tomorrow 09:00,monday 09:00  @ 4,65
-click button 'Its end' → set +landend  @ 4,65
-click button 'My last words' → set +landmine  @ 4,65
-choose 'vscode' in select 'Open code in' → set +editorvscode  @ 4,65
-choose 'cursor' in select 'Open code in' → set +editorcursor  @ 4,65
-choose 'windsurf' in select 'Open code in' → set +editorwindsurf  @ 4,65
-choose 'zed' in select 'Open code in' → set +editorzed  @ 4,65
-choose 'idea' in select 'Open code in' → set +editoridea  @ 4,65
-click button 'Ask before a thread is put away' → set +sure_awayyes  @ 4,65
-click button 'Ask before agents are stopped' → set +sure_stopyes  @ 4,65
-click button 'Ask before something is undone on main' → set +sure_undono  @ 4,65
-click button 'What is left of your subscriptions' → set +used_limitsyes  @ 4,65
-key mod+k → find='' pick=0 hits=12  @ 4-17,65-66
-key n → at={"Home":{"room":"1","seat":1}}; out +p/1/keys  @ 4-29,46-58,60,62,69
+click button 'Machine' → set +factscaptain,crew,changes,mail,panes,servers,memory,time  @ 4,65,71
+click button 'Captain' → set +factsmachine,crew,changes,mail,panes,servers,memory,time  @ 4,65,71
+click button 'Crew' → set +factsmachine,captain,changes,mail,panes,servers,memory,time  @ 4,65,71
+click button 'Changes' → set +factsmachine,captain,crew,mail,panes,servers,memory,time  @ 4,65,71
+click button 'Mail' → set +factsmachine,captain,crew,changes,panes,servers,memory,time  @ 4,65,71
+click button 'Panes' → set +factsmachine,captain,crew,changes,mail,servers,memory,time  @ 4,65,71
+click button 'Servers that run' → set +factsmachine,captain,crew,changes,mail,panes,memory,time  @ 4,65,71
+click button 'How full its memory is' → set +factsmachine,captain,crew,changes,mail,panes,servers,time  @ 4,65,71
+click button 'How long it took' → set +factsmachine,captain,crew,changes,mail,panes,servers,memory  @ 4,65,71
+choose 'today' in select 'When' → set +laterafter 180,today 18:00,tomorrow 09:00,monday 09:00,today 09:00  @ 4,65,71
+choose 'tomorrow' in select 'When' → set +laterafter 180,today 18:00,tomorrow 09:00,tomorrow 09:00,monday 09:00  @ 4,65,71
+choose 'monday' in select 'When' → set +laterafter 180,today 18:00,tomorrow 09:00,monday 09:00,monday 09:00  @ 4,65,71
+choose 'tuesday' in select 'When' → set +laterafter 180,today 18:00,tomorrow 09:00,monday 09:00,tuesday 09:00  @ 4,65,71
+choose 'wednesday' in select 'When' → set +laterafter 180,today 18:00,tomorrow 09:00,monday 09:00,wednesday 09:00  @ 4,65,71
+choose 'thursday' in select 'When' → set +laterafter 180,today 18:00,tomorrow 09:00,monday 09:00,thursday 09:00  @ 4,65,71
+choose 'friday' in select 'When' → set +laterafter 180,today 18:00,tomorrow 09:00,monday 09:00,friday 09:00  @ 4,65,71
+choose 'saturday' in select 'When' → set +laterafter 180,today 18:00,saturday 09:00,tomorrow 09:00,monday 09:00  @ 4,65,71
+choose 'sunday' in select 'When' → set +laterafter 180,today 18:00,tomorrow 09:00,sunday 09:00,monday 09:00  @ 4,65,71
+change 'lantern' in input 'How many' → set +laterafter 60,after 180,today 18:00,tomorrow 09:00,monday 09:00  @ 4,65,71
+change 'queue' in input 'How many' → set +laterafter 60,after 180,today 18:00,tomorrow 09:00,monday 09:00  @ 4,65,71
+change 'zzqx' in input 'How many' → set +laterafter 60,after 180,today 18:00,tomorrow 09:00,monday 09:00  @ 4,65,71
+choose 'minutes' in select 'Of what' → set +laterafter 1,after 180,today 18:00,tomorrow 09:00,monday 09:00  @ 4,65,71
+choose 'days' in select 'Of what' → set +laterafter 180,today 18:00,tomorrow 09:00,after 1440,monday 09:00  @ 4,65,71
+click button 'Take it out' → set +laterafter 180,today 18:00,tomorrow 09:00,monday 09:00  @ 4,65,71
+choose 'today' in select 'When' → set +laterafter 60,today 18:00,tomorrow 09:00,monday 09:00,today 09:00  @ 4,65,71
+choose 'tomorrow' in select 'When' → set +laterafter 60,today 18:00,tomorrow 09:00,tomorrow 09:00,monday 09:00  @ 4,65,71
+choose 'monday' in select 'When' → set +laterafter 60,today 18:00,tomorrow 09:00,monday 09:00,monday 09:00  @ 4,65,71
+choose 'tuesday' in select 'When' → set +laterafter 60,today 18:00,tomorrow 09:00,monday 09:00,tuesday 09:00  @ 4,65,71
+choose 'wednesday' in select 'When' → set +laterafter 60,today 18:00,tomorrow 09:00,monday 09:00,wednesday 09:00  @ 4,65,71
+choose 'thursday' in select 'When' → set +laterafter 60,today 18:00,tomorrow 09:00,monday 09:00,thursday 09:00  @ 4,65,71
+choose 'friday' in select 'When' → set +laterafter 60,today 18:00,tomorrow 09:00,monday 09:00,friday 09:00  @ 4,65,71
+choose 'saturday' in select 'When' → set +laterafter 60,today 18:00,saturday 09:00,tomorrow 09:00,monday 09:00  @ 4,65,71
+choose 'sunday' in select 'When' → set +laterafter 60,today 18:00,tomorrow 09:00,sunday 09:00,monday 09:00  @ 4,65,71
+choose 'minutes' in select 'Of what' → set +laterafter 3,after 60,today 18:00,tomorrow 09:00,monday 09:00  @ 4,65,71
+choose 'days' in select 'Of what' → set +laterafter 60,today 18:00,tomorrow 09:00,monday 09:00,after 4320  @ 4,65,71
+click button 'Take it out' → set +laterafter 60,today 18:00,tomorrow 09:00,monday 09:00  @ 4,65,71
+choose 'after' in select 'When' → set +laterafter 60,after 60,after 180,tomorrow 09:00,monday 09:00  @ 4,65,71
+choose 'tomorrow' in select 'When' → set +laterafter 60,after 180,tomorrow 09:00,tomorrow 18:00,monday 09:00  @ 4,65,71
+choose 'monday' in select 'When' → set +laterafter 60,after 180,tomorrow 09:00,monday 09:00,monday 18:00  @ 4,65,71
+choose 'tuesday' in select 'When' → set +laterafter 60,after 180,tomorrow 09:00,monday 09:00,tuesday 18:00  @ 4,65,71
+choose 'wednesday' in select 'When' → set +laterafter 60,after 180,tomorrow 09:00,monday 09:00,wednesday 18:00  @ 4,65,71
+choose 'thursday' in select 'When' → set +laterafter 60,after 180,tomorrow 09:00,monday 09:00,thursday 18:00  @ 4,65,71
+choose 'friday' in select 'When' → set +laterafter 60,after 180,tomorrow 09:00,monday 09:00,friday 18:00  @ 4,65,71
+choose 'saturday' in select 'When' → set +laterafter 60,after 180,tomorrow 09:00,saturday 18:00,monday 09:00  @ 4,65,71
+choose 'sunday' in select 'When' → set +laterafter 60,after 180,tomorrow 09:00,sunday 18:00,monday 09:00  @ 4,65,71
+change 'lantern' in input 'Time' → NOTHING  @ 4,65,71
+change 'queue' in input 'Time' → NOTHING  @ 4,65,71
+change 'zzqx' in input 'Time' → NOTHING  @ 4,65,71
+click button 'Take it out' → set +laterafter 60,after 180,tomorrow 09:00,monday 09:00  @ 4,65,71
+choose 'after' in select 'When' → set +laterafter 60,after 60,after 180,today 18:00,monday 09:00  @ 4,65,71
+choose 'today' in select 'When' → set +laterafter 60,after 180,today 18:00,monday 09:00,today 09:00  @ 4,65,71
+choose 'monday' in select 'When' → set +laterafter 60,after 180,today 18:00,monday 09:00,monday 09:00  @ 4,65,71
+choose 'tuesday' in select 'When' → set +laterafter 60,after 180,today 18:00,monday 09:00,tuesday 09:00  @ 4,65,71
+choose 'wednesday' in select 'When' → set +laterafter 60,after 180,today 18:00,monday 09:00,wednesday 09:00  @ 4,65,71
+choose 'thursday' in select 'When' → set +laterafter 60,after 180,today 18:00,monday 09:00,thursday 09:00  @ 4,65,71
+choose 'friday' in select 'When' → set +laterafter 60,after 180,today 18:00,monday 09:00,friday 09:00  @ 4,65,71
+choose 'saturday' in select 'When' → set +laterafter 60,after 180,today 18:00,saturday 09:00,monday 09:00  @ 4,65,71
+choose 'sunday' in select 'When' → set +laterafter 60,after 180,today 18:00,sunday 09:00,monday 09:00  @ 4,65,71
+click button 'Take it out' → set +laterafter 60,after 180,today 18:00,monday 09:00  @ 4,65,71
+choose 'after' in select 'When' → set +laterafter 60,after 60,after 180,today 18:00,tomorrow 09:00  @ 4,65,71
+choose 'today' in select 'When' → set +laterafter 60,after 180,today 18:00,tomorrow 09:00,today 09:00  @ 4,65,71
+choose 'tomorrow' in select 'When' → set +laterafter 60,after 180,today 18:00,tomorrow 09:00,tomorrow 09:00  @ 4,65,71
+choose 'tuesday' in select 'When' → set +laterafter 60,after 180,today 18:00,tomorrow 09:00,tuesday 09:00  @ 4,65,71
+choose 'wednesday' in select 'When' → set +laterafter 60,after 180,today 18:00,tomorrow 09:00,wednesday 09:00  @ 4,65,71
+choose 'thursday' in select 'When' → set +laterafter 60,after 180,today 18:00,tomorrow 09:00,thursday 09:00  @ 4,65,71
+choose 'friday' in select 'When' → set +laterafter 60,after 180,today 18:00,tomorrow 09:00,friday 09:00  @ 4,65,71
+choose 'saturday' in select 'When' → set +laterafter 60,after 180,today 18:00,tomorrow 09:00,saturday 09:00  @ 4,65,71
+choose 'sunday' in select 'When' → set +laterafter 60,after 180,today 18:00,tomorrow 09:00,sunday 09:00  @ 4,65,71
+click button 'Take it out' → set +laterafter 60,after 180,today 18:00,tomorrow 09:00  @ 4,65,71
+click button 'Add a time' → set +laterafter 30,after 60,after 180,today 18:00,tomorrow 09:00,monday 09:00  @ 4,65,71
+click button 'Its end' → set +landend  @ 4,65,71
+click button 'My last words' → set +landmine  @ 4,65,71
+choose 'vscode' in select 'Open code in' → set +editorvscode  @ 4,65,71
+choose 'cursor' in select 'Open code in' → set +editorcursor  @ 4,65,71
+choose 'windsurf' in select 'Open code in' → set +editorwindsurf  @ 4,65,71
+choose 'zed' in select 'Open code in' → set +editorzed  @ 4,65,71
+choose 'idea' in select 'Open code in' → set +editoridea  @ 4,65,71
+click button 'Ask before a thread is put away' → set +sure_awayyes  @ 4,65,71
+click button 'Ask before agents are stopped' → set +sure_stopyes  @ 4,65,71
+click button 'Ask before something is undone on main' → set +sure_undono  @ 4,65,71
+click button 'What is left of your subscriptions' → set +used_limitsyes  @ 4,65,71
+key mod+k → find='' pick=0 hits=12  @ 4-17,65-66,71
+key n → at={"Home":{"room":"1","seat":1}}; out +p/1/keys  @ 4-29,46-58,60,62,69-70,72
 key j → at={"Thread":{"room":"1","ask":0}}; out +p/1/keys; out +p/1/took; out +wish {"Models":{"harness":"opencode"}}; out +wish {"Models":{"harness":"pi"}}  @ 4-9
 key k → at={"Thread":{"room":"1","ask":0}}; out +p/1/keys; out +p/1/took; out +wish {"Models":{"harness":"opencode"}}; out +wish {"Models":{"harness":"pi"}}  @ 4-9
 key u → at={"Thread":{"room":"1","ask":0}}; out +p/1/keys; out +p/1/took; out +wish {"Models":{"harness":"opencode"}}; out +wish {"Models":{"harness":"pi"}}  @ 4-9
 key mod+[ → at={"Home":{"room":"1","seat":1}}; out +p/1/keys  @ 4
 key mod+f → at={"Settings":{"tab":"","room":""}}; hand=see settings search  @ 4-17
-key mod+u → at={"Settings":{"tab":"usage","room":""}}; out +wish "Prices"; out +p/1/took; out +p/2/took; out +p/3/took  @ 4-29,46-58,60,62,69
-key mod+, → NOTHING  @ 4,65-66
+key mod+u → at={"Settings":{"tab":"usage","room":""}}; out +wish "Prices"; out +p/1/took; out +p/2/took; out +p/3/took  @ 4-29,46-58,60,62,69-70,72
+key mod+, → NOTHING  @ 4,65-66,71
 key Escape → at={"Settings":{"tab":"","room":""}}  @ 4-17
 key mod+1 → at={"Thread":{"room":"1","ask":0}}; out +p/1/keys; out +p/1/took; out +wish {"Models":{"harness":"opencode"}}; out +wish {"Models":{"harness":"pi"}}; out +/limits  @ 4-9
 key / → at={"Settings":{"tab":"","room":""}}; hand=see settings search  @ 4-17
 click button 'Back to what you looked at before' → at={"Settings":{"tab":"general","room":""}}  @ 5
-click button 'Settings' → at={"Settings":{"tab":"general","room":""}}  @ 5-29,46-58,60,62,69
+click button 'Settings' → at={"Settings":{"tab":"general","room":""}}  @ 5-29,46-58,60,62,69-70,72
 click button 'General Notices, the list, your editor' → at={"Settings":{"tab":"general","room":""}}  @ 5-17
 click button 'Look Colors, glass, motion, text' → NOTHING  @ 5
 click button 'As this machine' → set +lookauto  @ 5
@@ -422,7 +425,7 @@ click button 'Word' → set +effortword  @ 5
 click button 'Bars' → set +effortbars  @ 5
 click button 'Not at all' → set +effortoff  @ 5
 key mod+[ → at={"Settings":{"tab":"general","room":""}}  @ 5
-key mod+, → at={"Settings":{"tab":"general","room":""}}  @ 5-29,46-58,60,62,69
+key mod+, → at={"Settings":{"tab":"general","room":""}}  @ 5-29,46-58,60,62,69-70,72
 click button 'Back to what you looked at before' → at={"Settings":{"tab":"look","room":""}}  @ 6
 click button 'Conversations Sending, planning, what shows' → NOTHING  @ 6
 choose 'mod' in select 'Send with' → set +entermod  @ 6
@@ -665,59 +668,59 @@ click button 'About Version, a newer one, and starting by itse…' → NOTHING  
 click button 'Look for a newer one' → seeking=yes; out +wish {"Newer":{"does":"looks"}}  @ 17
 click button 'Look for a newer toron by itself' → out +mark {"key":"set/newer","value":"=no"}  @ 17
 key mod+[ → at={"Settings":{"tab":"away","room":""}}  @ 17
-click button 'Back to what you looked at before' → at={"Settings":{"tab":"about","room":""}}  @ 18-21,58,60
-click button 'New captain' → at={"Fresh":{"room":"1"}}; form=1 {"name":"ines","model":"","words":"","crew":[{"on":"","most":3,"stand":"","does":"Crew"}],"panes":"","stand":"","first":false}; out +wish "Have"  @ 18-21,46-58,60,69
-click button 'LA lantern Needs you Queue edits made offline A …' → NOTHING  @ 18-21,52-57
-click button 'QU quay Needs you Limit public search J june' → at={"Thread":{"room":"2","ask":0}}; out +p/2/keys; out +p/2/took  @ 18-21,58,60
-shift+click on button 'QU quay Needs you Limit public search J june' → chosen +{"Thread":{"room":"1","ask":0}}; chosen +{"Thread":{"room":"2","ask":0}}  @ 18-21,40-45,52-58,60,63
-click button 'TI tidepool Needs you Move the nightly job O ott…' → at={"Thread":{"room":"3","ask":0}}; out +p/3/keys; out +p/3/took  @ 18-25,58,60,62
-shift+click on button 'TI tidepool Needs you Move the nightly job O ott…' → chosen +{"Thread":{"room":"1","ask":0}}; chosen +{"Thread":{"room":"2","ask":0}}; chosen +{"Thread":{"room":"3","ask":0}}  @ 18-21,40-45,52-58,60,63
-click button 'Back' → inside=-  @ 18,23,27,58-64
-click button 'LA lantern / Queue edits made offline' → menu=Thread  @ 18-21,31-39,52-61,63-64
-click button 'Crew' → panel=yes  @ 18,58-64
-click button 'Changes' → panel=yes; tab=Changes  @ 18,23,27,58-64
-click button 'Crew, changes, mail' → panel=yes; hand=opened panel  @ 18,23,27,58-64
-click button 'this page' → at={"Settings":{"tab":"machines","room":""}}  @ 18-29,52-58,60,62
-click button 'ada, captain' → at={"Captain":{"room":"1","seat":1}}; form=1 {"name":"ada","model":"claude:opus","words":"","crew":[{"on":"opencode:x","most":2,"stand":"","does":"Crew"},{"on":"pi","most":1,"stand":"","does":"Crew"}],"panes":"rex","stand":"","first":false}  @ 18-21,52-58,60
-click button 'Crew 3' → panel=yes  @ 18,58-61,63-64
-click button 'Changes none yet' → panel=yes; tab=Changes  @ 18,23,27,58-64
-click button 'Mail' → panel=yes; tab=Mail  @ 18,23,27,58-64
-click button 'Panes' → panel=yes; tab=Panes  @ 18,23,27,58-64
-click div 'Look again at what is left' → out +/limits/look   @ 18-21,26-45,52-61,63-64
-click button 'Copy what you said' → undo=Copied; copies=Queue edits made offline  @ 18-21,52-58,60,63-64
-click button 'The newer one' → out +p/1/tell {"Answer":{"by":0,"epoch":0,"ask":4,"ok":true,"text":"The newer one"}}  @ 18-21,30-45,52-61,63-64
-click button 'Keep both' → out +p/1/tell {"Answer":{"by":0,"epoch":0,"ask":4,"ok":true,"text":"Keep both"}}  @ 18-21,30-45,52-61,63-64
-click button 'Ask each time' → out +p/1/tell {"Answer":{"by":0,"epoch":0,"ask":4,"ok":true,"text":"Ask each time"}}  @ 18-21,30-45,52-61,63-64
-click button 'Keep edits in a queue while there is no connecti…' → panel=yes; one=1  @ 18,58-61,63-64
-click button 'Send the queue in order once the connection is b…' → panel=yes; one=2  @ 18,58-61,63-64
-click button 'Show how many edits wait waits for somebody' → panel=yes; one=3  @ 18,58-61,63-64
-click button 'To the end' → hand=end  @ 18-45,52-64
-input 'lantern' in textarea 'Answer in your own words, or pick above' → drafts +{"Thread":{"room":"1","ask":0}} 'lantern'   @ 18-21,30-45,52-57,59,61,63-64
-input 'queue' in textarea 'Answer in your own words, or pick above' → drafts +{"Thread":{"room":"1","ask":0}} 'queue'   @ 18-21,30-45,52-57,59,61,63-64
-input 'zzqx' in textarea 'Answer in your own words, or pick above' → drafts +{"Thread":{"room":"1","ask":0}} 'zzqx'   @ 18-21,30-45,52-57,59,61,63-64
-mod+Enter on textarea 'Answer in your own words, or pick above' → NOTHING  @ 18-45,52-57,59,61-64
-Enter on textarea 'Answer in your own words, or pick above' → NOTHING  @ 18-45,52-57,59,61-64
-ArrowUp on textarea 'Answer in your own words, or pick above' → leaf={"Thread":{"room":"1","ask":0}} 0; drafts +{"Thread":{"room":"1","ask":0}} 'Queue edits made offline'   @ 18-21,30-45,52-57,59,61,63-64
-mod+alt+Enter on textarea 'Answer in your own words, or pick above' → NOTHING  @ 18-45,52-57,59,61-64
-key j → at={"Thread":{"room":"2","ask":0}}; out +p/2/keys; out +p/2/took  @ 18-21,58,60
-key u → at={"Thread":{"room":"2","ask":0}}; out +p/2/keys; out +p/2/took  @ 18-21,58,60
-key mod+[ → at={"Settings":{"tab":"about","room":""}}  @ 18-21,58,60
-key b → panel=yes; hand=opened panel  @ 18,23,27,58-64
-key f → panel=yes; tab=Files; out +p/1/code .  @ 18,58-61,63-64
-key mod+shift+f → panel=yes; tab=Files; out +p/1/code .; hand=into hunt  @ 18,58-61,63-64
-key d → panel=yes; tab=Changes  @ 18,23,27,58-64
-key l → menu=Later  @ 18-35,37-39,52-64
-key alt+p → out +mark {"key":"1/0/pin","value":"yes"}  @ 18-21,52-58,60,63-64
-key alt+shift+ArrowUp → NOTHING  @ 18-21,30-39,52-61,63-64
-key alt+shift+ArrowDown → set +mine2/0 1/0 3/0; set +ordermine  @ 18-21,30-39,58-61,63-64
-key mod+shift+c → undo=Copied; copies=#thread=1/0  @ 18-21,52-58,60,63-64
-key mod+f → within='' at=0 beside=false exact=false word=false pattern=false; hand=place  @ 18-29,52-58,60,62,64
-key mod+alt+ArrowUp → hand=turn -1  @ 18-39,52-64
-key mod+alt+ArrowDown → hand=turn 1  @ 18-39,52-64
-key mod+ArrowDown → hand=end  @ 18-39,52-64
-key Home → earlier=1/0/0; hand=oldest  @ 18-21,30-39,52-61,63-64
-key mod+shift+' → hand=marked  @ 18-39,52-64
-key mod+1 → NOTHING  @ 18-21,52-58,60
+click button 'Back to what you looked at before' → at={"Settings":{"tab":"about","room":""}}  @ 18-21,58,60,70,72
+click button 'New captain' → at={"Fresh":{"room":"1"}}; form=1 {"name":"ines","model":"","words":"","crew":[{"on":"","most":3,"stand":"","does":"Crew"}],"panes":"","stand":"","first":false}; out +wish "Have"  @ 18-21,46-58,60,69-70,72
+click button 'LA lantern Needs you Queue edits made offline A …' → NOTHING  @ 18-21,52-57,70,72
+click button 'QU quay Needs you Limit public search J june' → at={"Thread":{"room":"2","ask":0}}; out +p/2/keys; out +p/2/took  @ 18-21,58,60,70,72
+shift+click on button 'QU quay Needs you Limit public search J june' → chosen +{"Thread":{"room":"1","ask":0}}; chosen +{"Thread":{"room":"2","ask":0}}  @ 18-21,40-45,52-58,63,70,72
+click button 'TI tidepool Needs you Move the nightly job O ott…' → at={"Thread":{"room":"3","ask":0}}; out +p/3/keys; out +p/3/took  @ 18-25,58,60,62,70,72
+shift+click on button 'TI tidepool Needs you Move the nightly job O ott…' → chosen +{"Thread":{"room":"1","ask":0}}; chosen +{"Thread":{"room":"2","ask":0}}; chosen +{"Thread":{"room":"3","ask":0}}  @ 18-21,40-45,52-58,63,70,72
+click button 'Back' → inside=-  @ 18,23,27,58-64,70,72
+click button 'LA lantern / Queue edits made offline' → menu=Thread  @ 18-21,31-39,52-61,63-64,70,72
+click button 'Crew' → panel=yes  @ 18,58-64,70,72
+click button 'Changes' → panel=yes; tab=Changes  @ 18,23,27,58-64,70,72
+click button 'Crew, changes, mail' → panel=yes; hand=opened panel  @ 18,23,27,58-64,70,72
+click button 'this page' → at={"Settings":{"tab":"machines","room":""}}  @ 18-29,52-58,60,62,70,72
+click button 'ada, captain' → at={"Captain":{"room":"1","seat":1}}; form=1 {"name":"ada","model":"claude:opus","words":"","crew":[{"on":"opencode:x","most":2,"stand":"","does":"Crew"},{"on":"pi","most":1,"stand":"","does":"Crew"}],"panes":"rex","stand":"","first":false}  @ 18-21,52-58,60,70,72
+click button 'Crew 3' → panel=yes  @ 18,58-61,63-64,70,72
+click button 'Changes none yet' → panel=yes; tab=Changes  @ 18,23,27,58-64,70,72
+click button 'Mail' → panel=yes; tab=Mail  @ 18,23,27,58-64,70,72
+click button 'Panes' → panel=yes; tab=Panes  @ 18,23,27,58-64,70,72
+click div 'Look again at what is left' → out +/limits/look   @ 18-21,26-45,52-61,63-64,70,72
+click button 'Copy what you said' → undo=Copied; copies=Queue edits made offline  @ 18-21,52-58,60,63-64,72
+click button 'The newer one' → out +p/1/tell {"Answer":{"by":0,"epoch":0,"ask":4,"ok":true,"text":"The newer one"}}  @ 18-21,30-45,52-59,61,63-64,70,72
+click button 'Keep both' → out +p/1/tell {"Answer":{"by":0,"epoch":0,"ask":4,"ok":true,"text":"Keep both"}}  @ 18-21,30-45,52-59,61,63-64,70,72
+click button 'Ask each time' → out +p/1/tell {"Answer":{"by":0,"epoch":0,"ask":4,"ok":true,"text":"Ask each time"}}  @ 18-21,30-45,52-59,61,63-64,70,72
+click button 'Keep edits in a queue while there is no connecti…' → panel=yes; one=1  @ 18,58-61,63-64,70,72
+click button 'Send the queue in order once the connection is b…' → panel=yes; one=2  @ 18,58-61,63-64,70,72
+click button 'Show how many edits wait waits for somebody' → panel=yes; one=3  @ 18,58-61,63-64,70,72
+click button 'To the end' → hand=end  @ 18-45,52-64,70,72
+input 'lantern' in textarea 'Answer in your own words, or pick above' → drafts +{"Thread":{"room":"1","ask":0}} 'lantern'   @ 18-21,30-45,52-57,59,61,63-64,72
+input 'queue' in textarea 'Answer in your own words, or pick above' → drafts +{"Thread":{"room":"1","ask":0}} 'queue'   @ 18-21,30-45,52-57,59,61,63-64,72
+input 'zzqx' in textarea 'Answer in your own words, or pick above' → drafts +{"Thread":{"room":"1","ask":0}} 'zzqx'   @ 18-21,30-45,52-57,59,61,63-64,72
+mod+Enter on textarea 'Answer in your own words, or pick above' → NOTHING  @ 18-45,52-57,59,61-64,70,72
+Enter on textarea 'Answer in your own words, or pick above' → NOTHING  @ 18-45,52-57,59,61-64,70,72
+ArrowUp on textarea 'Answer in your own words, or pick above' → leaf={"Thread":{"room":"1","ask":0}} 0; drafts +{"Thread":{"room":"1","ask":0}} 'Queue edits made offline'   @ 18-21,30-45,52-57,59,61,63-64,70,72
+mod+alt+Enter on textarea 'Answer in your own words, or pick above' → NOTHING  @ 18-45,52-57,59,61-64,70,72
+key j → at={"Thread":{"room":"2","ask":0}}; out +p/2/keys; out +p/2/took  @ 18-21,58,70,72
+key u → at={"Thread":{"room":"2","ask":0}}; out +p/2/keys; out +p/2/took  @ 18-21,58,60,70,72
+key mod+[ → at={"Settings":{"tab":"about","room":""}}  @ 18-21,58,60,70,72
+key b → panel=yes; hand=opened panel  @ 18,23,27,58-64,70,72
+key f → panel=yes; tab=Files; out +p/1/code .  @ 18,58-61,63-64,70,72
+key mod+shift+f → panel=yes; tab=Files; out +p/1/code .; hand=into hunt  @ 18,58-61,63-64,70,72
+key d → panel=yes; tab=Changes  @ 18,23,27,58-64,70,72
+key l → menu=Later  @ 18-35,37-39,52-64,70,72
+key alt+p → out +mark {"key":"1/0/pin","value":"yes"}  @ 18-21,52-58,60,63-64,70,72
+key alt+shift+ArrowUp → NOTHING  @ 18-21,30-39,52-59,61,63-64,70,72
+key alt+shift+ArrowDown → set +mine2/0 1/0 3/0; set +ordermine  @ 18-21,30-39,58-59,61,63-64,70,72
+key mod+shift+c → undo=Copied; copies=#thread=1/0  @ 18-21,52-58,60,63-64,72
+key mod+f → within='' at=0 beside=false exact=false word=false pattern=false; hand=place  @ 18-29,52-58,60,62,64,70,72
+key mod+alt+ArrowUp → hand=turn -1  @ 18-39,52-64,70,72
+key mod+alt+ArrowDown → hand=turn 1  @ 18-39,52-64,70,72
+key mod+ArrowDown → hand=end  @ 18-39,52-64,70,72
+key Home → earlier=1/0/0; hand=oldest  @ 18-21,30-39,52-61,63-64,70,72
+key mod+shift+' → hand=marked  @ 18-39,52-64,70,72
+key mod+1 → NOTHING  @ 18-21,52-58,70,72
 click button 'Back' → inside=-; panel=-  @ 19-22,24-26,28-57,69
 click button 'Crew' → NOTHING  @ 19
 click button 'Changes' → tab=Changes  @ 19,21-22,25-26,29-45,52-57
@@ -790,7 +793,7 @@ key f → out +p/2/code .  @ 22,25
 key mod+shift+f → out +p/2/code .; hand=into hunt  @ 22,25
 key m → menu=Runs; slot=seat 2/1 model; out +wish {"Models":{"harness":"claude"}}; out +wish {"Models":{"harness":"opencode"}}; out +wish {"Models":{"harness":"pi"}}  @ 22-25,62
 key alt+p → out +mark {"key":"2/0/pin","value":"yes"}  @ 22-25,62
-key alt+shift+ArrowUp → set +mine2/0 1/0 3/0; set +ordermine  @ 22-25,62
+key alt+shift+ArrowUp → set +mine2/0 1/0 3/0; set +ordermine  @ 22-25,60,62
 key alt+shift+ArrowDown → set +mine1/0 3/0 2/0; set +ordermine  @ 22-25,62
 key mod+shift+c → undo=Copied; copies=#thread=2/0  @ 22-25,62
 key Home → earlier=2/0/0; hand=oldest  @ 22-25,62
@@ -836,7 +839,7 @@ key mod+shift+f → out +p/3/code .; hand=into hunt  @ 26,29
 key m → menu=Runs; slot=seat 3/1 model; out +wish {"Models":{"harness":"claude"}}; out +wish {"Models":{"harness":"opencode"}}; out +wish {"Models":{"harness":"pi"}}  @ 26-29
 key alt+p → out +mark {"key":"3/0/pin","value":"yes"}  @ 26-29
 key alt+shift+ArrowUp → set +mine1/0 3/0 2/0; set +ordermine  @ 26-29
-key alt+shift+ArrowDown → NOTHING  @ 26-29
+key alt+shift+ArrowDown → NOTHING  @ 26-29,60
 key mod+shift+c → undo=Copied; copies=#thread=3/0  @ 26-29
 key Home → earlier=3/0/0; hand=oldest  @ 26-29
 key / → find='' pick=0 hits=12; out +p/3/code .  @ 26-29
@@ -1020,7 +1023,7 @@ click button 'Settings: New captains What they start with' → at={"Settings":{"
 click div 'esc Nothing by that name' → find=-  @ 43-45
 Enter on input 'Search threads, captains, files, or say what to …' → NOTHING  @ 43-45
 ArrowDown on input 'Search threads, captains, files, or say what to …' → NOTHING  @ 43-45
-click button 'Stop' → out +p/1/tell {"Cap":{"seat":1,"epoch":1,"until":9000000000000,"why":"you stopped it"}}  @ 44-57,69
+click button 'Stop' → out +p/1/tell {"Cap":{"seat":1,"epoch":1,"until":9000000000000,"why":"you stopped it"}}  @ 44-57,60,69
 click button 'Later' → dialog=Until 1/8 hub= q=; find=-  @ 44-45
 click button 'LA lantern Working Wait 3... A ada' → at={"Thread":{"room":"1","ask":8}}; find=-; out +p/1/keys  @ 44-45
 shift+click on button 'LA lantern Working Wait 3... A ada' → chosen +{"Thread":{"room":"1","ask":0}}; chosen +{"Thread":{"room":"2","ask":0}}; chosen +{"Thread":{"room":"3","ask":0}}; chosen +{"Thread":{"room":"1","ask":8}}  @ 44-45,52-57
@@ -1104,17 +1107,17 @@ key j → at={"Thread":{"room":"2","ask":0}}; out +p/2/keys  @ 52-57
 key u → at={"Thread":{"room":"2","ask":0}}; out +p/2/keys  @ 52-57
 key mod+[ → at={"File":{"room":"1","path":"README.md","line":0}}; out +p/1/code README.md  @ 52-57
 key alt+shift+ArrowDown → set +mine2/0 1/0 3/0 1/8 1/7 1/6 1/5; set +ordermine  @ 52-57
-click button 'LA lantern Needs you Queue edits made offline Lo…' → NOTHING  @ 58,60
-shift+click on button 'LA lantern Needs you Queue edits made offline Lo…' → chosen +{"Thread":{"room":"1","ask":0}}  @ 58,60
-rest on button 'LA lantern Needs you Queue edits made offline Lo…' → NOTHING  @ 58,60
-unrest on button 'LA lantern Needs you Queue edits made offline Lo…' → NOTHING  @ 58,60
-input 'lantern' in textarea 'Answer in your own words, or pick above' → drafts -{"Thread":{"room":"1","ask":0}} 'Look at `src`' ; drafts +{"Thread":{"room":"1","ask":0}} 'lantern'   @ 58,60
-input 'queue' in textarea 'Answer in your own words, or pick above' → drafts -{"Thread":{"room":"1","ask":0}} 'Look at `src`' ; drafts +{"Thread":{"room":"1","ask":0}} 'queue'   @ 58,60
-input 'zzqx' in textarea 'Answer in your own words, or pick above' → drafts -{"Thread":{"room":"1","ask":0}} 'Look at `src`' ; drafts +{"Thread":{"room":"1","ask":0}} 'zzqx'   @ 58,60
-mod+Enter on textarea 'Answer in your own words, or pick above' → at={"Thread":{"room":"2","ask":0}}; drafts -{"Thread":{"room":"1","ask":0}} 'Look at `src`' ; unsent +p/1/tell Look at `src`; out +p/1/tell {"Answer":{"by":0,"epoch":0,"ask":4,"ok":true,"text":"Look at `src`"}}; out +p/2/keys; out +p/2/took  @ 58,60
-Enter on textarea 'Answer in your own words, or pick above' → drafts -{"Thread":{"room":"1","ask":0}} 'Look at `src`' ; unsent +p/1/tell Look at `src`; out +p/1/tell {"Answer":{"by":0,"epoch":0,"ask":4,"ok":true,"text":"Look at `src`"}}  @ 58,60
-mod+alt+Enter on textarea 'Answer in your own words, or pick above' → at={"Home":{"room":"1","seat":1}}; drafts -{"Thread":{"room":"1","ask":0}} 'Look at `src`' ; unsent +p/1/tell Look at `src`; out +p/1/tell {"Answer":{"by":0,"epoch":0,"ask":4,"ok":true,"text":"Look at `src`"}}; out +p/1/keys  @ 58,60
-click button 'Send' → drafts -{"Thread":{"room":"1","ask":0}} 'Look at `src`' ; unsent +p/1/tell Look at `src`; out +p/1/tell {"Answer":{"by":0,"epoch":0,"ask":4,"ok":true,"text":"Look at `src`"}}  @ 58,60
+click button 'LA lantern Needs you Queue edits made offline Lo…' → NOTHING  @ 58
+shift+click on button 'LA lantern Needs you Queue edits made offline Lo…' → chosen +{"Thread":{"room":"1","ask":0}}  @ 58
+rest on button 'LA lantern Needs you Queue edits made offline Lo…' → NOTHING  @ 58
+unrest on button 'LA lantern Needs you Queue edits made offline Lo…' → NOTHING  @ 58
+input 'lantern' in textarea 'Answer in your own words, or pick above' → drafts -{"Thread":{"room":"1","ask":0}} 'Look at `src`' ; drafts +{"Thread":{"room":"1","ask":0}} 'lantern'   @ 58
+input 'queue' in textarea 'Answer in your own words, or pick above' → drafts -{"Thread":{"room":"1","ask":0}} 'Look at `src`' ; drafts +{"Thread":{"room":"1","ask":0}} 'queue'   @ 58
+input 'zzqx' in textarea 'Answer in your own words, or pick above' → drafts -{"Thread":{"room":"1","ask":0}} 'Look at `src`' ; drafts +{"Thread":{"room":"1","ask":0}} 'zzqx'   @ 58
+mod+Enter on textarea 'Answer in your own words, or pick above' → at={"Thread":{"room":"2","ask":0}}; drafts -{"Thread":{"room":"1","ask":0}} 'Look at `src`' ; unsent +p/1/tell Look at `src`; out +p/1/tell {"Answer":{"by":0,"epoch":0,"ask":4,"ok":true,"text":"Look at `src`"}}; out +p/2/keys; out +p/2/took  @ 58
+Enter on textarea 'Answer in your own words, or pick above' → drafts -{"Thread":{"room":"1","ask":0}} 'Look at `src`' ; unsent +p/1/tell Look at `src`; out +p/1/tell {"Answer":{"by":0,"epoch":0,"ask":4,"ok":true,"text":"Look at `src`"}}  @ 58
+mod+alt+Enter on textarea 'Answer in your own words, or pick above' → at={"Home":{"room":"1","seat":1}}; drafts -{"Thread":{"room":"1","ask":0}} 'Look at `src`' ; unsent +p/1/tell Look at `src`; out +p/1/tell {"Answer":{"by":0,"epoch":0,"ask":4,"ok":true,"text":"Look at `src`"}}; out +p/1/keys  @ 58
+click button 'Send' → drafts -{"Thread":{"room":"1","ask":0}} 'Look at `src`' ; unsent +p/1/tell Look at `src`; out +p/1/tell {"Answer":{"by":0,"epoch":0,"ask":4,"ok":true,"text":"Look at `src`"}}  @ 58
 key mod+s → drafts -{"Thread":{"room":"1","ask":0}} 'Look at `src`' ; put_by +Look at `src`  @ 58,60
 click button 'Back to what you looked at before' → at={"Settings":{"tab":"about","room":""}}; menu=-  @ 59,61
 click button 'QU quay Needs you Limit public search J june' → at={"Thread":{"room":"2","ask":0}}; menu=-; out +p/2/keys; out +p/2/took  @ 59,61
@@ -1128,6 +1131,23 @@ key u → at={"Thread":{"room":"2","ask":0}}; menu=-; out +p/2/keys; out +p/2/to
 key mod+[ → at={"Settings":{"tab":"about","room":""}}; menu=-  @ 59,61
 key Enter → menu=-; drafts +{"Thread":{"room":"1","ask":0}} 'Look at `src`' ; put_by -Look at `src`  @ 59
 key mod+Backspace → menu=-; put_by -Look at `src`  @ 59
+shift+click on button 'QU quay Needs you Limit public search J june' → chosen +{"Thread":{"room":"2","ask":0}}; chosen +{"Thread":{"room":"3","ask":0}}; chosen +{"Thread":{"room":"1","ask":0}}  @ 60
+shift+click on button 'TI tidepool Needs you Move the nightly job O ott…' → chosen +{"Thread":{"room":"3","ask":0}}; chosen +{"Thread":{"room":"1","ask":0}}  @ 60
+click button 'LA lantern Working Queue edits made offline Look…' → NOTHING  @ 60
+shift+click on button 'LA lantern Working Queue edits made offline Look…' → chosen +{"Thread":{"room":"1","ask":0}}  @ 60
+rest on button 'LA lantern Working Queue edits made offline Look…' → NOTHING  @ 60
+unrest on button 'LA lantern Working Queue edits made offline Look…' → NOTHING  @ 60
+click button 'Threads 2' → NOTHING  @ 60
+input 'lantern' in textarea 'Say something to ada while it works' → drafts -{"Thread":{"room":"1","ask":0}} 'Look at `src`' ; drafts +{"Thread":{"room":"1","ask":0}} 'lantern'   @ 60
+input 'queue' in textarea 'Say something to ada while it works' → drafts -{"Thread":{"room":"1","ask":0}} 'Look at `src`' ; drafts +{"Thread":{"room":"1","ask":0}} 'queue'   @ 60
+input 'zzqx' in textarea 'Say something to ada while it works' → drafts -{"Thread":{"room":"1","ask":0}} 'Look at `src`' ; drafts +{"Thread":{"room":"1","ask":0}} 'zzqx'   @ 60
+mod+Enter on textarea 'Say something to ada while it works' → drafts -{"Thread":{"room":"1","ask":0}} 'Look at `src`' ; unsent +p/1/tell Look at `src`; out +p/1/tell {"Ask":{"by":0,"epoch":0,"parent":0,"to":1,"kind":{"Reply":{"choices":[],"there"…  @ 60
+Enter on textarea 'Say something to ada while it works' → drafts -{"Thread":{"room":"1","ask":0}} 'Look at `src`' ; unsent +p/1/tell Look at `src`; out +p/1/tell {"Ask":{"by":0,"epoch":0,"parent":null,"to":1,"kind":{"Reply":{"choices":[],"the…  @ 60
+mod+alt+Enter on textarea 'Say something to ada while it works' → at={"Home":{"room":"1","seat":1}}; drafts -{"Thread":{"room":"1","ask":0}} 'Look at `src`' ; unsent +p/1/tell Look at `src`; out +p/1/tell {"Ask":{"by":0,"epoch":0,"parent":null,"to":1,"kind":{"Reply":{"choices":[],"the…; out +p/1/keys  @ 60
+click button 'Send' → drafts -{"Thread":{"room":"1","ask":0}} 'Look at `src`' ; unsent +p/1/tell Look at `src`; out +p/1/tell {"Ask":{"by":0,"epoch":0,"parent":null,"to":1,"kind":{"Reply":{"choices":[],"the…  @ 60
+key k → at={"Thread":{"room":"3","ask":0}}; out +p/3/keys; out +p/3/took  @ 60
+key mod+. → out +p/1/tell {"Cap":{"seat":1,"epoch":1,"until":9000000000000,"why":"you stopped it"}}  @ 60
+key mod+1 → at={"Thread":{"room":"2","ask":0}}; out +p/2/keys; out +p/2/took  @ 60
 click button 'What ada runs on' → out +wish {"Models":{"harness":"claude"}}; out +wish {"Models":{"harness":"opencode"}}; out +wish {"Models":{"harness":"pi"}}  @ 61
 click div '' → menu=-; slot=-  @ 61
 click div 'Runs on' → NOTHING  @ 61
@@ -1220,54 +1240,54 @@ key mod+u → at={"Settings":{"tab":"usage","room":""}}; chosen -{"Thread":{"roo
 key mod+, → at={"Settings":{"tab":"general","room":""}}; chosen -{"Thread":{"room":"1","ask":0}}  @ 64
 key Escape → chosen -{"Thread":{"room":"1","ask":0}}  @ 64
 key mod+1 → chosen -{"Thread":{"room":"1","ask":0}}  @ 64
-click button 'Back to what you looked at before' → at={"Home":{"room":"1","seat":1}}; row_lift=-; out +p/1/keys  @ 65
-click button 'New thread' → at={"Home":{"room":"1","seat":1}}; row_lift=-; out +p/1/keys  @ 65
-click button 'Automations 1' → at={"Routines":{"room":""}}; row_lift=-  @ 65
-click button 'Settled without you' → at={"Settled":{"room":""}}; row_lift=-  @ 65
-click button 'New captain' → at={"Fresh":{"room":"3"}}; row_lift=-; form=3 {"name":"ines","model":"","words":"","crew":[{"on":"","most":3,"stand":"","does":"Crew"}],"panes":"","stand":"","first":false}; out +wish "Have"  @ 65
-click button 'A ada lantern' → at={"Captain":{"room":"1","seat":1}}; row_lift=-; form=1 {"name":"ada","model":"claude:opus","words":"","crew":[{"on":"opencode:x","most":2,"stand":"","does":"Crew"},{"on":"pi","most":1,"stand":"","does":"Crew"}],"panes":"rex","stand":"","first":false}  @ 65
-click button 'J june quay' → at={"Captain":{"room":"2","seat":1}}; row_lift=-; form=2 {"name":"june","model":"opencode:x","words":"","crew":[{"on":"opencode:x","most":2,"stand":"","does":"Crew"},{"on":"pi","most":1,"stand":"","does":"Crew"}],"panes":"rex","stand":"","first":false}  @ 65
-click button 'O otto tidepool' → at={"Captain":{"room":"3","seat":1}}; row_lift=-; form=3 {"name":"otto","model":"claude:opus","words":"","crew":[{"on":"opencode:x","most":2,"stand":"","does":"Crew"},{"on":"pi","most":1,"stand":"","does":"Crew"}],"panes":"rex","stand":"","first":false}  @ 65
-click button 'LA lantern Needs you Queue edits made offline A …' → at={"Thread":{"room":"1","ask":0}}; row_lift=-; out +p/1/keys; out +p/1/took; out +wish {"Models":{"harness":"opencode"}}; out +wish {"Models":{"harness":"pi"}}; out +/limits  @ 65
-click button 'QU quay Needs you Limit public search J june' → at={"Thread":{"room":"2","ask":0}}; row_lift=-; out +p/2/keys; out +p/2/took; out +wish {"Models":{"harness":"opencode"}}; out +wish {"Models":{"harness":"pi"}}; out +/limits  @ 65
-click button 'TI tidepool Needs you Move the nightly job O ott…' → at={"Thread":{"room":"3","ask":0}}; row_lift=-; out +p/3/keys; out +p/3/took; out +wish {"Models":{"harness":"opencode"}}; out +wish {"Models":{"harness":"pi"}}; out +/limits  @ 65
-click button 'Machines' → at={"Settings":{"tab":"machines","room":""}}; row_lift=-  @ 65
-click button 'What it took' → at={"Settings":{"tab":"usage","room":""}}; row_lift=-; out +wish "Prices"; out +p/1/took; out +p/2/took; out +p/3/took  @ 65
-click button 'Settings' → at={"Settings":{"tab":"","room":""}}; list=settings; row_lift=-  @ 65
-click button 'Back' → at={"Settings":{"tab":"","room":""}}; row_lift=-  @ 65
-click button 'Look Colors, glass, motion, text' → at={"Settings":{"tab":"look","room":""}}; row_lift=-  @ 65
-click button 'Conversations Sending, planning, what shows' → at={"Settings":{"tab":"write","room":""}}; row_lift=-  @ 65
-click button 'Changes How a diff reads' → at={"Settings":{"tab":"changes","room":""}}; row_lift=-  @ 65
-click button 'Keys Every shortcut, and your own' → at={"Settings":{"tab":"keys","room":""}}; row_lift=-  @ 65
-click button 'Agents and models Harnesses, models, how they st…' → at={"Settings":{"tab":"agents","room":""}}; row_lift=-; out +wish "Have"  @ 65
-click button 'New captains What they start with' → at={"Settings":{"tab":"fresh","room":""}}; row_lift=-; out +wish {"Models":{"harness":"opencode"}}; out +wish {"Models":{"harness":"pi"}}  @ 65
-click button 'Work and landing Checks, pushing, limits' → at={"Settings":{"tab":"work","room":""}}; row_lift=-  @ 65
-click button 'Projects Each with settings of its own' → at={"Settings":{"tab":"projects","room":""}}; row_lift=-  @ 65
-click button 'Machines Those you reach from here' → at={"Settings":{"tab":"machines","room":""}}; row_lift=-  @ 65
-click button 'How they are What is wrong, how busy, what is st…' → at={"Settings":{"tab":"health","room":""}}; row_lift=-; out +wish {"Health":{"clear":false,"panes":false}}  @ 65
-click button 'Who gets in Phones and other machines' → at={"Settings":{"tab":"phone","room":""}}; row_lift=-; out +wish {"Way":{"open":null}}; out +wish "Mine"  @ 65
-click button 'What it took Steps and tokens' → at={"Settings":{"tab":"usage","room":""}}; row_lift=-; out +wish "Prices"; out +p/1/took; out +p/2/took; out +p/3/took  @ 65
-click button 'Put away Threads you are done with' → at={"Settings":{"tab":"away","room":""}}; row_lift=-  @ 65
-click button 'About Version, a newer one, and starting by itse…' → at={"Settings":{"tab":"about","room":""}}; row_lift=-  @ 65
+click button 'Back to what you looked at before' → at={"Home":{"room":"1","seat":1}}; row_lift=-; out +p/1/keys  @ 65,71
+click button 'New thread' → at={"Home":{"room":"1","seat":1}}; row_lift=-; out +p/1/keys  @ 65,71
+click button 'Automations 1' → at={"Routines":{"room":""}}; row_lift=-  @ 65,71
+click button 'Settled without you' → at={"Settled":{"room":""}}; row_lift=-  @ 65,71
+click button 'New captain' → at={"Fresh":{"room":"3"}}; row_lift=-; form=3 {"name":"ines","model":"","words":"","crew":[{"on":"","most":3,"stand":"","does":"Crew"}],"panes":"","stand":"","first":false}; out +wish "Have"  @ 65,71
+click button 'A ada lantern' → at={"Captain":{"room":"1","seat":1}}; row_lift=-; form=1 {"name":"ada","model":"claude:opus","words":"","crew":[{"on":"opencode:x","most":2,"stand":"","does":"Crew"},{"on":"pi","most":1,"stand":"","does":"Crew"}],"panes":"rex","stand":"","first":false}  @ 65,71
+click button 'J june quay' → at={"Captain":{"room":"2","seat":1}}; row_lift=-; form=2 {"name":"june","model":"opencode:x","words":"","crew":[{"on":"opencode:x","most":2,"stand":"","does":"Crew"},{"on":"pi","most":1,"stand":"","does":"Crew"}],"panes":"rex","stand":"","first":false}  @ 65,71
+click button 'O otto tidepool' → at={"Captain":{"room":"3","seat":1}}; row_lift=-; form=3 {"name":"otto","model":"claude:opus","words":"","crew":[{"on":"opencode:x","most":2,"stand":"","does":"Crew"},{"on":"pi","most":1,"stand":"","does":"Crew"}],"panes":"rex","stand":"","first":false}  @ 65,71
+click button 'LA lantern Needs you Queue edits made offline A …' → at={"Thread":{"room":"1","ask":0}}; row_lift=-; out +p/1/keys; out +p/1/took; out +wish {"Models":{"harness":"opencode"}}; out +wish {"Models":{"harness":"pi"}}; out +/limits  @ 65,71
+click button 'QU quay Needs you Limit public search J june' → at={"Thread":{"room":"2","ask":0}}; row_lift=-; out +p/2/keys; out +p/2/took; out +wish {"Models":{"harness":"opencode"}}; out +wish {"Models":{"harness":"pi"}}; out +/limits  @ 65,71
+click button 'TI tidepool Needs you Move the nightly job O ott…' → at={"Thread":{"room":"3","ask":0}}; row_lift=-; out +p/3/keys; out +p/3/took; out +wish {"Models":{"harness":"opencode"}}; out +wish {"Models":{"harness":"pi"}}; out +/limits  @ 65,71
+click button 'Machines' → at={"Settings":{"tab":"machines","room":""}}; row_lift=-  @ 65,71
+click button 'What it took' → at={"Settings":{"tab":"usage","room":""}}; row_lift=-; out +wish "Prices"; out +p/1/took; out +p/2/took; out +p/3/took  @ 65,71
+click button 'Settings' → at={"Settings":{"tab":"","room":""}}; list=settings; row_lift=-  @ 65,71
+click button 'Back' → at={"Settings":{"tab":"","room":""}}; row_lift=-  @ 65,71
+click button 'Look Colors, glass, motion, text' → at={"Settings":{"tab":"look","room":""}}; row_lift=-  @ 65,71
+click button 'Conversations Sending, planning, what shows' → at={"Settings":{"tab":"write","room":""}}; row_lift=-  @ 65,71
+click button 'Changes How a diff reads' → at={"Settings":{"tab":"changes","room":""}}; row_lift=-  @ 65,71
+click button 'Keys Every shortcut, and your own' → at={"Settings":{"tab":"keys","room":""}}; row_lift=-  @ 65,71
+click button 'Agents and models Harnesses, models, how they st…' → at={"Settings":{"tab":"agents","room":""}}; row_lift=-; out +wish "Have"  @ 65,71
+click button 'New captains What they start with' → at={"Settings":{"tab":"fresh","room":""}}; row_lift=-; out +wish {"Models":{"harness":"opencode"}}; out +wish {"Models":{"harness":"pi"}}  @ 65,71
+click button 'Work and landing Checks, pushing, limits' → at={"Settings":{"tab":"work","room":""}}; row_lift=-  @ 65,71
+click button 'Projects Each with settings of its own' → at={"Settings":{"tab":"projects","room":""}}; row_lift=-  @ 65,71
+click button 'Machines Those you reach from here' → at={"Settings":{"tab":"machines","room":""}}; row_lift=-  @ 65,71
+click button 'How they are What is wrong, how busy, what is st…' → at={"Settings":{"tab":"health","room":""}}; row_lift=-; out +wish {"Health":{"clear":false,"panes":false}}  @ 65,71
+click button 'Who gets in Phones and other machines' → at={"Settings":{"tab":"phone","room":""}}; row_lift=-; out +wish {"Way":{"open":null}}; out +wish "Mine"  @ 65,71
+click button 'What it took Steps and tokens' → at={"Settings":{"tab":"usage","room":""}}; row_lift=-; out +wish "Prices"; out +p/1/took; out +p/2/took; out +p/3/took  @ 65,71
+click button 'Put away Threads you are done with' → at={"Settings":{"tab":"away","room":""}}; row_lift=-  @ 65,71
+click button 'About Version, a newer one, and starting by itse…' → at={"Settings":{"tab":"about","room":""}}; row_lift=-  @ 65,71
 click button 'Move Captain, 1 of 2' → hand=see row chip  @ 65
 rowspace on button 'Move Captain, 1 of 2' → row_lift=-  @ 65
 choose 'later' in select 'Move Captain' → set +partstop:project|middle:title|bottom:machine,captain|hidden:model,changes,age; hand=see row chip  @ 65
 choose 'top' in select 'Move Captain' → set +partstop:project,captain|middle:title|bottom:machine|hidden:model,changes,age; hand=see row chip  @ 65
 choose 'middle' in select 'Move Captain' → set +partstop:project|middle:title,captain|bottom:machine|hidden:model,changes,age; hand=see row chip  @ 65
 choose 'hidden' in select 'Move Captain' → set +partstop:project|middle:title|bottom:machine|hidden:model,changes,age,captain; hand=see row chip  @ 65
-key n → at={"Home":{"room":"1","seat":1}}; row_lift=-; out +p/1/keys  @ 65
-key j → at={"Thread":{"room":"1","ask":0}}; row_lift=-; out +p/1/keys; out +p/1/took; out +wish {"Models":{"harness":"opencode"}}; out +wish {"Models":{"harness":"pi"}}  @ 65
-key k → at={"Thread":{"room":"1","ask":0}}; row_lift=-; out +p/1/keys; out +p/1/took; out +wish {"Models":{"harness":"opencode"}}; out +wish {"Models":{"harness":"pi"}}  @ 65
-key u → at={"Thread":{"room":"1","ask":0}}; row_lift=-; out +p/1/keys; out +p/1/took; out +wish {"Models":{"harness":"opencode"}}; out +wish {"Models":{"harness":"pi"}}  @ 65
-key mod+[ → at={"Home":{"room":"1","seat":1}}; row_lift=-; out +p/1/keys  @ 65
-key mod+f → at={"Settings":{"tab":"","room":""}}; row_lift=-; hand=see settings search  @ 65
-key mod+u → at={"Settings":{"tab":"usage","room":""}}; row_lift=-; out +wish "Prices"; out +p/1/took; out +p/2/took; out +p/3/took  @ 65
+key n → at={"Home":{"room":"1","seat":1}}; row_lift=-; out +p/1/keys  @ 65,71
+key j → at={"Thread":{"room":"1","ask":0}}; row_lift=-; out +p/1/keys; out +p/1/took; out +wish {"Models":{"harness":"opencode"}}; out +wish {"Models":{"harness":"pi"}}  @ 65,71
+key k → at={"Thread":{"room":"1","ask":0}}; row_lift=-; out +p/1/keys; out +p/1/took; out +wish {"Models":{"harness":"opencode"}}; out +wish {"Models":{"harness":"pi"}}  @ 65,71
+key u → at={"Thread":{"room":"1","ask":0}}; row_lift=-; out +p/1/keys; out +p/1/took; out +wish {"Models":{"harness":"opencode"}}; out +wish {"Models":{"harness":"pi"}}  @ 65,71
+key mod+[ → at={"Home":{"room":"1","seat":1}}; row_lift=-; out +p/1/keys  @ 65,71
+key mod+f → at={"Settings":{"tab":"","room":""}}; row_lift=-; hand=see settings search  @ 65,71
+key mod+u → at={"Settings":{"tab":"usage","room":""}}; row_lift=-; out +wish "Prices"; out +p/1/took; out +p/2/took; out +p/3/took  @ 65,71
 key Escape → row_lift=-; set +partstop:project|middle:title|bottom:captain,machine|hidden:model,changes,age; hand=see row chip  @ 65
 key ArrowUp → set +partstop:project|middle:captain,title|bottom:machine|hidden:model,changes,age; hand=see row chip  @ 65
 key ArrowDown → set +partstop:project|middle:title|bottom:machine|hidden:captain,model,changes,age; hand=see row chip  @ 65
 key ArrowRight → set +partstop:project|middle:title|bottom:machine,captain|hidden:model,changes,age; hand=see row chip  @ 65
-key mod+1 → at={"Thread":{"room":"1","ask":0}}; row_lift=-; out +p/1/keys; out +p/1/took; out +wish {"Models":{"harness":"opencode"}}; out +wish {"Models":{"harness":"pi"}}; out +/limits  @ 65
-key / → at={"Settings":{"tab":"","room":""}}; row_lift=-; hand=see settings search  @ 65
+key mod+1 → at={"Thread":{"room":"1","ask":0}}; row_lift=-; out +p/1/keys; out +p/1/took; out +wish {"Models":{"harness":"opencode"}}; out +wish {"Models":{"harness":"pi"}}; out +/limits  @ 65,71
+key / → at={"Settings":{"tab":"","room":""}}; row_lift=-; hand=see settings search  @ 65,71
 click button 'Back to what you looked at before' → at={"Home":{"room":"1","seat":1}}; sift=-; out +p/1/keys  @ 66
 click button 'New thread' → at={"Home":{"room":"1","seat":1}}; sift=-; out +p/1/keys  @ 66
 click button 'Automations 1' → at={"Routines":{"room":""}}; sift=-  @ 66
@@ -1447,8 +1467,8 @@ click button 'A folder on this page A repository you already h…' → dialog=Fo
 click button 'Close' → dialog=-  @ 68
 key mod+k → dialog=-; find='' pick=0 hits=12; out +p/1/code .  @ 68
 key Escape → dialog=-  @ 68
-choose '2' in select 'Project' → at={"Routine":{"room":"2","id":null}}; out +p/2/keys; out +p/2/when {"when":"0 9 * * 1,2,3,4,5","zone":"","times":[]}; out +p/2/when {"when":"0 9 * * 1,2,3,4,5","zone":"","times":[]}  @ 69
-choose '3' in select 'Project' → at={"Routine":{"room":"3","id":null}}; out +p/3/keys; out +p/3/when {"when":"0 9 * * 1,2,3,4,5","zone":"","times":[]}; out +p/3/when {"when":"0 9 * * 1,2,3,4,5","zone":"","times":[]}  @ 69
+choose '2' in select 'Project' → at={"Routine":{"room":"2","id":null}}; out +p/2/keys; out +p/2/when {"when":"0 9 * * 1,2,3,4,5","zone":"","times":[]}  @ 69
+choose '3' in select 'Project' → at={"Routine":{"room":"3","id":null}}; out +p/3/keys; out +p/3/when {"when":"0 9 * * 1,2,3,4,5","zone":"","times":[]}  @ 69
 input 'lantern' in input 'Name' → routine=days 09:00 12345 2 hours {"name":"lantern","words":"","when":"","zone":"","to":1,"own":false,"plan":false,"same":false,"most":0,"gate":"","fails":0,"halt":null,"late":true,"on":true,"recipe":null,"given":[],"from":"","strange…  @ 69
 input 'queue' in input 'Name' → routine=days 09:00 12345 2 hours {"name":"queue","words":"","when":"","zone":"","to":1,"own":false,"plan":false,"same":false,"most":0,"gate":"","fails":0,"halt":null,"late":true,"on":true,"recipe":null,"given":[],"from":"","strangers…  @ 69
 input 'zzqx' in input 'Name' → routine=days 09:00 12345 2 hours {"name":"zzqx","words":"","when":"","zone":"","to":1,"own":false,"plan":false,"same":false,"most":0,"gate":"","fails":0,"halt":null,"late":true,"on":true,"recipe":null,"given":[],"from":"","strangers"…  @ 69
@@ -1482,3 +1502,54 @@ input 'queue' in textarea 'A script that looks first' → routine=days 09:00 123
 input 'zzqx' in textarea 'A script that looks first' → routine=days 09:00 12345 2 hours {"name":"","words":"","when":"","zone":"","to":1,"own":false,"plan":false,"same":false,"most":0,"gate":"zzqx","fails":0,"halt":null,"late":true,"on":true,"recipe":null,"given":[],"from":"","strangers"…  @ 69
 click button 'Make up for a missed time' → routine=days 09:00 12345 2 hours {"name":"","words":"","when":"","zone":"","to":1,"own":false,"plan":false,"same":false,"most":0,"gate":"","fails":0,"halt":null,"late":false,"on":true,"recipe":null,"given":[],"from":"","strangers":fa…  @ 69
 click button 'One more' → routine=days 09:00 12345 2 hours {"name":"","words":"","when":"","zone":"","to":1,"own":false,"plan":false,"same":false,"most":1,"gate":"","fails":0,"halt":null,"late":true,"on":true,"recipe":null,"given":[],"from":"","strangers":fal…  @ 69
+click button 'Copy what you said' → copies=Queue edits made offline  @ 70
+input 'lantern' in textarea 'Answer in your own words, or pick above' → undo=-; drafts +{"Thread":{"room":"1","ask":0}} 'lantern'   @ 70
+input 'queue' in textarea 'Answer in your own words, or pick above' → undo=-; drafts +{"Thread":{"room":"1","ask":0}} 'queue'   @ 70
+input 'zzqx' in textarea 'Answer in your own words, or pick above' → undo=-; drafts +{"Thread":{"room":"1","ask":0}} 'zzqx'   @ 70
+key mod+shift+c → copies=#thread=1/0  @ 70
+click button 'What a row in the list shows: as it was' → set -partstop:project|middle:|bottom:title,captain,machine|hidden:model,changes,age  @ 71
+click button 'Spacer' → row_at=space-0; hand=see row chip  @ 71
+click button 'Reset' → row_at=-; row_lift=-; set -partstop:project|middle:|bottom:title,captain,machine|hidden:model,changes,age; set +partstop:project|middle:title|bottom:captain,machine|hidden:model,changes,age  @ 71
+click button 'Show Project as' → row_at=project; set -partstop:project|middle:|bottom:title,captain,machine|hidden:model,changes,age; set +partstop:project:compact|middle:|bottom:title,captain,machine|hidden:model,changes,age; hand=see row chip  @ 71
+choose 'middle' in select 'Move Project' → row_at=project; set -partstop:project|middle:|bottom:title,captain,machine|hidden:model,changes,age; set +partstop:|middle:project|bottom:title,captain,machine|hidden:model,changes,age; hand=see row chip  @ 71
+choose 'bottom' in select 'Move Project' → row_at=project; set -partstop:project|middle:|bottom:title,captain,machine|hidden:model,changes,age; set +partstop:|middle:|bottom:title,captain,machine,project|hidden:model,changes,age; hand=see row chip  @ 71
+choose 'hidden' in select 'Move Project' → row_at=project; set -partstop:project|middle:|bottom:title,captain,machine|hidden:model,changes,age; set +partstop:|middle:|bottom:title,captain,machine|hidden:model,changes,age,project; hand=see row chip  @ 71
+choose 'form:wide' in select 'Move Project' → row_at=project; set -partstop:project|middle:|bottom:title,captain,machine|hidden:model,changes,age; set +partstop:project:wide|middle:|bottom:title,captain,machine|hidden:model,changes,age; hand=see row chip  @ 71
+choose 'form:compact' in select 'Move Project' → row_at=project; set -partstop:project|middle:|bottom:title,captain,machine|hidden:model,changes,age; set +partstop:project:compact|middle:|bottom:title,captain,machine|hidden:model,changes,age; hand=see row chip  @ 71
+click button 'Move Thread title, 1 of 3' → hand=see row chip  @ 71
+rowspace on button 'Move Thread title, 1 of 3' → row_lift=-  @ 71
+click button 'Show Thread title as' → set -partstop:project|middle:|bottom:title,captain,machine|hidden:model,changes,age; set +partstop:project|middle:|bottom:title:wrap,captain,machine|hidden:model,changes,age; hand=see row chip  @ 71
+choose 'later' in select 'Move Thread title' → set -partstop:project|middle:|bottom:title,captain,machine|hidden:model,changes,age; set +partstop:project|middle:|bottom:captain,title,machine|hidden:model,changes,age; hand=see row chip  @ 71
+choose 'top' in select 'Move Thread title' → set -partstop:project|middle:|bottom:title,captain,machine|hidden:model,changes,age; set +partstop:project,title|middle:|bottom:captain,machine|hidden:model,changes,age; hand=see row chip  @ 71
+choose 'middle' in select 'Move Thread title' → set -partstop:project|middle:|bottom:title,captain,machine|hidden:model,changes,age; set +partstop:project|middle:title|bottom:captain,machine|hidden:model,changes,age; hand=see row chip  @ 71
+choose 'form:truncate' in select 'Move Thread title' → set -partstop:project|middle:|bottom:title,captain,machine|hidden:model,changes,age; set +partstop:project|middle:|bottom:title:truncate,captain,machine|hidden:model,changes,age; hand=see row chip  @ 71
+choose 'form:wrap' in select 'Move Thread title' → set -partstop:project|middle:|bottom:title,captain,machine|hidden:model,changes,age; set +partstop:project|middle:|bottom:title:wrap,captain,machine|hidden:model,changes,age; hand=see row chip  @ 71
+click button 'Move Captain, 2 of 3' → row_at=captain; hand=see row chip  @ 71
+rowspace on button 'Move Captain, 2 of 3' → row_at=captain; row_lift=captain; hand=see row chip  @ 71
+choose 'earlier' in select 'Move Captain' → row_at=captain; set -partstop:project|middle:|bottom:title,captain,machine|hidden:model,changes,age; set +partstop:project|middle:|bottom:captain,title,machine|hidden:model,changes,age; hand=see row chip  @ 71
+choose 'later' in select 'Move Captain' → row_at=captain; set -partstop:project|middle:|bottom:title,captain,machine|hidden:model,changes,age; set +partstop:project|middle:|bottom:title,machine,captain|hidden:model,changes,age; hand=see row chip  @ 71
+choose 'top' in select 'Move Captain' → row_at=captain; set -partstop:project|middle:|bottom:title,captain,machine|hidden:model,changes,age; set +partstop:project,captain|middle:|bottom:title,machine|hidden:model,changes,age; hand=see row chip  @ 71
+choose 'middle' in select 'Move Captain' → row_at=captain; set -partstop:project|middle:|bottom:title,captain,machine|hidden:model,changes,age; set +partstop:project|middle:captain|bottom:title,machine|hidden:model,changes,age; hand=see row chip  @ 71
+choose 'hidden' in select 'Move Captain' → row_at=captain; set -partstop:project|middle:|bottom:title,captain,machine|hidden:model,changes,age; set +partstop:project|middle:|bottom:title,machine|hidden:model,changes,age,captain; hand=see row chip  @ 71
+click button 'Move Machine, 3 of 3' → row_at=machine; hand=see row chip  @ 71
+rowspace on button 'Move Machine, 3 of 3' → row_at=machine; row_lift=machine; hand=see row chip  @ 71
+choose 'earlier' in select 'Move Machine' → row_at=machine; set -partstop:project|middle:|bottom:title,captain,machine|hidden:model,changes,age; set +partstop:project|middle:|bottom:title,machine,captain|hidden:model,changes,age; hand=see row chip  @ 71
+choose 'top' in select 'Move Machine' → row_at=machine; set -partstop:project|middle:|bottom:title,captain,machine|hidden:model,changes,age; set +partstop:project,machine|middle:|bottom:title,captain|hidden:model,changes,age; hand=see row chip  @ 71
+choose 'middle' in select 'Move Machine' → row_at=machine; set -partstop:project|middle:|bottom:title,captain,machine|hidden:model,changes,age; set +partstop:project|middle:machine|bottom:title,captain|hidden:model,changes,age; hand=see row chip  @ 71
+choose 'hidden' in select 'Move Machine' → row_at=machine; set -partstop:project|middle:|bottom:title,captain,machine|hidden:model,changes,age; set +partstop:project|middle:|bottom:title,captain|hidden:model,changes,age,machine; hand=see row chip  @ 71
+choose 'later' in select 'Move Model' → row_at=model; set -partstop:project|middle:|bottom:title,captain,machine|hidden:model,changes,age; set +partstop:project|middle:|bottom:title,captain,machine|hidden:changes,model,age; hand=see row chip  @ 71
+choose 'top' in select 'Move Model' → row_at=model; set -partstop:project|middle:|bottom:title,captain,machine|hidden:model,changes,age; set +partstop:project,model|middle:|bottom:title,captain,machine|hidden:changes,age; hand=see row chip  @ 71
+choose 'middle' in select 'Move Model' → row_at=model; set -partstop:project|middle:|bottom:title,captain,machine|hidden:model,changes,age; set +partstop:project|middle:model|bottom:title,captain,machine|hidden:changes,age; hand=see row chip  @ 71
+choose 'bottom' in select 'Move Model' → row_at=model; set -partstop:project|middle:|bottom:title,captain,machine|hidden:model,changes,age; set +partstop:project|middle:|bottom:title,captain,machine,model|hidden:changes,age; hand=see row chip  @ 71
+choose 'earlier' in select 'Move What it changed' → row_at=changes; set -partstop:project|middle:|bottom:title,captain,machine|hidden:model,changes,age; set +partstop:project|middle:|bottom:title,captain,machine|hidden:changes,model,age; hand=see row chip  @ 71
+choose 'later' in select 'Move What it changed' → row_at=changes; set -partstop:project|middle:|bottom:title,captain,machine|hidden:model,changes,age; set +partstop:project|middle:|bottom:title,captain,machine|hidden:model,age,changes; hand=see row chip  @ 71
+choose 'top' in select 'Move What it changed' → row_at=changes; set -partstop:project|middle:|bottom:title,captain,machine|hidden:model,changes,age; set +partstop:project,changes|middle:|bottom:title,captain,machine|hidden:model,age; hand=see row chip  @ 71
+choose 'middle' in select 'Move What it changed' → row_at=changes; set -partstop:project|middle:|bottom:title,captain,machine|hidden:model,changes,age; set +partstop:project|middle:changes|bottom:title,captain,machine|hidden:model,age; hand=see row chip  @ 71
+choose 'bottom' in select 'Move What it changed' → row_at=changes; set -partstop:project|middle:|bottom:title,captain,machine|hidden:model,changes,age; set +partstop:project|middle:|bottom:title,captain,machine,changes|hidden:model,age; hand=see row chip  @ 71
+choose 'earlier' in select 'Move When something last happened' → row_at=age; set -partstop:project|middle:|bottom:title,captain,machine|hidden:model,changes,age; set +partstop:project|middle:|bottom:title,captain,machine|hidden:model,age,changes; hand=see row chip  @ 71
+choose 'top' in select 'Move When something last happened' → row_at=age; set -partstop:project|middle:|bottom:title,captain,machine|hidden:model,changes,age; set +partstop:project,age|middle:|bottom:title,captain,machine|hidden:model,changes; hand=see row chip  @ 71
+choose 'middle' in select 'Move When something last happened' → row_at=age; set -partstop:project|middle:|bottom:title,captain,machine|hidden:model,changes,age; set +partstop:project|middle:age|bottom:title,captain,machine|hidden:model,changes; hand=see row chip  @ 71
+choose 'bottom' in select 'Move When something last happened' → row_at=age; set -partstop:project|middle:|bottom:title,captain,machine|hidden:model,changes,age; set +partstop:project|middle:|bottom:title,captain,machine,age|hidden:model,changes; hand=see row chip  @ 71
+key Escape → row_lift=-; hand=see row chip  @ 71
+key ArrowUp → set -partstop:project|middle:|bottom:title,captain,machine|hidden:model,changes,age; set +partstop:project|middle:title|bottom:captain,machine|hidden:model,changes,age; hand=see row chip  @ 71
+key ArrowRight → set -partstop:project|middle:|bottom:title,captain,machine|hidden:model,changes,age; set +partstop:project|middle:|bottom:captain,title,machine|hidden:model,changes,age; hand=see row chip  @ 71
