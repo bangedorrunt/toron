@@ -42,6 +42,8 @@ priv fn reading(b: seen.Browser) -> str needs { std.sys.Stdio, std.sys.Net } fai
 }
 priv fn report(side: str, got: str) needs { std.sys.Stdio, std.sys.Net } { std.sys.Stdio.eprintln("$side $got") }
 
+// It needs the page with the development swap joined in, so it runs apart from the others, which need the page people get.
+@tag("swap")
 test "a new build of the page takes over without losing your place or the feed" { provide { std.sys.Host } {
     let s = scene()?
     defer s.end()

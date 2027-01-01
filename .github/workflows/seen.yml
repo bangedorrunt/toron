@@ -35,7 +35,12 @@ jobs:
         run: |
           git config --global user.name you && git config --global user.email you@localhost
           blood build daemon -o /tmp/toron
-          DRIVER=9515 PICTURES=/tmp/pictures TORON=/tmp/toron blood test afar --timeout 600
+          DRIVER=9515 PICTURES=/tmp/pictures TORON=/tmp/toron blood test afar --skip-tag swap --timeout 600
+      # The swap of a new build exists only in development: its test gets the page with it joined in.
+      - if: success() || failure()
+        run: |
+          node tools/dev.js web/app.js tools/dev-swap.js /tmp/app.js && cp /tmp/app.js web/app.js
+          DRIVER=9515 PICTURES=/tmp/pictures TORON=/tmp/toron blood test afar --tag swap --timeout 600
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: pictures, path: /tmp/pictures, retention-days: 7 }
