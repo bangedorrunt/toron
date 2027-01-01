@@ -118,7 +118,7 @@ fn Model.does(m: Model, id: str, who: (str, u64)) -> Option<Msg> {
         "list" => .Some(.Put { spot: .Here, key: "bare", value: if m.yes("bare") { "no" } else { "yes" } })
         // Once you go on writing, that key is the field's own again.
         "undo" => if m.undoes() is .Some(u) && !(u.was.is_empty() && u.draft == "" && u.files.is_empty()) { .Some(.TakeBack) } else { .None }
-        "model" => if talks { .Some(.Runs(slot)) } else { .None }
+        "model" => if !talks { .None } else if m.menu == .Some(.Runs) && m.slot == .Some(slot.clone()) { .Some(.Shut) } else { .Some(.Runs(slot)) }
         "effort" => if talks && !m.efforts(m.room_of(room).hub, m.room_of(room).world.seats[seat].model).is_empty() { .Some(.Menu(.Effort)) } else { .None }
         "less" => m.thinks(slot, -1)
         "more" => m.thinks(slot, 1)
@@ -138,10 +138,10 @@ fn Model.does(m: Model, id: str, who: (str, u64)) -> Option<Msg> {
                 "quote" => .Some(.Marked)
                 "unread" => if how is .Done { .Some(.Unread { room: room.clone(), ask: t[0] }) } else { .None }
                 "window" => .Some(.Window("#thread=$room/${t[0]}"))
-                "close" => if m.panel { .Some(.Panel) } else { .None }
+                "close" => if m.panel_beside() { .Some(.Panel) } else { .None }
                 "panel" => .Some(.Panel)
-                "full" => if m.panel { .Some(.Full) } else { .None }
-                "changes" => .Some(.Side(.Changes))
+                "full" => if m.panel_beside() { .Some(.Full) } else { .None }
+                "changes" => .Some(if m.panel_beside() && m.tab == .Changes { .Panel } else { .Side(.Changes) })
                 "away" => if how is .Done { .Some(.Away { room: room.clone(), ask, on: !m.is_away(r, t, how) }) } else { .None }
                 "later" => .Some(.Menu(.Later))
                 "pin" => .Some(.Note { room: room.clone(), ask: t[0], key: "pin", value: if m.notes(r, t[0]).pin { "" } else { "yes" } })
@@ -172,7 +172,7 @@ pub fn Model.key(m: Model, key: str) -> Option<Msg> {
     if key == "recent_commit" { return .Some(.RecentCommit) }
     if key == "recent_cancel" { return .Some(.RecentCancel) }
     if key == "hold" { return if m.find is .None && m.dialog is .None { .Some(.Hold) } else { .None } }
-    if key == "Escape" { return if m.recent_at is .Some(_) { .Some(.RecentCancel) } else if m.menu is .None && m.dialog is .None && m.find is .None && (m.choosing || !m.several.is_empty()) { .Some(.Unchoose) } else if m.find is .Some(_) { .Some(.Find) } else if m.dialog is .Some(_) || m.menu is .Some(_) { .Some(.Shut) } else if m.within is .Some(_) { .Some(.Hunt) } else if m.panel { .Some(.Panel) } else if m.row_lift != "" { .Some(.RowBack) } else if m.at is .Settings { .. } && m.sift != "" { .Some(.Sift("")) } else if m.at is .Settings { .. } { .Some(.Back) } else { .None } }
+    if key == "Escape" { return if m.recent_at is .Some(_) { .Some(.RecentCancel) } else if m.menu is .None && m.dialog is .None && m.find is .None && (m.choosing || !m.several.is_empty()) { .Some(.Unchoose) } else if m.find is .Some(_) { .Some(.Find) } else if m.dialog is .Some(_) || m.menu is .Some(_) { .Some(.Shut) } else if m.within is .Some(_) { .Some(.Hunt) } else if m.panel_beside() { .Some(.Panel) } else if m.row_lift != "" { .Some(.RowBack) } else if m.at is .Settings { .. } && m.sift != "" { .Some(.Sift("")) } else if m.at is .Settings { .. } { .Some(.Back) } else { .None } }
     // The menu of models has numbers for the models it shows, and arrows for whose they are.
     if m.menu is .Some(.Runs) && m.slot.clone() is .Some(slot) {
         let offered = m.offered(m.slot(slot).0)

@@ -1049,12 +1049,13 @@ fn Model.reach(mut m: Model, label: str) {
     m.uncover(.Dialog(Dialog { kind: .On, hub: label.clone() }))
 }
 
-/// Asks for a list of models once.
-fn Model.list(mut m: Model, hub: str, harness: str) {
+/// Asks for a list of models once, and says whether this was that time.
+fn Model.list(mut m: Model, hub: str, harness: str) -> bool {
     let h = m.hub(hub)
-    if harness == "sh" || m.hubs[h].lists.any({ l => l.harness == harness }) { return }
+    if harness == "sh" || m.hubs[h].lists.any({ l => l.harness == harness }) { return false }
     m.hubs[h].lists.push(List { harness: harness.clone() })
     m.wish(hub, .Models(harness.clone()))
+    true
 }
 
 // What is yours

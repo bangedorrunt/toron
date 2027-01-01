@@ -976,9 +976,8 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             m.sift = ""
             m.rail = ""
             for h in m.offered(hub) {
-                m.list(hub, h.clone())
                 // Ask for a fresh catalog, but keep what we had until the new answer comes.
-                m.wish(hub.clone(), .Models(h.clone()))
+                if !m.list(hub, h.clone()) { m.wish(hub.clone(), .Models(h.clone())) }
             }
         }
         .Took { slot, on } => {
