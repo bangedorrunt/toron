@@ -1,0 +1,151 @@
+/// Laws over every sign or number near a border: what each is taken for.
+namespace app
+
+priv fn one_sign(c: u32) -> str { std.text.from_scalar(c) }
+
+test "a badge shows the first two letters or digits of a name, and a key's letters are the ones its maker uses" {
+    for c in 0x21u32..0x7f {
+        let upper = if c >= 'a' && c <= 'z' { c - 32 } else { c }
+        let shown = upper >= 'A' && upper <= 'Z' || upper >= '0' && upper <= '9'
+        let name = "${one_sign(c)}-${one_sign(c)}!-z"
+        let want = if shown { "${one_sign(upper)}${one_sign(upper)}" } else { "Z" }
+        match square(name) { .El(e) => assert "$name ${plain_of(e.kids)}" == "$name $want", .Text(_) => assert false }
+        let s = one_sign(c)
+        let digit = c >= '0' && c <= '9'
+        let (small, big) = (c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z')
+        assert "$s ${made_of(s, .Hex)}" == "$s ${digit || c >= 'a' && c <= 'f'}"
+        assert "$s ${made_of(s, .Letters)}" == "$s ${small || big}"
+        assert "$s ${made_of(s, .Alnum)}" == "$s ${small || big || digit}"
+        assert "$s ${made_of(s, .Dash)}" == "$s ${small || big || digit || c == '_' || c == '-'}"
+        assert "$s ${made_of(s, .Digits)}" == "$s $digit"
+        assert "$s ${made_of(s, .Caps)}" == "$s ${big || digit}"
+        assert "$s ${plain_letter(c)}" == "$s ${small || big || digit}"
+        assert "$s ${in_name(c)}" == "$s ${small || big || digit || c == '_'}"
+    }
+}
+
+test "a sentence ends at each kind of stop before a gap, and at no other sign" {
+    let stops_and_not: Vec<u32> = ['.', '!', '?', 0x61F, 0x6D4, 0xFF0E, 0xFF01, 0xFF1F, 'a', ',', ':', ';']
+    for stop in stops_and_not {
+        let c: Vec<u32> = ['a', 'b', stop, ' ', ' ', 'c']
+        let stops = !(stop == 'a' || stop == ',' || stop == ':' || stop == ';')
+        let next: u64 = if stops { 5 } else { 3 }
+        assert "$stop ${ends(c, 3)}" == "$stop $next"
+        assert ends(c, 2) == 2 && ends(c, 0) == 0 && ends(c, 1) == 1
+    }
+}
+
+test "each color a terminal names is taken for the words or their ground, sixteen of each" {
+    let colors = [ansi_color(i) for i in 0..16]
+    for i in 0..16 { for j in i + 1..16 { assert colors[i] != colors[j] } }
+    let bare = ansi_sgr("", Pen {})
+    for n in 0..110u64 {
+        let p = ansi_sgr("$n", Pen {})
+        let fg = if n >= 30 && n <= 37 { colors[n - 30].clone() } else if n >= 90 && n <= 97 { colors[n - 82].clone() } else { bare.fg.clone() }
+        let bg = if n >= 40 && n <= 47 { colors[n - 40].clone() } else if n >= 100 && n <= 107 { colors[n - 92].clone() } else { bare.bg.clone() }
+        if n != 38 && n != 48 { assert "$n ${p.fg} ${p.bg}" == "$n $fg $bg" }
+    }
+}
+
+/// Twelve of them make no whole: each share is rounded to the nearest, and what is there is never said as nothing.
+test "a share in percent is the nearest whole one, and money has its cents" {
+    for all in [1i64, 3, 7, 200, 1000, 40000] {
+        for part in [0i64, 1, 2, 3, 99, 100, 199, 200, 999] {
+            if part > all { continue }
+            let near = (200 * part + all) / (2 * all)
+            assert "$part/$all ${percent(part.to_f64(), all.to_f64())}" == "$part/$all ${if near == 0 && part > 0 { "under 1%" } else { "$near%" }}"
+        }
+    }
+    assert percent(1.0, 0.0) == "0%"
+    let sums: Vec<(f64, str)> = [(0.0, "$$0"), (0.001, "under $$0.01"), (0.01, "$$0.01"), (9.5, "$$9.50"), (999.0, "$$999.00"), (1000.0, "$$1,000"), (12045.0, "$$12,045"), (999999.0, "$$999,999"), (1000000.0, "$$1.0M"), (2345678.0, "$$2.3M")]
+    for (x, said) in sums { assert money(x) == said }
+}
+
+test "arrows and pictures are seen signs, what stands just past them is not" {
+    for (c, is) in [(0x218Fu32, false), (0x2190, true), (0x2BFF, true), (0x2C00, false), (0xFE0F, true), (0x1EFFF, false), (0x1F000, true), (0x1FAFF, true), (0x1FB00, false), ('a', false)] { assert "$c ${drawn(c)}" == "$c $is" }
+    for (c, is) in [(0x303Fu32, false), (0x3040, true), (0x30FF, true), (0x3100, false), (0x33FF, false), (0x3400, true), (0x9FFF, true), (0xA000, false), (0xF8FF, false), (0xF900, true), (0xFAFF, true), (0xFB00, false), (0x1FFFF, false), (0x20000, true), (0x3FFFF, true), (0x40000, false)] { assert "$c ${far_east(c)}" == "$c $is" }
+}
+
+test "a code's eyes, timing and small eye stand where the standard has them, and each mask turns what it says" {
+    for len in [1u64, 20, 40, 60, 90] {
+        let q = qr(std.text.repeat("a", len)) ?? assert false
+        let n = q.len()
+        assert n >= 21 && (n - 21) % 4 == 0
+        for r in 0..7u64 { for c in 0..7u64 {
+            let dark = r == 0 || c == 0 || r == 6 || c == 6 || r >= 2 && r <= 4 && c >= 2 && c <= 4
+            for (top, left) in [(0u64, 0u64), (0u64, n - 7), (n - 7, 0u64)] { assert "$len $top $left $r $c ${q[top + r][left + c]}" == "$len $top $left $r $c $dark" }
+        } }
+        for i in 8..n - 8 { assert q[6][i] == (i % 2 == 0) && q[i][6] == (i % 2 == 0) }
+        assert q[n - 8][8]
+        // The small eye, from the second size on.
+        if n > 21 { for r in 0..5u64 { for c in 0..5u64 { assert "$len $r $c ${q[n - 9 + r][n - 9 + c]}" == "$len $r $c ${r == 0 || c == 0 || r == 4 || c == 4 || r == 2 && c == 2}" } } }
+    }
+    for r in 0..12u64 { for c in 0..12u64 {
+        let want = [(r + c) % 2 == 0, r % 2 == 0, c % 3 == 0, (r + c) % 3 == 0, (r / 2 + c / 3) % 2 == 0, r * c % 2 + r * c % 3 == 0, (r * c % 2 + r * c % 3) % 2 == 0, ((r + c) % 2 + r * c % 3) % 2 == 0]
+        for m in 0..8u64 { assert "$m $r $c ${turns(m, r, c)}" == "$m $r $c ${want[m]}" }
+    } }
+}
+
+test "a cut text is cut between whole signs, and says so" {
+    let r = std.rand.seeded(41)
+    // Each is one sign to a reader: a letter with its marks, a picture with its tone and joins, a flag of two.
+    let signs = ["a", "é", "e\u{301}", "n\u{303}\u{308}", "\u{1F44D}", "\u{1F44D}\u{1F3FD}", "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}", "\u{1F1E9}\u{1F1EA}", "\u{1F1E6}\u{1F1FF}", "\u{2764}\u{FE0F}", " ", "x\u{20D0}", "o\u{1AB0}", "u\u{1DC0}", "i\u{FE20}"]
+    for _ in 0..600 {
+        let some = [signs[r.below(signs.len())].clone() for _ in 0..r.below(7)]
+        let text = std.text.join(some, "")
+        let max = r.below(16)
+        let (want, used, kept) = ("", 0u64, 0u64)
+        for s in some { let n = count_letters(s); if used + n > max { break }; used += n; kept += 1; want.push(s) }
+        let (got, cut) = grapheme_prefix(text, max)
+        assert "$max $text|$got|$cut" == "$max $text|$want|${kept < some.len()}"
+    }
+}
+
+test "what a chart says for screen readers changes nothing that is drawn" {
+    for chart in ["graph TD\n  a-->b", "sequenceDiagram\n  A->>B: hi", "pie\n  \"a\" : 1", "gantt\n  x : 3d"] {
+        let lines = chart.split("\n")
+        for said in ["accTitle: A title", "accDescr: what it shows", "%% a note to myself", ""] {
+            let with = "${lines[0]}\n  $said\n${std.text.join(lines[1..].to_vec(), "\n")}"
+            assert "$with ${diagram(with) ?? "none"}" == "$with ${diagram(chart) ?? "other"}"
+        }
+    }
+}
+
+test "in a pattern an escape that means something keeps its slash, and any other sign stands for itself" {
+    let means = "nrtfv0dDwWsSbBxupPk\\.[]{}()*+?^$|"
+    for c in 0x21u32..0x7f {
+        let s = one_sign(c)
+        if c >= '1' && c <= '9' || c == 'c' { assert readable("\\$s") is .None; continue }
+        let small = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+        if means.contains(s.clone()) { assert "$s ${readable("\\$s") ?? "none"}" == "$s \\$s" } else if small { assert "$s ${readable("\\$s") ?? "none"}" == "$s $s" }
+    }
+}
+
+test "of what a tool was given the files are named once each" {
+    for (given, said) in [("{\"edits\":[{\"file\":\"a\"},{\"file\":\"b\"},{\"file\":\"a\"}]}", "a, b"), ("{\"edits\":[{\"file\":\"a\"}]}", "a"), ("{\"edits\":[]}", ""), ("{\"what\":[\"x\",\"y\"]}", "x, y")] { assert "$given ${about(given)}" == "$given $said" }
+}
+
+test "a word to look for is long enough with three letters, or two of a script that says much in one" {
+    let f = Finder.new()
+    for (word, is) in [("ab", false), ("abc", true), ("a", false), ("漢字", true), ("かな", true), ("한글", true), ("éé", false), ("漢", false)] { assert "$word ${f.sought(word) is .Some(_)}" == "$word $is" }
+}
+
+test "a length of time and an age change their unit at the very second" {
+    let (m, h, d) = (60000i64, 3600000i64, 86400000i64)
+    for (ms, long, short) in [(999i64, "0 s", "now"), (m - 1000, "59 s", "now"), (m, "1 min", "1 min"), (h - 1000, "59 min", "59 min"), (h, "1 h 0 min", "1 h"), (h + 61 * 1000, "1 h 1 min", "1 h"), (d - 1000, "23 h 59 min", "23 h"), (d, "1 days", "1 d"), (3 * d, "3 days", "3 d")] {
+        assert "$ms ${span(ms)}" == "$ms $long"
+        assert "$ms ${ago(ms + 1, 1)}" == "$ms $short"
+    }
+    assert ago(100, 0) == "" && since(5000, 1) == "just now" && since(2 * m, 1) == "1 min ago"
+}
+
+test "a number in a chart is said as short as it can be, and a part of nothing is still a part" {
+    for n in 0..2000i64 {
+        let x = n.to_f64() / 100.0
+        let (whole_part, cents) = (n / 100, n % 100)
+        let tail = if cents == 0 { "" } else if cents % 10 == 0 { ".${cents / 10}" } else if cents < 10 { ".0$cents" } else { ".$cents" }
+        assert briefly(x) == "$whole_part$tail"
+        if n > 0 { assert briefly(-x) == "-$whole_part$tail" }
+    }
+    assert diagram("pie\n  \"none\" : 0\n  \"all\" : 2") is .Some(_)
+}

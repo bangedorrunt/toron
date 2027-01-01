@@ -92,6 +92,7 @@ fn talk_chart(mut k: Ink, lines: Vec<str>) -> bool {
                     body.see(x + 40, y)
                     body.out.push("<path class=\"${b.line}\" d=\"M$x ${y}h30a8 8 0 0 1 8 8v8a8 8 0 0 1 -8 8h-22\"/>")
                     body.tip(b.tip, (x, y + 24), (-1, 0))
+                    if count { number += 1; body.ring("h", who[b.a].x, y, 9); body.say("num", who[b.a].x, y, "middle", "$number") }
                     y += 40
                 } else {
                     body.says("small", (from + to) / 2, y + h / 2, "middle", b.text)
@@ -316,7 +317,7 @@ fn time_chart(mut k: Ink, lines: Vec<str>) -> bool {
         if l.starts_with("title ") { title = l[6..].trim(); continue }
         if l.starts_with("section ") { parts.push((l[8..].trim(), all.len())); continue }
         let some = [w.trim() for w in l.split(" : ")]
-        if l.starts_with(":") { let n = all.len(); if n == 0 { return false }; all[n - 1].1.push(l[1..].trim()); continue }
+        if l.starts_with(":") { let n = all.len(); if n == 0 { return false }; for w in l[1..].clone().split(" : ") { all[n - 1].1.push(w.trim()) }; continue }
         if some.len() == 1 && { let i: Option<u64> = try std.text.find(l, ":"); i } is .Some(i) { some = [l[..i].trim(), l[i + 1..].trim()] }
         all.push((some[0].clone(), some[1..].to_vec()))
     }

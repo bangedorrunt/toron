@@ -1,0 +1,511 @@
+/// Laws over made-up charts: each part lies where what was written puts it.
+namespace app
+
+/// One chart_of thing: its tag, its class, its words, and the edges it takes.
+priv struct Drawn { tag: str, class: str, words: str = "", d: str = "", x0: i64 = 0, y0: i64 = 0, x1: i64 = 0, y1: i64 = 0 }
+
+priv fn attr_of(head: str, key: str) -> str { let i = std.text.find(head, " $key=\"") ?? return ""; let from = i + key.len() + 3; let z = std.text.find_from(head, "\"", from) ?? return ""; head[from..z].clone() }
+/// The numbers of a path of `M`, `L`, `h`, `v` and `l` steps, as the points it goes through. Curves give their ends.
+priv fn points_of(d: str) -> Vec<(i64, i64)> {
+    let out: Vec<(i64, i64)> = []
+    let spaced = d.clone()
+    for c in ["M", "L", "C", "Z", "h", "v", "l", "a"] { spaced = spaced.replace(c, " $c ") }
+    spaced = spaced.replace("-", " -")
+    let w = std.text.split_whitespace(spaced)
+    let (x, y, i): (i64, i64, u64) = (0, 0, 0)
+    let how = ""
+    while i < w.len() {
+        if ["M", "L", "C", "Z", "h", "v", "l", "a"].any({ c => c == w[i] }) { how = w[i].clone(); i += 1; continue }
+        match how {
+            "M" | "L" => { x = num_in(w[i]); y = num_in(w[i + 1]); i += 2 }
+            "l" => { x += num_in(w[i]); y += num_in(w[i + 1]); i += 2 }
+            "h" => { x += num_in(w[i]); i += 1 }
+            "v" => { y += num_in(w[i]); i += 1 }
+            "a" => { x += num_in(w[i + 5]); y += num_in(w[i + 6]); i += 7 }
+            "C" => { x = num_in(w[i + 4]); y = num_in(w[i + 5]); i += 6 }
+            _ => { i += 1; continue }
+        }
+        out.push((x, y))
+    }
+    out
+}
+priv fn drawn_in(svg: str) -> Vec<Drawn> {
+    let out: Vec<Drawn> = []
+    for piece in svg.split("<")[1..] {
+        let z = std.text.find(piece, ">") ?? continue
+        let head = piece[..z].clone()
+        let tag = head.split(" ")[0].clone()
+        let p = Drawn { tag: tag.clone(), class: attr_of(head, "class") }
+        match tag {
+            "rect" => { p.x0 = num_in(attr_of(head, "x")); p.y0 = num_in(attr_of(head, "y")); p.x1 = p.x0 + num_in(attr_of(head, "width")); p.y1 = p.y0 + num_in(attr_of(head, "height")) }
+            "circle" => { p.x0 = num_in(attr_of(head, "cx")) - num_in(attr_of(head, "r")); p.x1 = num_in(attr_of(head, "cx")) + num_in(attr_of(head, "r")); p.y0 = num_in(attr_of(head, "cy")) - num_in(attr_of(head, "r")); p.y1 = num_in(attr_of(head, "cy")) + num_in(attr_of(head, "r")) }
+            "text" => {
+                p.words = piece[z + 1..].clone()
+                let (w, side) = (wide_of(p.words), attr_of(head, "text-anchor"))
+                p.x0 = num_in(attr_of(head, "x")) - (if side == "middle" { w / 2 } else if side == "end" { w } else { 0 }); p.x1 = p.x0 + w; p.y0 = num_in(attr_of(head, "y")) - 14; p.y1 = num_in(attr_of(head, "y")) + 4
+            }
+            "path" => {
+                p.d = attr_of(head, "d")
+                let all = points_of(p.d)
+                if all.is_empty() { continue }
+                p.x0 = all[0].0; p.y0 = all[0].1; p.x1 = all[0].0; p.y1 = all[0].1
+                for (x, y) in all { p.x0 = std.num.min(p.x0, x); p.x1 = std.num.max(p.x1, x); p.y0 = std.num.min(p.y0, y); p.y1 = std.num.max(p.y1, y) }
+            }
+            _ => continue
+        }
+        out.push(p)
+    }
+    out
+}
+priv fn words_at(all: Vec<Drawn>, words: str) -> Drawn { for p in all { if p.tag == "text" && p.words == words { return p.clone() } }; Drawn { tag: "none: $words", class: "" } }
+priv fn of_class(all: Vec<Drawn>, tag: str, class: str) -> Vec<Drawn> { [p.clone() for p in all if p.tag == tag && p.class == class] }
+priv fn lies_in(a: Drawn, b: Drawn) -> bool { a.x0 >= b.x0 && a.x1 <= b.x1 && a.y0 >= b.y0 && a.y1 <= b.y1 }
+priv fn meet(a: Drawn, b: Drawn) -> bool { a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1 }
+/// Everything lies in the picture, and no words lie on words.
+priv fn chart_of(text: str) -> Vec<Drawn> {
+    let svg = diagram(text) ?? "none"
+    assert "$text ${svg != "none"}" == "$text true"
+    let v = [std.text.parse_i64(x) ?? 0 for x in attr_of(svg, "viewBox").split(" ")]
+    let frame = Drawn { tag: "svg", class: "", x0: v[0], y0: v[1] - 4, x1: v[0] + v[2], y1: v[1] + v[3] + 4 }
+    let all = drawn_in(svg)
+    for p in all { assert "$text\n${p.tag} ${p.class} ${p.words} ${p.d} ${lies_in(p, frame)}" == "$text\n${p.tag} ${p.class} ${p.words} ${p.d} true" }
+    let words = [p.clone() for p in all if p.tag == "text"]
+    for i in 0..words.len() { for j in i + 1..words.len() { assert "$text\n${words[i].words} | ${words[j].words} ${meet(words[i], words[j])}" == "$text\n${words[i].words} | ${words[j].words} false" } }
+    all
+}
+priv fn some_name(mut r: std.rand.Rng, n: u64) -> str { let out = ["N", "W", "Q"][r.below(3)].clone(); for _ in 0..r.below(9) { out.push(["a", "i", "m", "o"][r.below(4)]) }; "$out$n" }
+
+test "in a talk every line goes from one life to another, and what is round it holds it" {
+    let r = std.rand.seeded(11)
+    for _ in 0..60 {
+        let n = 2 + r.below(4)
+        let names = [some_name(mut r, i) for i in 0..n]
+        let actors = [r.below(3) == 0 for _ in 0..n]
+        let text = "sequenceDiagram\n  autonumber"
+        for i in 0..n { text.push("\n  ${if actors[i] { "actor" } else { "participant" }} p$i as ${names[i]}") }
+        let boxed = r.below(2) == 0
+        if boxed { text = "${text.replace("autonumber", "autonumber\n  box All of them")}\n  end" }
+        let says: Vec<(u64, u64, bool, bool)> = []
+        let open: u64 = 0
+        let (titled, frames): (Vec<str>, u64) = ([], 0)
+        for m in 0..1 + r.below(8) {
+            if r.below(4) == 0 && open < 2 { let kind = ["loop", "alt", "opt", "critical"][r.below(4)].clone(); text.push("\n  $kind a rather long title of frame $m here"); titled.push("a rather long title of frame $m here"); open += 1; frames += 1 }
+            let (a, b) = (r.below(n), r.below(n))
+            let arrow = ["->>", "-->>", "-x", "-)", "->", "<<->>"][r.below(6)].clone()
+            text.push("\n  p$a${arrow}p$b: w$m")
+            says.push((a, b, arrow == "<<->>", arrow != "->"))
+            if r.below(5) == 0 { text.push("\n  Note ${["left of", "right of", "over"][r.below(3)]} p${r.below(n)}: note $m") }
+            if open > 0 && r.below(3) == 0 { text.push("\n  end"); open -= 1 }
+        }
+        for _ in 0..open { text.push("\n  end") }
+        let all = chart_of(text)
+        let lives = of_class(all, "path", "life")
+        assert lives.len() == n
+        // Each is drawn above and below its life, the same, and a person as one.
+        let heads = of_class(all, "rect", "n")
+        let rings = of_class(all, "circle", "n")
+        assert heads.len() == 2 * [a for a in actors if !a].len() && rings.len() == 2 * [a for a in actors if a].len()
+        for i in 0..n {
+            let x = lives[i].x0
+            if i > 0 { assert lives[i - 1].x0 < x }
+            let ends = [p.clone() for p in (if actors[i] { rings.clone() } else { heads.clone() }) if p.x0 + p.x1 == 2 * x]
+            assert "$text ${names[i]} ${ends.len()}" == "$text ${names[i]} 2"
+            if actors[i] { assert ends[0].y1 <= lives[i].y0 && ends[1].y0 >= lives[i].y1 } else {
+                assert ends[0].y1 == lives[i].y0 && ends[1].y0 == lives[i].y1 && ends[0].x1 - ends[0].x0 == ends[1].x1 - ends[1].x0 && ends[0].y1 - ends[0].y0 == ends[1].y1 - ends[1].y0
+                assert "$text ${names[i]} ${lies_in(words_at(all, names[i]), ends[0])}" == "$text ${names[i]} true"
+            }
+        }
+        // The lines that are said, in their order, and their numbers and heads.
+        let lines = [p.clone() for p in all if p.tag == "path" && (p.class == "e" || p.class == "dots") && !p.d.contains("v14") && (p.d.contains("h30") || p.y0 == p.y1 && p.x1 - p.x0 > 15)]
+        let said = lines.clone()
+        assert "$text ${said.len()}" == "$text ${says.len()}"
+        let numbers = of_class(all, "text", "num")
+        for k in 0..says.len() {
+            let (a, b, both, tipped) = says[k]
+            let l = said[k].clone()
+            let (xa, xb) = (lives[a].x0, lives[b].x0)
+            let y = l.y0
+            assert words_at(all, "w$k").y1 <= y + 2
+            assert numbers[k].words == "${k + 1}" && numbers[k].x0 + numbers[k].x1 >= 2 * xa - 1 && numbers[k].x0 + numbers[k].x1 <= 2 * xa + 1 || a == b
+            if a == b {
+                // Out of its life and back to it, where the head is.
+                assert "$text ${l.x0 == xa && l.y1 - l.y0 == 24}" == "$text true"
+                assert !tipped || all.any({ p => p.tag == "path" && (p.class == "h" || p.class == "e") && p.d != l.d && p.x0 >= xa - 1 && p.x0 <= xa + 12 && p.y0 < l.y1 + 6 && p.y1 > l.y1 - 6 })
+            } else {
+                let (lo, hi) = (std.num.min(xa, xb), std.num.max(xa, xb))
+                assert "$text $k ${l.x0 >= lo && l.x1 <= hi && l.x0 - lo <= 8 && hi - l.x1 <= 8}" == "$text $k true"
+                // A head touches the life it goes to, and the other too where it goes both ways.
+                if tipped { assert "$text $k ${tip_at(all, y, xb)}" == "$text $k true" }
+                if both { assert "$text $k ${tip_at(all, y, xa)}" == "$text $k true" }
+            }
+        }
+        // A frame holds what is said in it, its kind and its title side by side in it.
+        let rects = of_class(all, "rect", "frame")
+        let tabs = of_class(all, "rect", "lab2")
+        assert rects.len() == frames && tabs.len() == frames
+        for f in rects {
+            let tab = tabs.filter({ t => t.x0 == f.x0 && t.y0 == f.y0 })[0].clone()
+            let kind = [p.clone() for p in all if p.class == "small b" && lies_in(p, tab)]
+            assert "$text ${kind.len()}" == "$text 1"
+        }
+        for title in titled {
+            let t = words_at(all, title)
+            assert "$text $title ${rects.any({ f => lies_in(t, f) && tabs.any({ tab => tab.x0 == f.x0 && tab.y0 == f.y0 && t.x0 >= tab.x1 }) })}" == "$text $title true"
+        }
+        // A box round them all holds every one, above and below.
+        if boxed {
+            let round = of_class(all, "rect", "g")[0].clone()
+            for h in heads { assert "$text ${lies_in(h, round)}" == "$text true" }
+            assert lies_in(words_at(all, "All of them"), round)
+        }
+    }
+}
+
+/// `n` days after the first of March 2026.
+priv fn on_day(n: i64) -> str { let (y, m, d) = date_of(days_to(2026, 3, 1) + n); "$y-${if m < 10 { "0" } else { "" }}$m-${if d < 10 { "0" } else { "" }}$d" }
+
+test "a plan's bars lie as their days do, each in its row with its name in it or beside it" {
+    let r = std.rand.seeded(12)
+    for _ in 0..60 {
+        let n = 1 + r.below(7)
+        let text = "gantt\n  dateFormat YYYY-MM-DD"
+        let jobs: Vec<(i64, i64, str, bool, str)> = []
+        let heads: Vec<(u64, str)> = []
+        for i in 0..n {
+            if r.below(3) == 0 { let head = "Drawn $i"; text.push("\n  section $head"); heads.push((i, head)) }
+            let from = r.below(20).to_i64()
+            let len = if r.below(5) == 0 { 0i64 } else { 1 + r.below(12).to_i64() }
+            let mile = r.below(6) == 0
+            let name = some_name(mut r, i)
+            text.push("\n  $name :${if mile { "milestone, " } else { "" }}${on_day(from)}, ${len}d")
+            jobs.push((from, len, name, mile, ""))
+        }
+        let all = chart_of(text)
+        let (first, last) = jobs.fold((1000i64, 0i64), { a, j => (std.num.min(a.0, j.0), std.num.max(a.1, j.0 + j.1)) })
+        let days = if last <= first { 1 } else { last - first }
+        let left = heads.fold(0i64, { a, h => std.num.max(a, wide_of(h.1) + 20) })
+        let bars = [p.clone() for p in all if (p.tag == "rect" && p.class == "bar") || (p.tag == "path" && p.class == "bar")]
+        assert "$text ${bars.len()}" == "$text ${n}"
+        for i in 0..n {
+            let (from, len, name, mile, _) = jobs[i].clone()
+            let (b, t) = (bars[i].clone(), words_at(all, name))
+            let y = 30 * i.to_i64()
+            assert "$text $name ${b.y0 >= y && b.y1 <= y + 30 && b.y0 - y == y + 30 - b.y1}" == "$text $name true"
+            assert "$text $name ${t.y0 >= y && t.y1 <= y + 30}" == "$text $name true"
+            if mile {
+                let mid = (along(left, days, first, from) + along(left, days, first, from + len)) / 2
+                assert b.x0 + b.x1 == 2 * mid && b.x1 - b.x0 == b.y1 - b.y0 && t.x0 >= b.x1
+            } else {
+                assert "$text $name ${b.x0}..${b.x1}" == "$text $name ${along(left, days, first, from)}..${along(left, days, first, from) + std.num.max(along(left, days, first, from + len) - along(left, days, first, from), 4)}"
+                assert "$text $name ${lies_in(t, b) || t.x0 >= b.x1 && t.x0 - b.x1 <= 8 || t.x1 <= b.x0 && b.x0 - t.x1 <= 8}" == "$text $name true"
+                // It is in the bar wherever there is room.
+                if wide_of(name) + 12 <= b.x1 - b.x0 { assert "$text $name ${lies_in(t, b)}" == "$text $name true" }
+            }
+        }
+        // A rule across the whole plan where one part gives way to the next.
+        let rules = [p.y0 for p in all if p.tag == "path" && p.class == "life" && p.y0 == p.y1 && p.x0 == 0 && p.x1 == left + 640]
+        assert "$text $rules" == "$text ${[30 * h.0.to_i64() for h in heads if h.0 > 0]}"
+        // Each part's name stands at the first job in it.
+        for k in 0..heads.len() {
+            let (at, head) = heads[k].clone()
+            let t = words_at(all, head)
+            assert "$text $head ${t.x0} ${t.y0 >= 30 * at.to_i64() && t.y1 <= 30 * at.to_i64() + 30} ${t.x1 <= left}" == "$text $head 0 true true"
+        }
+    }
+}
+
+test "in a journey each step has its face as high as it felt and those who were there under it" {
+    let r = std.rand.seeded(13)
+    let people = ["Ann", "Bo", "Cat", "Dee"]
+    for _ in 0..40 {
+        let n = 1 + r.below(6)
+        let text = "journey"
+        let steps: Vec<(i64, Vec<u64>)> = []
+        let seen: Vec<u64> = []
+        for i in 0..n {
+            let mood = 1 + r.below(5).to_i64()
+            let who = [k for k in 0..4u64 if r.below(3) == 0]
+            for k in who { if !seen.any({ s => s == k }) { seen.push(k) } }
+            text.push("\n  Step $i: $mood${if who.is_empty() { "" } else { ": " }}${std.text.join([people[k].clone() for k in who], ", ")}")
+            steps.push((mood, who))
+        }
+        let all = chart_of(text)
+        let boxes = of_class(all, "rect", "n")
+        let faces = [p.clone() for p in all if p.tag == "text" && p.class == "num"]
+        let dots = [p.clone() for p in all if p.tag == "circle" && p.x1 - p.x0 == 12]
+        assert boxes.len() == n && faces.len() == n
+        let at: u64 = 0
+        for i in 0..n {
+            let (mood, who) = steps[i].clone()
+            let (b, f) = (boxes[i].clone(), faces[i].clone())
+            assert "$text $i ${lies_in(words_at(all, "Step $i"), b)} ${f.x0 + f.x1 >= b.x0 + b.x1 - 1 && f.x0 + f.x1 <= b.x0 + b.x1 + 1}" == "$text $i true true"
+            let face = all.filter({ p => p.tag == "circle" && p.x0 >= b.x0 && p.x1 <= b.x1 && p.x1 - p.x0 == 22 })[0].clone()
+            assert "$text $i ${face.y0 <= f.y1 && face.y1 >= f.y0} ${(face.y0 + face.y1) / 2}" == "$text $i true ${90 + (5 - mood) * 24}"
+            for k in who {
+                let d = dots[at].clone()
+                at += 1
+                assert "$text $i ${d.x0 >= b.x0 && d.x1 <= b.x1 && d.y0 > 200}" == "$text $i true"
+                assert d.class == "s${[j for j in 0..seen.len() if seen[j] == k][0]}"
+            }
+        }
+        // The legend: a dot and its name for each.
+        assert dots.len() == at + seen.len()
+        for j in 0..seen.len() { let (d, t) = (dots[at + j].clone(), words_at(all, people[seen[j]])); assert d.x1 <= t.x0 && t.x0 - d.x1 <= 8 && d.y0 >= t.y0 && d.y1 <= t.y1 }
+    }
+}
+
+test "the four quarters hold their names, and the ends of each way stand along it" {
+    let r = std.rand.seeded(14)
+    for _ in 0..40 {
+        let (xs, ys) = (1 + r.below(2), 1 + r.below(2))
+        let text = "quadrantChart"
+        text.push("\n  x-axis ${if xs == 1 { "Across" } else { "Little --> Much" }}\n  y-axis ${if ys == 1 { "Upward" } else { "Low --> High" }}")
+        for q in 1..5u64 { text.push("\n  quadrant-$q Name $q") }
+        let (u, v) = (r.below(11).to_i64(), r.below(11).to_i64())
+        text.push("\n  Dot: [${if u == 10 { "1" } else { "0.$u" }}, ${if v == 10 { "1" } else { "0.$v" }}]")
+        let svg = diagram(text) ?? "none"
+        let all = drawn_in(svg)
+        let quarters = [p.clone() for p in all if p.tag == "rect" && p.x1 - p.x0 == 200]
+        assert quarters.len() == 4
+        for (q, x, y) in [(1u64, 200i64, 0i64), (2, 0, 0), (3, 0, 200), (4, 200, 200)] {
+            let t = words_at(all, "Name $q")
+            assert "$q ${t.x0 >= x && t.x1 <= x + 200 && t.y0 >= y && t.y1 <= y + 40}" == "$q true"
+        }
+        let dot = all.filter({ p => p.tag == "circle" })[0].clone()
+        assert (dot.x0 + dot.x1) / 2 == 40 * u && (dot.y0 + dot.y1) / 2 == 400 - 40 * v
+        let across = if xs == 1 { vec_of("Across", "") } else { vec_of("Little", "Much") }
+        for i in 0..across.len() { let t = words_at(all, across[i]); assert "${across[i]} ${t.y0 >= 400} ${(t.x0 + t.x1) / 2}" == "${across[i]} true ${if xs == 1 { 200 } else { 100 + 200 * i.to_i64() }}" }
+        let up = if ys == 1 { vec_of("Upward", "") } else { vec_of("Low", "High") }
+        for i in 0..up.len() { let t = words_at(all, up[i]); assert "${up[i]} ${t.x1 <= 0} ${(t.y0 + t.y1) / 2}" == "${up[i]} true ${if ys == 1 { 200 } else { 300 - 200 * i.to_i64() }}" }
+    }
+}
+priv fn num_in(s: str) -> i64 { std.text.parse_i64(s) ?? 0 }
+priv fn along(left: i64, days: i64, first: i64, day: i64) -> i64 { left + (day - first) * 640 / days }
+priv fn tip_at(all: Vec<Drawn>, y: i64, x: i64) -> bool { all.any({ p => (p.class == "h" || p.class == "e" && p.y1 - p.y0 >= 5) && p.tag == "path" && p.y0 >= y - 6 && p.y1 <= y + 6 && (p.x0 >= x - 2 && p.x0 <= x + 2 || p.x1 >= x - 2 && p.x1 <= x + 2) }) }
+priv fn vec_of(a: str, b: str) -> Vec<str> { if b == "" { [a.clone()] } else { [a.clone(), b.clone()] } }
+
+test "bars stand as high as their numbers, side by side over their names, and a line goes from one to the next" {
+    let r = std.rand.seeded(15)
+    for _ in 0..60 {
+        let n = 1 + r.below(8)
+        let (bars, lines) = (1 + r.below(2), r.below(2))
+        let text = "xychart-beta\n  x-axis What [${std.text.join(["n$i" for i in 0..n], ", ")}]\n  y-axis Calls 0 --> 120"
+        let values_of: Vec<Vec<i64>> = []
+        for s in 0..bars + lines {
+            let values = [10 + r.below(100).to_i64() for _ in 0..n]
+            text.push("\n  ${if s < bars { "bar" } else { "line" }} $values")
+            values_of.push(values)
+        }
+        let all = chart_of(text)
+        // A rule for each mark, each at its number's height.
+        let marks = [p.clone() for p in all if p.tag == "text" && p.class == "small mute num"]
+        let rules = of_class(all, "path", "life")
+        assert marks.len() >= 3 && rules.len() == marks.len()
+        let (low, high, wide) = (rules[0].y0, rules[rules.len() - 1].y0, rules[0].x1)
+        for i in 0..marks.len() { assert (2 * rules[i].y0 - marks[i].y0 - marks[i].y1).abs() <= 1 && rules[i].x0 == 0 && wide >= 420 && marks[i].x1 <= 0 && (low - rules[i].y0) * 120 == num_in(marks[i].words) * (low - high) }
+        let trends = [p.clone() for p in all if p.tag == "path" && p.class.starts_with("trend")]
+        let rects = [p.clone() for p in all if p.tag == "rect"]
+        assert trends.len() == lines && rects.len() == bars * n
+        for s in 0..bars + lines {
+            for j in 0..n {
+                let want = low - values_of[s][j] * (low - high) / 120
+                let mid = wide * (2 * j.to_i64() + 1) / (2 * n.to_i64())
+                if s < bars {
+                    let b = rects[s * n + j].clone()
+                    // Down to the floor, the bars of one name round its middle, none on the next.
+                    assert "$text $s $j ${(b.y0 - want).abs() <= 1 && (b.y1 - low).abs() <= 1}" == "$text $s $j true"
+                    assert "$text ${(rects[j].x0 + rects[(bars - 1) * n + j].x1 - 2 * mid).abs() <= 2}" == "$text true"
+                    assert b.x1 > b.x0 && (s == 0 || rects[(s - 1) * n + j].x1 <= b.x0)
+                } else {
+                    let pts = points_of(trends[s - bars].d)
+                    assert "$text $s $j ${pts.len() == n && pts[j].0 == mid && (pts[j].1 - want).abs() <= 1}" == "$text $s $j true"
+                }
+            }
+        }
+        for j in 0..n { let t = words_at(all, "n$j"); assert (t.x0 + t.x1 - wide * (2 * j.to_i64() + 1) / n.to_i64()).abs() <= 2 && t.y0 >= low }
+        assert words_at(all, "What").y0 >= words_at(all, "n0").y1 && words_at(all, "Calls").y1 <= high
+    }
+}
+
+priv fn real_in(s: str) -> f64 { if { let x: Option<f64> = try std.num.parse_f64(s); x } is .Some(x) { x } else { 1000000.0 } }
+priv fn close_to(a: f64, b: f64, by: f64) -> bool { a - b <= by && b - a <= by }
+
+test "each part of a whole is as wide as its share, begins where the one before ends, and has its name beside it" {
+    let r = std.rand.seeded(16)
+    for _ in 0..60 {
+        let n = 1 + r.below(7)
+        let values = [1 + r.below(20).to_i64() for _ in 0..n]
+        let sum = values.fold(0i64, { a, v => a + v })
+        let text = "pie showData title Shares"
+        for i in 0..n { text.push("\n  \"p$i\" : ${values[i]}") }
+        let svg = diagram(text) ?? "none"
+        let all = drawn_in(svg)
+        let keys = [p.clone() for p in all if p.tag == "rect"]
+        assert keys.len() == n && words_at(all, "Shares").y1 <= -120
+        for i in 0..n {
+            let t = words_at(all, "p$i: ${values[i]}")
+            assert "$text $i ${keys[i].x0 > 120 && t.x0 >= keys[i].x1 && (t.y0 + t.y1) / 2 >= keys[i].y0 - 2 && (t.y0 + t.y1) / 2 <= keys[i].y1}" == "$text $i true"
+            assert keys[i].class == "s$i" && (i == 0 || keys[i].y0 >= keys[i - 1].y1)
+        }
+        assert (keys[0].y0 + keys[n - 1].y1).abs() <= 1
+        if n == 1 { assert all.any({ p => p.tag == "circle" && p.x0 == -120 && p.y1 == 120 }); continue }
+        let slices = svg.split("d=\"M0 0L")[1..].to_vec()
+        assert slices.len() == n
+        let before: i64 = 0
+        for i in 0..n {
+            let w = std.text.split_whitespace(slices[i].split("Z")[0].replace("A", " "))
+            let (x, y, u, v) = (real_in(w[0]), real_in(w[1]), real_in(w[w.len() - 2]), real_in(w[w.len() - 1]))
+            let (from, to) = (-1.5707963 + before.to_f64() * 6.2831853 / sum.to_f64(), -1.5707963 + (before + values[i]).to_f64() * 6.2831853 / sum.to_f64())
+            assert "$text $i ${close_to(x, std.f64.cos(from) * 120.0, 0.02) && close_to(y, std.f64.sin(from) * 120.0, 0.02) && close_to(u, std.f64.cos(to) * 120.0, 0.02) && close_to(v, std.f64.sin(to) * 120.0, 0.02)}" == "$text $i true"
+            assert w[5] == (if 2 * values[i] > sum { "1" } else { "0" })
+            // Its share is said inside it, where there is room.
+            if 100 * values[i] >= 4 * sum {
+                let (mx, my) = (std.f64.cos((from + to) / 2.0) * 82.0, std.f64.sin((from + to) / 2.0) * 82.0)
+                assert "$text $i ${all.any({ p => p.class == "on-s" && p.words == "${(values[i] * 200 + sum) / (2 * sum)}%" && close_to(((p.x0 + p.x1) / 2).to_f64(), mx, 1.5) && close_to((p.y0 + 10).to_f64(), my, 1.5) })}" == "$text $i true"
+            }
+            before += values[i]
+        }
+    }
+}
+
+test "a timeline has its times side by side, what happened below each, and one color for a part" {
+    let r = std.rand.seeded(17)
+    for _ in 0..40 {
+        let n = 1 + r.below(5)
+        let text = "timeline"
+        let (heads, times): (Vec<(u64, str)>, Vec<(u64, u64)>) = ([], [])
+        for i in 0..n {
+            if r.below(3) == 0 { let h = "Era $i"; text.push("\n  section $h"); heads.push((i, h)) }
+            let k = r.below(4)
+            text.push("\n  t$i")
+            for j in 0..k { text.push("${if r.below(2) == 0 { " : " } else { "\n    : " }}e$i.$j") }
+            times.push((i, k))
+        }
+        let all = chart_of(text)
+        let lives = of_class(all, "path", "life")
+        assert lives.len() == n
+        for (i, k) in times {
+            let t = words_at(all, "t$i")
+            let head = all.filter({ p => p.tag == "rect" && lies_in(t, p) })[0].clone()
+            assert head.x0 == 162 * i.to_i64() && head.y0 == 0 && head.x1 - head.x0 == 150
+            assert lives[i].x0 == head.x0 + 75 && lives[i].y0 == head.y1 && lives[i].y1 > head.y1
+            assert head.class == "s${if heads.is_empty() { i } else { heads.filter({ h => h.0 <= i }).len() }}"
+            let above = head.y1
+            for j in 0..k {
+                let w = words_at(all, "e$i.$j")
+                let b = all.filter({ p => p.tag == "rect" && p.class == "n" && lies_in(w, p) })[0].clone()
+                assert "$text $i $j ${b.x0 == head.x0 && b.x1 == head.x1 && b.y0 >= above + 8}" == "$text $i $j true"
+                above = b.y1
+            }
+        }
+        for (at, h) in heads { let t = words_at(all, h); assert t.x0 == 162 * at.to_i64() && t.y1 <= 0 }
+    }
+}
+
+test "a board has its columns side by side with each card below the one before" {
+    let r = std.rand.seeded(18)
+    for _ in 0..30 {
+        let n = 1 + r.below(4)
+        let text = "kanban"
+        let cards: Vec<(u64, u64)> = []
+        for i in 0..n {
+            let k = r.below(4)
+            text.push("\n  Col $i")
+            for j in 0..k { text.push("\n    ${["", "id$j"][r.below(2)]}[Card $i.$j]") }
+            cards.push((i, k))
+        }
+        let all = chart_of(text)
+        let boxes = of_class(all, "rect", "n")
+        assert boxes.len() == cards.fold(0u64, { a, c => a + c.1 })
+        for (i, k) in cards {
+            let head = words_at(all, "Col $i")
+            let mid = 216 * i.to_i64() + 100
+            assert (head.x0 + head.x1 - 2 * mid).abs() <= 1
+            let above = head.y1
+            for j in 0..k {
+                let w = words_at(all, "Card $i.$j")
+                let b = boxes.filter({ p => lies_in(w, p) })[0].clone()
+                assert "$text $i $j ${(b.x0 + b.x1) / 2 == mid && b.y0 >= above + 8 && (w.y0 + w.y1 - b.y0 - b.y1).abs() <= 12}" == "$text $i $j true"
+                above = b.y1
+            }
+        }
+    }
+}
+
+test "a tree has each commit in its branch's row, one step on, joined to those it came from" {
+    let r = std.rand.seeded(19)
+    for _ in 0..60 {
+        let text = "gitGraph\n  commit id: \"c0\""
+        let branches: Vec<str> = ["main"]
+        let tips: Vec<Option<u64>> = [.Some(0)]
+        let (on, n): (u64, u64) = (0, 1)
+        let rows: Vec<u64> = [0]
+        let joins: Vec<(u64, u64)> = []
+        for _ in 0..r.below(12) {
+            let what = r.below(5)
+            if what == 0 && branches.len() < 4 {
+                let name = "br${branches.len()}"
+                text.push("\n  branch $name")
+                tips.push(tips[on])
+                branches.push(name)
+                on = branches.len() - 1
+            } else if what == 1 {
+                on = r.below(branches.len())
+                text.push("\n  checkout ${branches[on]}")
+            } else {
+                let other = r.below(branches.len())
+                if tips[on] is .Some(p) { joins.push((p, n)) }
+                if what == 2 && other != on && tips[other] is .Some(q) { text.push("\n  merge ${branches[other]}"); joins.push((q, n)) } else { text.push("\n  commit id: \"c$n\"${if r.below(3) == 0 { " tag: \"v$n\"" } else { "" }}") }
+                rows.push(on); tips[on] = .Some(n); n += 1
+            }
+        }
+        let all = chart_of(text)
+        let left = branches.fold(0i64, { a, b => std.num.max(a, wide_of(b)) })
+        let lanes = of_class(all, "path", "life")
+        assert lanes.len() == branches.len() && all.filter({ p => p.tag == "circle" }).len() == n
+        for i in 0..branches.len() {
+            let t = words_at(all, branches[i])
+            assert lanes[i].y0 == 56 * i.to_i64() && lanes[i].y1 == lanes[i].y0 && t.x1 == left && lanes[i].x0 > t.x1 && t.y0 + 14 == lanes[i].y0 + 5
+        }
+        let trends = [p.clone() for p in all if p.tag == "path" && p.class.starts_with("trend")]
+        assert trends.len() == joins.len()
+        for i in 0..n {
+            let (x, y) = (left + 48 + 56 * i.to_i64(), 56 * rows[i].to_i64())
+            assert "$text $i ${all.any({ d => d.tag == "circle" && d.x0 + d.x1 == 2 * x && d.y0 + d.y1 == 2 * y && d.class == "s${rows[i]}" })}" == "$text $i true"
+            assert x < lanes[0].x1
+            let t = words_at(all, "c$i")
+            if t.tag == "text" { assert (t.x0 + t.x1 - 2 * x).abs() <= 1 && t.y0 > y }
+            let tag = words_at(all, "v$i")
+            if tag.tag == "text" { assert all.any({ p => p.class == "note" && lies_in(tag, p) && (p.x0 + p.x1 - 2 * x).abs() <= 1 && p.y1 < y }) }
+        }
+        for k in 0..joins.len() {
+            let (p, c) = joins[k]
+            let pts = points_of(trends[k].d)
+            let (a, b) = (pts[0], pts[pts.len() - 1])
+            assert "$text $p $c ${a.0 == left + 48 + 56 * p.to_i64() && a.1 == 56 * rows[p].to_i64() && b.0 == left + 48 + 56 * c.to_i64() && b.1 == 56 * rows[c].to_i64()}" == "$text $p $c true"
+            assert trends[k].class == "trend l${if rows[p] > rows[c] { rows[p] } else { rows[c] }}"
+        }
+    }
+}
+
+test "lives stand far enough apart that no words cross one that they are not about" {
+    let long = "a rather long thing that somebody says to somebody"
+    for (said, from, to) in [("A->>B: $long", 0u64, 1u64), ("B->>C: $long", 1, 2), ("A->>A: $long", 0, 1), ("B->>B: $long", 1, 2), ("Note right of A: $long", 0, 1), ("Note left of C: $long", 1, 2), ("A->>C: $long", 0, 2)] {
+        let all = chart_of("sequenceDiagram\n  participant A\n  participant B\n  participant C\n  $said")
+        let lives = of_class(all, "path", "life")
+        for t in all.filter({ p => p.tag == "text" && p.words.contains("long") || p.words.contains("somebody") }) {
+            assert "$said ${t.words} ${t.x0 > lives[from].x0 && t.x1 < lives[to].x0}" == "$said ${t.words} true"
+        }
+    }
+}
+
+test "a plan is marked at days while there is room, then at weeks, then at the first of months" {
+    for (len, step) in [(2i64, 1i64), (9, 1), (10, 2), (20, 2), (21, 7), (80, 7), (81, 0), (500, 0)] {
+        let all = chart_of("gantt\n  dateFormat YYYY-MM-DD\n  x : 2026-03-01, ${len}d")
+        let marks = [p.clone() for p in all if p.tag == "path" && p.class == "life"]
+        let first = days_to(2026, 3, 1)
+        let every: i64 = std.num.max(len / 30 / 8, 1)
+        let days = [d - first for d in first..first + len + 1 if step > 0 && (d - first) % step == 0 || step == 0 && date_of(d).2 == 1 && (date_of(d).1 - 1) % every == 0]
+        assert "$len ${[m.x0 for m in marks]}" == "$len ${[along(0, len, 0, d) for d in days]}"
+    }
+}
