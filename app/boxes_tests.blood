@@ -207,7 +207,8 @@ test "a line to a group ends at its wall and begins at it, and the group holds i
     for _ in 0..60 {
         let n = 2 + r.below(4)
         let text = "flowchart TD\n  subgraph g [The group]"
-        for i in 0..n { text.push("\n    m$i[In $i]") }
+        // Written from the last to the first, so that the order of writing says nothing.
+        for i in 0..n { text.push("\n    m${n - 1 - i}[In ${n - 1 - i}]") }
         for i in 1..n { text.push("\n    m${r.below(i)} --- m$i") }
         text.push("\n  end\n  a[Above] --> g\n  g --> z[Below]")
         let all = nodes_in(text)
