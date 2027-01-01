@@ -455,7 +455,10 @@ fn side(m: Model) -> Node {
     let open: Vec<Node> = []
     let away: Vec<Node> = []
     let later: Vec<Node> = []
-    let (asks, out_of_view, earlier) = (0u64, 0u64, 0u64)
+    // What needs you is what the Inbox lists.
+    let owing = m.owing()
+    let (asks, earlier) = (owing.len(), 0u64)
+    let out_of_view = [x.0 for x in owing if !m.in_view(m.rooms[x.0])].len()
     // What is folded is counted, and not drawn.
     let (late, gone) = (0u64, 0u64)
     let (late_shown, gone_shown) = (m.open.any({ k => k == "later" }), m.open.any({ k => k == "away" }))
@@ -466,7 +469,6 @@ fn side(m: Model) -> Node {
         let r = m.rooms[i]
         let mark = m.mark(r, t)
         if m.is_later(r, t) { if m.in_view(r) { late += 1; if late_shown { later.push(card(m, r, t, how, mark, chosen)) } }; continue }
-        if how is .Ask { asks += 1; if !m.in_view(r) { out_of_view += 1 } }
         if !m.in_view(r) { continue }
         if m.is_away(r, t, how) { gone += 1; if gone_shown { away.push(card(m, r, t, how, "away", chosen)) }; continue }
         if by_project && whose != r.who && !m.notes(r, t[0]).pin { whose = r.who.clone(); open.push(project_head(m, r, every)) }
@@ -513,7 +515,7 @@ fn side(m: Model) -> Node {
     el("nav", "side g", [
         el("div", "brand", [html("span", "", RING), words("span", "grow", "toron"), walker("back", m), walker("forth", m), m.hint(tool("panel-left", "Hide the list", .Put { spot: .Here, key: "bare", value: "yes" }, "wide"))])
         el("div", "find", [m.hint(el("button", "", [icon("search"), text("Search")]).when("click", .Find)), tool("folder-plus", "Add project", .Ask { kind: .Add, hub: "", back: false }), m.hint(tool("square-pen", "New thread", .New, "wide"))])
-        el("div", "owes", [inbox_row(m)])
+        el("div", "owes", [inbox_row(m, asks)])
         el("div", "autos", [routines_row(m), settled_row(m)])
         el("div", "list", [el("div", "caps", all), el("div", "thrs", threads)])
         chosen_bar(m, chosen)

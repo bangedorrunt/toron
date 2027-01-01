@@ -59,3 +59,89 @@ test "each list says in one sentence that it is empty" {
     m.on(.Go(.Inbox))
     assert m.says("Nothing waits for you.") && m.says("You wait for nobody.") && m.waiting() == 0
 }
+
+test "what an older toron wrote down keeps since when you wait for it, and takes what comes after" {
+    let m = started()?
+    let w = core.World.new()
+    let times = core.Times {}
+    let _ = w.step(.Join { name: "ada", role: .Captain, model: "claude" })
+    let _ = w.step(.Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "Old", after: [] })
+    times.see(w, 1_000)
+    let was = std.json.encode(core.Snapshot { by: "old", at: 2_000, world: w, raised: times.raised.clone(), ended: times.ended.clone() }).replace(",\"since\":[]", "")
+    assert !was.contains("since") && m.feed("1 $was")
+    m.now = 600_000
+    assert m.you_wait_for()[0].sample.age == "9 min"
+    m.log("1", 300_000, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .None, kind: .Work { check: "", review: false }, text: "New", after: [] })
+    m.log("1", 540_000, .Join { name: "bob", role: .Crew, model: "claude" })
+    let _ = m.wakes(2)
+    assert titles(m.you_wait_for()) == ["Old", "New"] && m.rooms[0].times.since[0] == 1_000
+}
+
+priv struct Dice { n: u64 }
+priv fn Dice.below(mut d: Dice, most: u64) -> u64 { d.n = d.n * 48_271 % 2_147_483_647; d.n / 97 % most }
+
+/// What the first element of this class says, empty when there is none.
+priv fn Model.says_at(m: Model, class: str) -> str { if stands_there(view(m), { e => e.attr("class") == .Some(class.clone()) }) is .Some(e) { read_all(.El(e)).trim().clone() } else { "" } }
+
+/// Three projects in which some things of yours wait, some are put off and some nothing can go on.
+priv fn crowd(seed: u64) -> Model fails { std.json.Bad } {
+    let d = Dice { n: seed * 2_654_435 + 1 }
+    let m = Model {}
+    let s = state(["lantern", "kite", "moss"])
+    assert m.feed("0 ${std.json.encode(s)}")
+    let off: Vec<(str, u64)> = []
+    for id in ["1", "2", "3"] {
+        assert m.feed("$id @0")
+        assert m.feed("$id ${std.json.encode(core.Snapshot { by: "toron", at: 1000, world: core.World.new() })}")
+        m.log(id.clone(), 1000, .Lead { seat: .None, post: core.Post { name: "ada", model: "claude:opus" } })
+        let things = d.below(4)
+        for a in 0..things { m.log(id.clone(), 2000, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "Thing $a", after: [] }) }
+        if things == 0 { continue }
+        m.log(id.clone(), 2500, .Called(1))
+        m.log(id.clone(), 2500, .TurnStart { seat: 1, epoch: m.room_of(id).world.seats[1].epoch })
+        for a in 0..things {
+            if d.below(3) == 0 { continue }
+            m.log(id.clone(), 3000, .Ask { by: 1, epoch: m.room_of(id).world.seats[1].epoch, parent: .Some(a), to: .Some(core.YOU), kind: .Reply { choices: [] }, text: "Which?", after: [] })
+            if d.below(3) == 0 { off.push((id.clone(), a)) }
+        }
+    }
+    for i in 0..m.rooms.len() { if d.below(3) == 0 { m.rooms[i].world.halt = "main cannot move" } }
+    for (id, a) in off { s.marks.push(core.Mark { key: "$id/$a/later", value: "${m.now + 86_400_000} ${std.text.join(m.room_of(id).calls([a]), " ")}" }) }
+    assert m.feed("0 ${std.json.encode(s)}")
+    m.now = 600_000
+    m
+}
+
+test "the title, the badge, the buttons and the Inbox's rows are one number" {
+    let (put_off, blocked) = (0u64, 0u64)
+    for seed in 0..80u64 {
+        let m = crowd(seed)?
+        let n = m.waits_for_you().len()
+        for r in m.rooms { if r.world.blocked() != "" { blocked += 1 } }
+        for r in m.rooms { for o in r.world.owing(r.times) { if o.thing is .Some(top) && m.is_later(r, [top]) { put_off += 1 } } }
+        let said = if n == 0 { "" } else { "$n" }
+        assert m.waiting() == n
+        assert m.says_at("badge") == said
+        m.on(.Put { spot: .Here, key: "order", value: "new" })
+        assert m.says_at("need") == said
+        m.on(.Put { spot: .Here, key: "bare", value: "yes" })
+        m.on(.Go(.Inbox))
+        assert m.says_at("need") == said
+        // What is filtered out is counted as elsewhere.
+        m.on(.Put { spot: .Here, key: "bare", value: "no" })
+        m.on(.Put { spot: .Here, key: "only", value: "room 1" })
+        let elsewhere = n - [o.clone() for o in m.rooms[0].world.owing(m.rooms[0].times) if !(o.thing is .Some(top) && m.is_later(m.rooms[0], [top]))].len()
+        assert m.says_at("need") == if n > 0 && elsewhere == n { "$n elsewhere" } else { said }
+    }
+    assert put_off > 10 && blocked > 10
+}
+
+test "the button leads to a thread that needs you, and to the Inbox when only a project stands" {
+    let m = asked()?
+    m.on(.Urgent)
+    assert m.at is .Thread { .. }
+    let m = started()?
+    m.rooms[0].world.halt = "main cannot move"
+    m.on(.Urgent)
+    assert m.at is .Inbox
+}

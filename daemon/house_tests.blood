@@ -362,3 +362,25 @@ test "a word counts only once its line is on the disk, and deciding touches noth
         assert h2.heard_once("once") && h2.world.asks.len() == before
     }
 }
+
+test "a log of a toron that did not keep since when each was somebody's goes on" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        let w = core.World.new()
+        let times = core.Times {}
+        assert w.step(.Join { name: "bob", role: .Crew, model: "x:" }) is .None
+        let work = core.In.Ask { by: core.YOU, epoch: 0, parent: .None, to: .None, kind: .Work { check: "", review: false }, text: "do it", after: [] }
+        assert w.step(work) is .None
+        times.see(w, 10)
+        let was = std.json.encode(core.Snapshot { by: "old", at: 20, world: w.clone(), raised: times.raised.clone(), ended: times.ended.clone() }).replace(",\"since\":[]", "")
+        assert !was.contains("since")
+        house_dir("/since")?
+        let (l, _) = log.Log.open("/since/log") { _, _ => {} }?
+        let _ = try l.commit(std.bytes.of_str(was))
+        l.close()
+        let h = House.open("/since", "/repo", "new", 30)?
+        defer House.close(move h)
+        h.tell(40, work)?
+        let _ = h.look(50)?
+        assert h.world.asks[0].to == .Some(1) && h.times.since == [50i64, 50]
+    }
+}

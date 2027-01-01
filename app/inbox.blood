@@ -71,8 +71,7 @@ fn Model.inbox_rows(m: Model) -> Vec<Due> {
 }
 
 /// The way there from the list at the side.
-fn inbox_row(m: Model) -> Node {
-    let n = m.waiting()
+fn inbox_row(m: Model, n: u64) -> Node {
     let kids: Vec<Node> = [icon("list-checks"), words("span", "grow", "Inbox")]
     if n > 0 { kids.push(words("span", "num", "$n")) }
     el("button", if m.at is .Inbox { "row on" } else { "row" }, kids).when("click", .Go(.Inbox))
