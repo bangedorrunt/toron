@@ -9,7 +9,7 @@ const named = new Set([...source.matchAll(/\be\.(page_[a-z_]+)\b/g)].map(m => m[
 for (const [, one] of source.matchAll(/\btell\('([a-z_]+)'/g)) named.add('page_' + one)
 
 const covered = new Set([
-  'page_open', 'page_clock', 'page_sight', 'page_zone', 'page_take', 'page_keep', 'page_read',
+  'page_open', 'page_close', 'page_clock', 'page_sight', 'page_zone', 'page_take', 'page_keep', 'page_read',
   'page_change', 'page_streams', 'page_needs', 'page_over', 'page_ended',
   'page_feed', 'page_made', 'page_recall', 'page_hear', 'page_polled', 'page_beside', 'page_kept', 'page_from',
   'page_saved', 'page_spot', 'page_polls', 'page_call', 'page_copies', 'page_reply',
@@ -139,6 +139,7 @@ test('the built app answers every call the page makes of it', async () => {
   assert.equal(replied, undefined)
   page.draw()
   assert.equal(box().value, 'Please Use the skill diagrams. 10:30 ', 'before=' + before_reply)
+  assert.equal(page.close(), true)
   assert.equal(broke, null)
 })
 

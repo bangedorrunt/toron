@@ -189,6 +189,7 @@ export async function open(wasm, root, out, broke) {
   for (let d = -1, was; d < 3653; d++, was = turns.at(-1)[1]) { let b = Date.now() + d * 864e5, a = b - 864e5; const now = ahead(b); if (now === was) continue; while (d >= 0 && b - a > 1000) { const c = (a + b) / 2; if (ahead(c) === now) b = c; else a = c }; turns.push([Math.floor(b / 1000), now]) }
   tell('zone', clock.timeZone ?? '', (clock.hour12 ? '12' : '24') + (/Mac|iP(hone|ad)/.test(navigator.platform) ? ' apple' : ''), turns.map(t => t.join(' ')).join())
   const page = {
+    close() { if (ended) return false; const gone = !!e.page_close(app); ended = 'swapped'; return gone }, // dev-only swap frees the old wasm page
     draw,
     clock: soon,
     feed: line => tell('feed', line),
@@ -401,9 +402,12 @@ async function let_in() {
   at.remove()
 }
 
+// Dev-only swap: one feed and one stream follower stay with the live wasm (tools/dev-swap.js).
+let app = null
+
 // Follows every log there is through the one feed, and goes on where it stopped when it is cut off. `app.heard` is when
 // toron last said something, to this page or to the one before it, and `app.up` whether it does now.
-async function follow(app, tell, there, gone) {
+async function follow(tell, there, gone) {
   let fresh = true
   // toron says something every eight seconds. A line that is quiet for three of those is dead, although it may look open:
   // the machine at its end sleeps, or the net there is another one by now.
@@ -444,7 +448,7 @@ async function follow(app, tell, there, gone) {
 }
 
 // Follows what the agents on screen do, for as long as they are.
-function follows(app) {
+function follows() {
   const all = new Map()
   let idle
   return paths => {
@@ -533,7 +537,6 @@ if (typeof document !== 'undefined' && document.body?.dataset.toron !== 'off') {
   const down = document.body.appendChild(document.createElement('div'))
   down.className = 'off-line'; down.setAttribute('role', 'status')
   const tell = why => { if (down.textContent !== why) down.textContent = why }
-  let app
   addEventListener('error', ev => { if (ev.error) broken(ev.error) })
   addEventListener('unhandledrejection', ev => broken(ev.reason))
   app = await open(await (await fetch('app.wasm')).arrayBuffer(), root, x => ask(app, x), broken).catch(why => { broken(why, true); throw why })
@@ -594,7 +597,7 @@ if (typeof document !== 'undefined' && document.body?.dataset.toron !== 'off') {
     rung = !!to
     await fetch('alerts', { method: 'POST', body: JSON.stringify({ at: to?.endpoint ?? '', all: root.dataset.tell === 'all' }) })
   }
-  app.streams = follows(app)
+  app.streams = follows()
   moves(root, app)
   says(root, app)
   reads(root, app, move)
@@ -603,7 +606,7 @@ if (typeof document !== 'undefined' && document.body?.dataset.toron !== 'off') {
   likes(root, app, says_so)
   listen(root, app)
   app.draw()
-  follow(app, tell, () => keeps(build).catch(() => {}).then(rings).catch(() => {}), () => { app.heard = 0; rung = false; had.drop() })
+  follow(tell, () => keeps(build).catch(() => {}).then(rings).catch(() => {}), () => { app.heard = 0; rung = false; had.drop() })
   // While the line is down nothing is tried in vain: it goes when the first word comes.
   setInterval(() => { app.clock(); if (app.up) app.event('sends', null) }, 10000)
   ;(async () => {

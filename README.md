@@ -222,6 +222,12 @@ Blood 0.0.19, and Clang 19 or newer for the app.
     /tmp/trials harness claude ./toron       a real agent program against a scripted model; or opencode, pi
     /tmp/trials mutants                      plants bugs in the rules; the tests must notice each
 
+While you work on the page, `BLOOD_CC=clang-20 BLOOD_WASM_LD=wasm-ld-20 sh tools/dev.sh` builds `app.wasm` and serves
+`web/` with a development-only hot swap on `http://localhost:7717`, rebuilding when `app/`, `core/` or `flow/` change.
+The open page takes the new build in place: the thread, the scroll, the open dialog and the half-written words stay.
+A change to `app.css` alone swaps the sheet; a changed `.js` file reloads the page with your words kept.
+Nothing of it is in `web/` as served by `toron app`, in `web/had.js` or in the Mac app.
+
 When t3code has newer changes, run `beside T3CODE follow` with your folder of t3code to see which of them may touch
 which row of `PARITY.md`; go through the rows it names and either bring the part here or say why not.
 
