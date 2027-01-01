@@ -1,0 +1,66 @@
+/// What you say in a terminal, as the input it is.
+namespace toron
+
+test "each way of saying something in a terminal is one input, and half a way is none" { provide { std.sys.Host } {
+    let w = core.World.new()
+    for x in [core.In.Lead { seat: .None, post: core.Post { name: "ada", model: "claude:big" } }, .Join { name: "cy", role: .Crew, model: "claude:small" }] { assert w.step(x) is .None }
+    assert w.step(.Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: ["Left", "Right"] }, text: "which", after: [] }) is .None
+    for (line, is) in [
+        ("ask hi", Option<core.In>.Some(.Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "hi", after: [], plan: false })),
+        ("ask hi --plan", .Some(.Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "hi", after: [], plan: true })),
+        ("ask hi --to cy", .Some(.Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(2), kind: .Reply { choices: [] }, text: "hi", after: [], plan: false })),
+        ("ask hi to cy", .None), ("ask hi --to", .None), ("ask hi --from cy", .None),
+        ("answer 0 2", .Some(.Answer { by: core.YOU, epoch: 0, ask: 0, ok: true, text: "Right" })),
+        ("answer 0 1", .Some(.Answer { by: core.YOU, epoch: 0, ask: 0, ok: true, text: "Left" })),
+        ("answer 0 3", .Some(.Answer { by: core.YOU, epoch: 0, ask: 0, ok: true, text: "3" })),
+        ("drop 0", .Some(.Drop { by: core.YOU, epoch: 0, ask: 0, why: "you dropped it" })),
+        ("drop 0 no", .Some(.Drop { by: core.YOU, epoch: 0, ask: 0, why: "no" })), ("drop 0 no more", .None), ("drop", .None),
+        ("every never 3", .Some(.Routine(.End(3)))), ("every never", .None), ("every 5 look extra", .None),
+        ("every 5 look", .Some(.Routine(.Set { id: .None, set: core.Routine { name: "look", words: "look", when: "every 5", to: 1 } }))),
+        ("every --strangers 5 look --to ada", .Some(.Routine(.Set { id: .None, set: core.Routine { name: "look", words: "look", when: "every 5", to: 1, strangers: true } }))),
+        ("stop cy", .Some(.Cap { seat: 2, epoch: 0, until: core.HELD, why: "you stopped it" })), ("stop cy now", .None),
+        ("away cy", .Some(.Dismiss { seat: 2 })), ("away", .None), ("leave cy", .Some(.Dismiss { seat: 2, how: .Good })),
+        ("captain ada", .None),
+    ] {
+        let said = [x.clone() for x in line.split(" ")]
+        let tried = try owner_in(w, said)
+        let got: Option<str> = match tried { .Ok(x) => x.map({ move y => std.json.encode(y) }), .Err(_) => .Some("refused") }
+        let want: Option<str> = if is is .Some(y) { .Some(std.json.encode(y)) } else { .None }
+        assert "$line: ${got ?? "none"}" == "$line: ${want ?? "none"}"
+    }
+} }
+
+priv fn led(w: core.World, line: str) -> Option<core.Post> needs { std.sys.Host } {
+    let tried = try owner_in(w, [x.clone() for x in line.split(" ")])
+    match tried { .Ok(.Some(.Lead { post, .. })) => .Some(post), _ => .None }
+}
+
+/// What you say of ada happens to the world.
+priv fn is_said(mut w: core.World, line: str) needs { std.sys.Host, std.test.Asserts } {
+    let .Some(post) = led(w, line) else { std.test.fail_msg("not taken: $line"); return }
+    assert w.step(.Lead { seat: if w.seats.len() > 1 { .Some(1) } else { .None }, post }) is .None
+}
+
+priv fn crew(w: core.World) -> str needs { std.sys.Host } {
+    let .Some(post) = led(w, "captain ada claude") else { return "?" }
+    std.text.join(["${p.on}/${p.most}/${std.json.encode(p.does)}/${p.stand}" for p in post.crew], " ")
+}
+
+test "a captain said anew keeps what is not said, and each flag says one thing" { provide { std.sys.Host } {
+    let w = core.World.new()
+    is_said(mut w, "captain ada claude --crew 2 opencode:m --crew 1 pi:n --reviewer claude:r --adviser claude:a --verifier claude:v --look first")
+    let all = crew(w)
+    assert all.contains("opencode:m/2") && all.contains("pi:n/1") && all.contains("claude:r/") && all.contains("claude:a/") && all.contains("claude:v/")
+    assert led(w, "captain ada claude").map({ move p => p.first }) == .Some(true)
+    // The crew is said anew as a whole, and whoever else helps stays.
+    is_said(mut w, "captain ada claude --crew 3 pi:z --crew-stand-in claude:s")
+    let now = crew(w)
+    assert now.contains("pi:z/3") && now.contains("claude:s") && !now.contains("opencode:m") && now.contains("claude:r/") && now.contains("claude:a/")
+    is_said(mut w, "captain ada claude --reviewer none --adviser claude:b --look never")
+    let last = crew(w)
+    assert last.contains("pi:z/3") && !last.contains("claude:r/") && !last.contains("claude:a/") && last.contains("claude:b/") && last.contains("claude:v/")
+    assert led(w, "captain ada claude").map({ move p => p.first }) == .Some(false)
+    is_said(mut w, "captain ada claude --crew 0")
+    assert !crew(w).contains("pi:z")
+    for odd in ["captain ada claude --look later", "captain ada claude --crew 2", "captain ada claude --reviewer", "captain ada nobody", "captain ada claude --nonsense"] { assert "$odd ${led(w, odd) is .None}" == "$odd true" }
+} }

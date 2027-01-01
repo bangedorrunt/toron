@@ -1,0 +1,66 @@
+/// The small readings of words, names and addresses.
+namespace toron
+
+test "a file you bring keeps letters, digits, dots and dashes of its name, and the end of a long one" { provide { std.sys.Host } {
+    let dir = ran("/", ["mktemp", "-d", "/tmp/toron-names-XXXXXX"], 10)?
+    defer { let _ = try std.sys.Fs.remove_tree(dir.clone()) }
+    for (name, kept) in [("aAzZ09.-", "aAzZ09.-"), ("@[`{/: _", "________"), ("b${"x".repeat(60)}", "x".repeat(60))] {
+        let said = take_file(dir.clone(), name, std.bytes.of_str("w"))?
+        assert said.starts_with("[$kept](") && said.ends_with("-$kept)")
+    }
+} }
+
+test "only a whole commit of a landing of this project, or the one before it, is read by name" {
+    let at = "0123456789abcdef".repeat(3)[..40].clone()
+    assert is_commit(at) && !is_commit(at[..39]) && !is_commit("${at}0")
+    for odd in ["/", ":", "`", "g", "A"] { assert !is_commit("${at[..39]}$odd") }
+    let w = core.World.new()
+    for x in [core.In.Join { name: "ada", role: .Captain, model: "" }, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "hi", after: [] }] { assert w.step(x) is .None }
+    w.asks[0].end = .Paid(at.clone())
+    assert raw_commit_ours(w, at) && raw_commit_ours(w, "$at^")
+    for other in ["$at^^", "$at~", "${at[..39]}0", "${at[..39]}0^", "HEAD", ""] { assert !raw_commit_ours(w, other) }
+}
+
+test "a whole word is one with no letter or digit against it" {
+    for (text, found) in [("cat", 0u64), (" cat.", 1), ("cats cat", 5), ("bobcat cat", 7), ("cat2 cat", 5), ("scat", 4)] { assert "$text ${next_of(text, "cat", 0, true)}" == "$text $found" }
+    assert next_of("scat", "cat", 0, false) == 1
+}
+
+test "a variable of a shell has capitals, digits and low lines, no digit first, and none that steers programs" {
+    for (name, good) in [("A", true), ("Z", true), ("_X", true), ("X0", true), ("X9", true), ("K".repeat(60), true), ("K".repeat(61), false), ("", false), ("0A", false), ("9A", false), ("a", false), ("A@", false), ("A[", false), ("A/", false), ("A:", false), ("PATH", false), ("IFS", false), ("LD_X", false), ("DYLD_X", false), ("GIT_X", false), ("TORON_X", false), ("MY_PATH", true)] {
+        assert "$name ${key_name(name)}" == "$name $good"
+    }
+}
+
+test "a server is named by a short word of small letters, digits and dashes, once" {
+    for (name, good) in [("a", true), ("z0-9", true), ("s".repeat(24), true), ("s".repeat(25), false), ("", false), ("a b", false), ("a_b", false), ("`", false), ("{", false), ("/", false)] {
+        assert "$name ${servers_in("$name: run").len()}" == "$name ${if good { 1u64 } else { 0u64 }}"
+    }
+    assert servers_in("a: one\nA: two\nb:\nno colon").len() == 1
+}
+
+test "a terminal's marks are taken out to their last letter, the first and last that can be one" {
+    for (said, left) in [("a\u{1b}[1@b", "ab"), ("a\u{1b}[1~b", "ab"), ("a\u{1b}[31mred", "ared"), ("a\u{1b}[1?b", "a")] { assert unpainted(said) == left }
+    for (said, code) in [("AZ09", "AZ09"), ("${"A-B".repeat(6)}CD", "A-BA-BA-BA-BA-BA-BCD"), ("A".repeat(21), ""), ("ABC", ""), ("ABC@", ""), ("ABC[", ""), ("ABC:", ""), ("ABC/", ""), ("abcd", "")] {
+        assert "$said ${code_in("one-time code: $said")}" == "$said $code"
+    }
+    for (said, left) in [("\u{1b}[32mok\u{1b}[0m", "ok"), ("a\u{1b}]0;title\u{7}b", "ab"), ("a\u{1b}]8;;x\u{1b}\\b", "ab"), ("a\u{1b}[1@b\u{1b}[2~c", "abc"), ("a\u{1b}\u{e9}b", "a\u{e9}b"), ("a\u{1b}=b\u{1b}", "ab")] { assert plain(said) == left }
+}
+
+test "a number of a refusal stands alone, and when to try again is read from it" {
+    for (text, is) in [("429", true), ("error 429.", true), ("x429", false), ("429x", false), ("1429", false), ("4290", false), ("a429 429", true), ("429 a429", true), ("nothing", false)] {
+        assert "$text ${code(text, ["429"])}" == "$text $is"
+    }
+    assert number_after("reset=9000,", "reset=") == .Some(9000) && number_after("after: 0", "after") == .Some(0) && number_after("after soon", "after") is .None && number_after("", "after") is .None
+    assert resets("reset=5000", 1000) == .Some(5000) && resets("reset=1000", 1000) is .None && resets("Retry-After: 9", 1000) == .Some(10_000)
+}
+
+test "a span of a file is its path and its lines, and without an end some sixty" {
+    assert span("a.blood:10-80") == ("a.blood", 10, 80) && span("a.blood:10") == ("a.blood", 10, 70) && span("a.blood") == ("a.blood", 0, 0) && span("a:b:3-4") == ("a:b", 3, 4)
+    assert span("a.blood:x") == ("a.blood:x", 0, 0) && span("a.blood:3-x") == ("a.blood:3-x", 0, 0)
+}
+
+test "clocks are found by the name of a place, and no other path" { provide { std.sys.Host } {
+    for name in ["UTC", "", "Europe/Berlin", "Etc/GMT+1", "America/Port-au-Prince", "America/Argentina/Buenos_Aires"] { assert (try zone_named(name)) is .Ok(_) }
+    for name in ["/etc/passwd", "Europe//Berlin", "Europe/Nowhere", "../../etc/passwd", "a b", "@", "[", "{", ":"] { assert (try zone_named(name)) is .Err(_) }
+} }
