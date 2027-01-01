@@ -145,10 +145,10 @@ export function reads(root, app, move) {
       const next = by < 0 ? all.filter(n => n.getBoundingClientRect().top < top - 8).pop() : all.find(n => n.getBoundingClientRect().top > top + 8)
       if (!next && by < 0 && $('.earlier') && !again) { again = true; earlier(); return }
       again = false
-      if (next) chat.scrollBy({ top: next.getBoundingClientRect().top - top, behavior: smooth() })
+      if (next) { chat.scrollBy({ top: next.getBoundingClientRect().top - top, behavior: smooth() }); app.paged?.() }
       else if (by > 0) does.end()
     },
-    end() { app.follow?.(); const chat = $('.chat'); chat?.scrollTo({ top: chat.scrollHeight, behavior: smooth() }) },
+    end() { app.follow?.(); const chat = $('.chat'); chat?.scrollTo({ top: chat.scrollHeight, behavior: smooth() }); app.paged?.() },
     place() { const bar = $('.within input'), at = first(); if (bar && at) app.event('place', bar, at.dataset.name) },
     marked() { if (said && bar.isConnected && !quote.hidden) quote.click(); else { marks(); if (said && bar.isConnected && !quote.hidden) quote.click() } },
     quoted() { if (move.keys()) [...$$('.cite input')].pop()?.focus(); getSelection()?.removeAllRanges() },
@@ -178,7 +178,7 @@ export function reads(root, app, move) {
     if (!hold) return
     const n = named(hold.name), chat = $('.chat')
     if (n && chat && chat.querySelector('[data-name]').dataset.name !== hold.top) {
-      chat.scrollTop += n.getBoundingClientRect().top - hold.off
+      chat.scrollTop += n.getBoundingClientRect().top - hold.off; app.paged?.()
       hold = null
       if (again) does.turn(-1)
     } else if (Date.now() > hold.until) hold = null
