@@ -1,17 +1,22 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { execFileSync } from 'node:child_process'
 
-// Real wasm builds swapped over a played page, without losing its place or sending an act twice.
-const source = fs.readFileSync(new URL('../app.js', import.meta.url), 'utf8')
-const fragment = fs.readFileSync(new URL('../../tools/dev-swap.js', import.meta.url), 'utf8')
+// Real wasm builds swapped over a played page, using the exact joined app.js that tools/dev.sh serves.
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'toron-swap-test-'))
+execFileSync(process.execPath, ['tools/dev.js', 'web/app.js', 'tools/dev-swap.js', `${tmp}/app.js`])
+const source = fs.readFileSync(`${tmp}/app.js`, 'utf8')
+const fragment = fs.readFileSync('tools/dev-swap.js', 'utf8')
 const wasm = fs.readFileSync(new URL('../app.wasm', import.meta.url))
-const { open, swap, set: setLive, record, give, get: getLive, reset } = new Function(
+const { open, swap, set: setLive, record, give, places, watch, realAsk, get: getLive, reset } = new Function(
   source.split('// ---- together')[0].replace(/^import .*$/gm, '').replace(/^export /gm, '')
   + '\nlet root = null, build = "", there = () => {}, gone = () => {}, says_so = () => {}'
   + '\nconst tell = why => { const at = document.querySelector(".off-line"); if (at) at.textContent = why }, broke = () => {}'
   + '\n' + fragment.replace('if (typeof document !== \'undefined\' && app) {', 'if (false) {')
-  + '\nreturn { open, swap, set: (a, r) => { app = a; root = r }, get: () => app, record: swap_record, give: swap_give, reset: () => { swap_events.length = 0 } }'
+  + '\nreturn { open, swap, set: (a, r) => { app = a; root = r }, get: () => app, record: swap_record, give: swap_give, places: swap_places, watch: swap_watch, realAsk: ask, reset: () => { swap_tail.length = 0 } }'
 )()
 
 const node = () => ({
@@ -27,10 +32,13 @@ const node = () => ({
   contains(n) { for (let c = n; c; c = c.parentNode) if (c === this) return true; return false },
   matches(sel) { return sel === 'textarea, input' && ['TEXTAREA', 'INPUT'].includes(this.tagName) },
   focus() { document.activeElement = this }, setSelectionRange(s, e) { this.selectionStart = s; this.selectionEnd = e },
-  querySelector(sel) { return [...document.body.childNodes, ...this.childNodes].find(n => n && sel === '.off-line' && n.className === 'off-line') ?? null },
+  querySelector(sel) {
+    const all = [...document.body.childNodes, ...this.childNodes].flatMap(n => [n, ...(n.querySelectorAll?.('*') ?? [])])
+    return sel === 'link[href*="app.css"]' ? globalThis.swap_link : all.find(n => sel === '.off-line' && n.className === 'off-line' || sel === '.veil, .menu, .dlg, .finder' && /veil|menu|dlg|finder/.test(n.className ?? '') || sel === '.page' && /(^| )page( |$)/.test(n.className ?? '')) ?? null
+  },
   querySelectorAll(sel) {
     const out = []
-    const walk = n => { for (const c of n.childNodes ?? []) { if (c.nodeType === 1 && (sel === '*' || sel === 'textarea, input' && ['TEXTAREA', 'INPUT'].includes(c.tagName))) out.push(c); walk(c) } }
+    const walk = n => { for (const c of n.childNodes ?? []) { if (c.nodeType === 1 && (sel === '*' || /^(textarea|input), (textarea|input)$/.test(sel) && ['TEXTAREA', 'INPUT'].includes(c.tagName))) out.push(c); walk(c) } }
     walk(this); return out
   },
   get textContent() { return this._t ?? '' }, set textContent(v) { this._t = v },
@@ -41,8 +49,9 @@ const html = n => n.nodeType === 3 ? (n.data ?? '') : `<${n.tagName.toLowerCase(
 
 const setup = () => {
   globalThis.swap_sends = []
-  reset()
-  globalThis.setInterval = () => 0
+  globalThis.swap_interval = null; globalThis.swap_reloads = 0
+  globalThis.setInterval = fn => { globalThis.swap_interval = fn; return 0 }
+  globalThis.swap_link = { attrs: {}, setAttribute(k, v) { this.attrs[k] = v } }
   globalThis.requestAnimationFrame = () => 0
   globalThis.addEventListener = () => {}
   globalThis.document = { hidden: false, activeElement: null, body: node(), addEventListener() {}, querySelector: sel => document.body.querySelector(sel), createElement: tag => { const el = node(); el.tagName = tag.toUpperCase(); return el }, createTextNode: t => ({ nodeType: 3, data: t, parentNode: null, replaceWith() {}, remove() {} }), documentElement: node() }
@@ -53,28 +62,32 @@ const setup = () => {
     flow: () => {}, moment: () => '',
   })
   Object.defineProperty(globalThis, 'navigator', { value: { platform: '' }, configurable: true })
-  globalThis.location = { pathname: '/', href: 'http://localhost/', hostname: 'localhost' }
-  globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} }
-  globalThis.fetch = async url => { globalThis.swap_sends.push(url); return { ok: true, status: 200, text: async () => '' } }
+  globalThis.location = { pathname: '/', href: 'http://localhost/', hostname: 'localhost', reload: () => { globalThis.swap_reloads++ } }
+  const store = {}
+  globalThis.localStorage = { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = String(v) }, removeItem: k => { delete store[k] } }
+  globalThis.fetch = async url => { globalThis.swap_sends.push(String(url)); return { ok: true, status: 200, text: async () => '' } }
+  reset()
+}
+const stubs = () => {
+  Object.assign(globalThis, {
+    moves: () => {}, says: () => {}, reads: () => {}, writes: () => {}, likes: () => {}, listen: () => {},
+    follows: () => [], follow: () => {},
+  })
+  globalThis.swap_streams = []
 }
 
-const played = async root => {
-  const page = await open(wasm, root, () => {}, () => {})
+const played = async (root, out = () => {}) => {
+  let page = null
+  page = await open(wasm, root, x => out(x, page), () => {})
   record(page, root)
   page.feed('0 {"name":"studio","projects":[{"id":1,"path":"/src/lantern","name":"lantern","stand":"Up"}],"machines":[],"marks":[],"guests":[],"version":"","build":"","now":0,"newer":{"tag":"","notes":"","looked":0,"step":"","why":"","was":""},"fetches":[],"signs":[]}')
   page.feed('1 @0')
   page.feed('1 {"by":"toron","at":1000,"world":{"seats":[{"name":"you","role":"You","model":"","at":"Idle","epoch":0,"crashes":0,"ear":false,"until":0,"why":"","words":"","crew":[],"panes":"","of":null,"runs":"","shown":"","born":"","stand":"","stood":false,"first":false,"away":false,"yours":false},{"name":"ada","role":"Captain","model":"claude:opus","at":"Off","epoch":0,"crashes":0,"ear":false,"until":0,"why":"","words":"","crew":[],"panes":"","of":null,"runs":"","shown":"","born":"","stand":"","stood":false,"first":false,"away":false,"yours":false}],"asks":[{"parent":null,"after":[],"to":1,"kind":{"Reply":{"choices":[],"there":0}},"text":"Hello","end":"Open","told":false,"heard":false,"nudges":0,"reds":0,"climbs":0,"held":false,"yours":false,"from":null,"letters":0,"below":0,"flying":false}],"programs":[],"routines":[],"recipes":[],"jobs":[],"decisions":{"read":"","cut":0,"why":"","all":[],"next":0,"shown":0,"turned":0,"fine":0,"weak":[]},"gating":[],"group":0,"halt":"","limits":{"nudges":3,"reds":3,"crashes":3,"pack":4}},"raised":[],"ended":[]}')
   page.draw()
-  page.streams = () => ['/1/0']
   assert.equal(page.event('open', null, '#thread=1/0'), true)
   page.draw()
+  page.streams = () => ['/1/0']
   return page
-}
-const stubs = () => {
-  Object.assign(globalThis, {
-    moves: () => {}, says: () => {}, reads: () => {}, writes: () => {}, likes: () => {}, listen: () => {},
-  })
-  globalThis.swap_streams = []
 }
 
 test('the same build swapped twenty times keeps the same page and sends each act once', async () => {
@@ -91,10 +104,10 @@ test('the same build swapped twenty times keeps the same page and sends each act
     old.close = () => { closed.push(old); close() }
     await swap(wasm)
     assert.equal(seam.textContent, '', `swap ${i} failed`)
-    assert.equal(getLive().spot(), spot, `swap ${i} lost its place`)
-    globalThis.swap_streams.push(getLive().streams())
     current = body.childNodes.find(n => n.tagName === 'DIV' && n !== seam)
     assert.equal(html(current), before, `swap ${i} changed the page`)
+    assert.equal(getLive().spot(), spot, `swap ${i} lost its place`)
+    globalThis.swap_streams.push(getLive().streams())
     assert.equal(old.event('key', null, 'mod+k', 0), false)
     assert.equal(close(), false)
   }
@@ -112,7 +125,6 @@ test('a changed word in the build shows, and three broken builds leave a pressab
   const seam = node(); seam.className = 'off-line'; body.append(seam)
   setLive(first, root)
   const liveRoot = () => body.childNodes.find(n => n.tagName === 'DIV' && n !== seam)
-  // One word changed in the wasm's data, of the same length.
   const from = Buffer.from('Settled without you'), to = Buffer.from('Settled withouX you')
   const at = wasm.indexOf(from)
   assert.ok(at >= 0, 'the changed word is in the build')
@@ -121,19 +133,16 @@ test('a changed word in the build shows, and three broken builds leave a pressab
   assert.equal(seam.textContent, '')
   assert.notEqual(html(liveRoot()), before)
   const still = html(liveRoot())
-  // Bad bytes: cannot open.
   seam.textContent = ''
   await swap(new Uint8Array([0, 1, 2]))
   assert.ok(seam.textContent.includes('did not take'))
   assert.equal(html(liveRoot()), still)
-  // Refuses the old state.
   const refusing = Object.assign({}, getLive(), { saved: () => '0 {not json' })
   setLive(refusing, liveRoot())
   seam.textContent = ''
   await swap(wasm)
   assert.ok(seam.textContent.includes('did not take'))
   assert.equal(html(liveRoot()), still)
-  // A build that opens but traps at its first drawing: its page_change answers with invalid JSON.
   seam.textContent = ''
   await swap(trap_wasm())
   assert.ok(seam.textContent.includes('did not take'), `trap: ${seam.textContent}`)
@@ -146,6 +155,7 @@ test('a swap carries the caret, the marked words and every scroll place', async 
   const root = node(), body = document.body
   body.append(root)
   const first = await played(root), seam = node(); seam.className = 'off-line'; body.append(seam)
+  first.keep = all => localStorage.setItem('toron', JSON.stringify(all))
   setLive(first, root)
   const liveRoot = () => body.childNodes.find(n => n.tagName === 'DIV' && n !== seam)
   const chat = root.querySelectorAll('*').find(n => n.className?.includes('chat'))
@@ -154,13 +164,12 @@ test('a swap carries the caret, the marked words and every scroll place', async 
   const field = root.querySelectorAll('textarea, input')[0]
   assert.ok(field)
   field.value = 'half-written sentence'
-  const took = first.event('input', field, 'half-written sentence', 19)
+  first.event('input', field, 'half-written sentence', 19)
   first.draw()
   const typed = root.querySelectorAll('textarea, input')[0]
   assert.equal(typed?.value, 'half-written sentence')
   typed.selectionStart = 4; typed.selectionEnd = 8
   document.activeElement = typed
-  document.activeElement = field
   await swap(wasm)
   assert.equal(seam.textContent, '')
   const into = liveRoot()
@@ -181,10 +190,102 @@ test('restoring places also opens details that were open', () => {
   const newField = Object.assign(node(), { tagName: 'TEXTAREA', attrs: { 'aria-label': 'Say' } })
   old.append(oldField); into.append(newField)
   document.activeElement = oldField
-  give({ holds: [[oldDetails, 0, 0, true]], focus: { label: 'Say', start: 3, end: 7, dir: 'none' } }, into)
+  give({ holds: [[[0], 0, 0, true]], focus: { label: 'Say', start: 3, end: 7, dir: 'none' } }, into)
   assert.equal(newDetails.open, true)
   assert.equal(document.activeElement, newField)
   assert.deepEqual([newField.selectionStart, newField.selectionEnd], [3, 7])
+})
+
+test('only the short tail is played, and acts sent to toron are never sent twice', async () => {
+  setup(); stubs()
+  const root = node(), body = document.body
+  body.append(root)
+  const first = await played(root, (x, page) => realAsk(page, x)), seam = node(); seam.className = 'off-line'; body.append(seam)
+  setLive(first, root)
+  const liveRoot = () => body.childNodes.find(n => n.tagName === 'DIV' && n !== seam)
+  // Send a message and answer a question: both ask the fake daemon something.
+  const field = root.querySelectorAll('textarea, input').find(n => n.tagName === 'TEXTAREA')
+  assert.ok(field, 'composer has a textarea')
+  field.value = 'a message'
+  first.event('input', field, 'a message'); first.draw()
+  const send = root.querySelectorAll('*').find(n => n.attrs?.['aria-label'] === 'Send')
+  assert.ok(send, 'the composer has a Send button')
+  first.event('click', send); first.draw()
+  first.event('sends', null); first.draw()
+  const asks = [...globalThis.swap_sends]
+  assert.ok(asks.length >= 2, `expected acts, got ${asks.length}`)
+  // Open a dialog and type in it, with drawings in between; only this short tail may be replayed.
+  assert.equal(first.event('key', null, 'mod+k', 0), true)
+  first.draw()
+  const veilInput = root.querySelectorAll('input, textarea')[0]
+  assert.ok(veilInput, 'dialog has an input: ' + html(root).slice(0, 400))
+  veilInput.value = 'lim'
+  first.event('input', veilInput, 'lim')
+  first.draw()
+  const before = html(root)
+  await swap(wasm)
+  assert.equal(seam.textContent, '', `swap failed: ${seam.textContent}`)
+  assert.equal(html(liveRoot()), before)
+  assert.equal(liveRoot().querySelectorAll('input, textarea').find(n => n.value === 'lim')?.value, 'lim')
+  for (let i = 0; i < 10; i++) getLive().draw()
+  for (const once of asks.filter(u => u.includes('once='))) assert.equal(globalThis.swap_sends.filter(u => u === once).length, 1, `act sent twice: ${once}`)
+  assert.deepEqual(globalThis.swap_sends.slice(0, asks.length), asks)
+})
+
+
+test('two scrollable boxes of one class and label keep their own scroll places', () => {
+  setup()
+  const old = node(), into = node()
+  for (const tree of [old, into]) {
+    const a = Object.assign(node(), { className: 'scroll', attrs: { 'aria-label': 'List' } })
+    const b = Object.assign(node(), { className: 'scroll', attrs: { 'aria-label': 'List' } })
+    tree.append(a, b)
+  }
+  old.childNodes[0].scrollTop = 40; old.childNodes[1].scrollTop = 300
+  setLive(null, old)
+  give(places(), into)
+  assert.deepEqual(into.childNodes.map(n => n.scrollTop), [40, 300])
+})
+
+test('the polling loop swaps only the wasm when the wasm stamp changes, and reloads only on a js change', async () => {
+  setup(); stubs()
+  const root = node(), body = document.body
+  body.append(root)
+  const first = await played(root), seam = node(); seam.className = 'off-line'; body.append(seam)
+  setLive(first, root)
+  globalThis.swap_stamp = '1 1 1'; globalThis.swap_fetched = []
+  globalThis.fetch = async url => {
+    globalThis.swap_fetched.push(String(url))
+    if (url === 'app.webmanifest') return { json: async () => ({ dev_stamp: globalThis.swap_stamp }) }
+    if (url === 'app.wasm') return { ok: true, arrayBuffer: async () => wasm }
+    if (url === 'app.css' || url === 'app.js') return { text: async () => 'body{}' }
+    return { ok: true, status: 200, text: async () => '' }
+  }
+  watch()
+  await globalThis.swap_interval()
+  assert.deepEqual(globalThis.swap_fetched, ['app.webmanifest'])
+  const before = html(root)
+  globalThis.swap_stamp = '2 1 1'; globalThis.swap_fetched = []
+  await globalThis.swap_interval()
+  assert.deepEqual(globalThis.swap_fetched, ['app.webmanifest', 'app.wasm'])
+  assert.equal(seam.textContent, '')
+  assert.notEqual(body.childNodes.find(n => n.tagName === 'DIV' && n !== seam), root)
+  assert.equal(globalThis.swap_reloads, 0)
+  assert.equal(globalThis.swap_link.attrs.href, undefined)
+  const live = body.childNodes.find(n => n.tagName === 'DIV' && n !== seam), after = html(live)
+  globalThis.swap_stamp = '2 1 2'; globalThis.swap_fetched = []
+  await globalThis.swap_interval()
+  assert.deepEqual(globalThis.swap_fetched, ['app.webmanifest'])
+  assert.equal(globalThis.swap_link.attrs.href, 'app.css?2')
+  assert.equal(body.childNodes.find(n => n.tagName === 'DIV' && n !== seam), live)
+  assert.equal(html(live), after)
+  assert.equal(globalThis.swap_reloads, 0)
+  globalThis.swap_stamp = '2 2 2'; globalThis.swap_fetched = []
+  await globalThis.swap_interval()
+  assert.deepEqual(globalThis.swap_fetched, ['app.webmanifest'])
+  assert.equal(globalThis.swap_reloads, 1)
+  assert.equal(body.childNodes.find(n => n.tagName === 'DIV' && n !== seam), live)
+  assert.equal(html(live), after)
 })
 
 // The smallest wasm that opens and answers `recall`, but gives broken changes when drawn.
@@ -192,9 +293,7 @@ function trap_wasm() {
   const uleb = n => { const b = [n & 127]; n >>= 7; while (n) { b.push(128 | (n & 127)); n >>= 7 } return b }
   const sec = (id, body) => [id, ...uleb(body.length), ...body]
   const names = ['blood_alloc', 'blood_free', 'page_open', 'page_close', 'page_change', 'page_read', 'page_take', 'page_keep', 'page_streams', 'page_needs', 'page_over', 'page_recall', 'page_sight', 'page_clock', 'page_zone', 'page_feed', 'page_kept', 'page_made', 'page_from', 'page_event']
-  const kind = n => n === 'page_open' || n === 'page_recall' ? [0x41, 1, 0x0b]
-    : n === 'page_change' ? [0x41, 1, 0x0b]
-    : n === 'page_read' ? [0x20, 1, 0x41, 0x7d, 0x3a, 0x00, 0x00, 0x41, 0, 0x0b] : [0x41, 0, 0x0b]
+  const kind = n => n === 'page_read' ? [0x20, 1, 0x41, 0x7d, 0x3a, 0x00, 0x00, 0x41, 0, 0x0b] : [0x41, 1, 0x0b]
   const body = names.map(n => [...uleb(0), ...kind(n)])
   const exports = [['memory', 2, 0], ...names.map((n, i) => [n, 0, i])]
   return new Uint8Array([
