@@ -402,3 +402,22 @@ test "a project set to only the checks keeps its agents from running commands" {
     let said = w.look(["$ echo yes > second.txt"])?
     assert said.contains("stdout:") && (std.sys.Fs.read_text("$house/bench0/second.txt") ?? "") == "yes\n"
 } }
+
+test "a reader's verdict lands on the owed item it names, and not on another path's same method" {
+    assert owes_reader("a/b.blood#change", "a/b.blood#change")
+    assert owes_reader("a/b.blood#change", "change")
+    assert owes_reader("a/b.blood#change", "a/b.blood::change")
+    assert owes_reader("a/b.blood#change", "b.blood::change")
+    assert !owes_reader("a/b.blood#change", "c/b.blood#change")
+    assert !owes_reader("a/b.blood#change", "look")
+    // Two owed items with the same method name in different paths keep their own verdicts.
+    let keys = ["a/one.blood#change", "b/one.blood#change", "c/two.blood#look"]
+    let verdicts = ["b/one.blood::change", "look"]
+    let out: Vec<str> = []
+    for key in keys {
+        let hit = ""
+        for v in verdicts { if owes_reader(key.clone(), v.clone()) && hit == "" { hit = v.clone() } }
+        out.push(hit)
+    }
+    assert out == ["", "b/one.blood::change", "look"]
+}

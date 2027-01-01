@@ -8,7 +8,7 @@
 namespace beside
 
 /// Each part, and what it is.
-priv const PIECES: [(str, str); 20] = [
+priv const PIECES: [(str, str); 21] = [
     ("written", "how much of an answer shows while it is still being written")
     ("words", "every place of some words inside a thread")
     ("messages", "how well a message has what you look for")
@@ -29,7 +29,11 @@ priv const PIECES: [(str, str); 20] = [
     ("opens", "the link that opens a file on another machine in your editor")
     ("prices", "what a call costs by a public list of prices, or by your own")
     ("found", "what you look for inside a change")
+    ("spoken", "what a formula says in words")
 ]
+/// Parts whose made-up cases look like real secrets to GitHub's guard, so no kept file is written for them.
+/// They stay with t3code where t3code lies (`beside`), and here as made-up cases when the test runs (SHAPES).
+priv const UNKEPT: [str; 1] = ["keys"]
 
 struct Dice { r: std.rand.Rng }
 fn Dice.to(mut d: Dice, n: u64) -> u64 { d.r.below(n) }
@@ -78,7 +82,22 @@ fn Dice.moment(mut d: Dice, z: flow.Zone) -> i64 {
     any + d.to(48 * 60).to_i64() * flow.MINUTE - 12 * flow.HOUR
 }
 
+/// The 82 formulas whose words toron holds against t3code's engine.
+priv const SPOKEN_TEX: [str; 82] = ["12", "3.14", "x^2 + y^2", "\\frac{a}{b}", "\\frac{a+b}{c}", "\\frac{1}{2}", "\\frac{3}{4}", "\\frac{\\frac{a}{b}}{c}", "x^{10}", "x^{-1}", "x^{n+1}", "x^T", "x^*", "f'", "f''(x)", "f(x, y)", "n!", "|x|", "|x - y|", "\\|x\\|", "90^\\circ", "f \\circ g", "\\binom{n}{k}", "\\lim_{x \\to 0} f(x)", "\\log_2 x", "\\sin x", "\\sin^2 x", "\\int_0^1 x \\, dx", "\\int f(x) dx", "\\sum_{i=1}^{n} i", "\\sum_i x_i", "\\prod_{i=1}^{n} x_i", "\\sqrt{x}", "\\sqrt{x+1}", "\\sqrt[3]{x}", "\\sqrt[n]{x}", "x_1", "x_1^2", "x_{i,j}", "-5", "a - b", "a \\cdot b", "a \\times b", "a / b", "a \\leq b", "a \\neq b", "a \\approx b", "\\pm 1", "\\alpha + \\beta", "\\Delta x", "\\mathbb{R}", "\\mathbb{P}", "x \\in \\mathbb{R}", "\\{1, 2, 3\\}", "A \\cup B", "A \\subseteq B", "\\bar{x}", "\\hat{x}", "\\vec{v}", "\\dot{x}", "\\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\end{pmatrix}", "\\begin{cases} 1 & x > 0 \\\\ 0 & x \\leq 0 \\end{cases}", "P(A \\mid B)", "O(n \\log n)", "e^{i\\pi} + 1 = 0", "E = mc^2", "\\text{if } x", "\\left( \\frac{a}{b} \\right)", "(a + b)^2", "\\hbar", "\\infty", "\\partial f", "\\frac{\\partial f}{\\partial x}", "\\nabla f", "a \\Rightarrow b", "\\forall x \\exists y", "\\lfloor x \\rfloor", "\\lceil x \\rceil", "\\ldots", "50\\%", "\\$$5", "a:b"]
+
 /// Something to try piece `what` on.
+/// A formula from the held list, with one of its pieces changed into another piece.
+priv const SPOKEN_SWAPS: [(str, str); 12] = [("x", "y"), ("y", "a"), ("a", "b"), ("b", "x"), ("n", "k"), ("1", "2"), ("2", "3"), ("f", "g"), ("+", "-"), ("≤", "≥"), ("a", "n"), ("x", "n")]
+
+fn Dice.tex(mut d: Dice) -> str {
+    let tex = d.of(SPOKEN_TEX).clone()
+    if d.one(2) {
+        let swap = SPOKEN_SWAPS[d.to(SPOKEN_SWAPS.len())]
+        let (from, to) = (swap.0, swap.1)
+        tex.replace(from, to)
+    } else { tex }
+}
+
 fn Dice.case(mut d: Dice, what: str, zones: Vec<(str, flow.Zone)>) -> Vec<str> {
     let (place, zone) = zones[d.to(zones.len())]
     let now = d.moment(zone)
@@ -182,14 +201,18 @@ fn Dice.case(mut d: Dice, what: str, zones: Vec<(str, flow.Zone)>) -> Vec<str> {
         }
         "titled" => [d.some(["title=", "Title=", "filename=", "file=", "\"", "\"", "'", " ", " ", "a.ts", "src/", "b b.rs", ".env", ".github/x.yml", "./", "../", "~/", "/", "[id]", "[[...a]]", "(app)", "+1.5", "$$9.99", "1.0", ".NET", "Dockerfile", "é.md", "-", "@", "x", ".", "{1,3}", "\u{4e2d}.txt"], 7)]
         "found" => {
-            let atoms = ["a", "b", "c", "à", "ß", "İ", "漢", "🙂", "1", ".", ".*", ".+", "[ab]", "[a-c]", "[^a]", "\\d", "\\w", "\\W", "\\s", "\\S", "\\b", "\\B", "(a|b)", "a?", "b*", "a{1,2}", "a{13}", "a{0,40}", "a+?", "b*?", "^", "$"]
+            // Only one text in ten has a letter that is two UTF-16 halves or grows when folded.
             let letters = ["a", "b", "c", "à", "ß", "İ", "漢", "🙂", "1", "2", " ", "\n"]
+            let atoms = ["a", "b", "c", "à", "ß", "İ", "漢", "🙂", "1", ".", ".*", ".+", "[ab]", "[a-c]", "[^a]", "\\d", "\\w", "\\W", "\\s", "\\S", "\\b", "\\B", "(a|b)", "a?", "b*", "a{1,2}", "a{13}", "a{0,40}", "a+?", "b*?", "^", "$"]
+            let plain = ["a", "b", "c", "1", ".", "*", "[", "(", "$", "à", "ß", "漢"]
             let pat = ""
-            for _ in 0..1 + d.to(3) { pat.push(d.of(atoms)) }
+            let plain_case = d.one(2)
+            for _ in 0..1 + d.to(3) { pat.push(if plain_case { d.of(plain) } else { d.of(atoms) }) }
             let text = ""
             for _ in 0..d.to(300) { text.push(d.of(letters)) }
             [text, pat, if d.one(2) { "yes" } else { "no" }, if d.one(2) { "yes" } else { "no" }, "yes"]
         }
+        "spoken" => [d.tex()]
         "way" => [d.some(["שלום", "مرحبا", "hello", "React", "a", "1", "12.5", " ", " ", " ", ". ", "! ", "؟ ", "\n", "\n\n", "-", "–", "/", "e.g. ", "i.e. ", "(", ")", "، ", "ab", "\u{200B}", "\u{4e2d}", "é"], 14)]
         "copied" => [d.block(2) for _ in 0..1 + d.to(3)]
         "tables" => { let n = 1 + d.to(3); let row = { let s = ""; s }; let out = row; for k in 0..1 + d.to(3) { let tag = if k == 0 { "th" } else { "td" }; out.push("<tr>"); for _ in 0..n { out.push("<$tag${if k == 0 { d.of(["", "", " align=\"right\"", " align=\"center\"", " align=\"left\""]) } else { "" }}>${d.words(1, true)}</$tag>") }; out.push("</tr>") }; [d.of(["markdown", "csv", "chat"]), "<table>$out</table>"] }
@@ -295,6 +318,12 @@ fn ours(what: str, c: Vec<str>, f: app.Finder, tests: flow.Tests, zones: Vec<(st
             "${if k.none { "none" } else { fine(k.sum) }} $parts ${if k.saved is .Some(x) { fine(x) } else { "-" }}"
         }
         "tests" => if tests.has(c[0]) { "test" } else { "" }
+        "spoken" => {
+            let m = app.formula(c[0], false) ?? return ""
+            let at = std.text.find(m, "aria-label=\"") ?? return ""
+            let end = std.text.find(m[at + 12..], "\"") ?? return ""
+            m[at + 12..at + 12 + end].clone()
+        }
         "way" => app.direction(c[0])
         "copied" => app.written_as(std.text.join(c, "\n"))
         "tables" => app.table_of(c[1], c[0])
@@ -347,6 +376,10 @@ struct Broken { why: str }
 /// `c` with one letter less, in every way there is. Only words get smaller this way.
 fn smaller(what: str, c: Vec<str>) -> Vec<Vec<str>> {
     let out: Vec<Vec<str>> = []
+    if what == "spoken" {
+        for (from, to) in SPOKEN_SWAPS { out.push([c[0].clone().replace(from, to)]) }
+        return out
+    }
     if !["words", "messages", "keys", "lists", "linked", "history", "titled", "way", "copied", "tables", "tests", "found"].any({ x => x == what }) { return out }
     if what == "copied" && c.len() > 1 { for i in 0..c.len() { out.push([c[k].clone() for k in 0..c.len() if k != i]) } }
     // Of HTML an element goes with all that is in it, or without that.
@@ -373,7 +406,7 @@ fn smaller(what: str, c: Vec<str>) -> Vec<Vec<str>> {
     }
     for i in 0..c.len() {
         // Only the text of a list: where the cursor is stays.
-        if what == "lists" && i != 1 { continue }
+        if what == "lists" && i != 1 || what == "found" && i >= 2 { continue }
         if what == "tables" && i == 0 { continue }
         let at: u64 = 0
         let tagged = false
@@ -399,15 +432,35 @@ fn has_wide(s: str) -> bool { for ch in s.chars() { let n: u32 = ch; if n > 0xFF
 fn in_code(s: str, at: u64) -> bool { let i = at; while i > 0 && s.byte(i) != '&' { if s.byte(i) == ';' && i != at || !std.text.is_ascii_alpha(s.byte(i)) && s.byte(i) != ';' { return false }; i -= 1 }; s.byte(i) == '&' }
 
 /// A time that the clocks leave out that day: t3code takes the one after, and toron the next day that has it.
+/// Where t3code's words are plainly worse for a listener, and what toron says instead.
+priv const BETTER: [(str, str, str); 8] = [
+    ("^\\circ", "degrees", "raised to the composed with power")
+    ("^*", "star", "raised to the asterisk power")
+    ("\\Delta", "capital delta", "normal triangle")
+    ("\\bar", "bar", "ˉ")
+    ("\\infty", "infinity", "normal infinity")
+    ("\\binom", "choose", "column matrix")
+    ("\\|", "the norm of", "the metric of")
+    ("\\lfloor", "the floor of", "")
+]
+
 fn on_purpose(what: str, c: Vec<str>, ours: str, theirs: str, zones: Vec<(str, flow.Zone)>) -> bool {
+    if what == "spoken" {
+        // What toron does not draw is not spoken at all; KaTeX's words for it are not a speech difference.
+        if ours == "" && theirs == "" { return true }
+        for (trigger, better, worse) in BETTER {
+            if c[0].contains(trigger) && ours.contains(better) && (worse == "" || theirs.contains(worse)) { return true }
+        }
+        if c[0].contains("\\lceil") && ours.contains("the ceiling of") { return true }
+        return false
+    }
     // Words or an accent that a theme says nothing of, or that nobody could see there: t3code makes them up, and toron keeps its own.
     if what == "themes" { let (a, b) = (ours.split(" "), theirs.split(" ")); return a.len() == 11 && b.len() == 11 && ![i for i in 0..11u64].any({ i => a[i] != b[i] && !((i == 3 || i == 4) && ["-", "#ffffff", "#000000"].any({ x => x == a[i] })) }) }
-    // What ours cannot read is said as such, and t3code without `u` reads 🙂 as two UTF-16 halves
-    // where ours keeps the whole letter.
+    // A difference is on purpose only where t3code's code-point reading agrees with ours.
     if what == "found" {
-        if ours == "refused" && theirs == "" { return true }
-        if ours != theirs && has_wide(c[0]) { return true }
-        return false
+        let (mine, want) = (ours.split("|")[0].clone(), theirs.split("|")[0].clone())
+        let code_points = theirs.split("|")[1].clone()
+        return mine != want && mine == code_points
     }
     if what != "due" || c[3] != "" { return false }
     for z in zones { if z.0 == c[0] { return !z.1.shows(std.text.parse_i64(ours) ?? 0).ends_with(c[4]) } }
@@ -423,7 +476,7 @@ fn hold(root: str, what: str, count: u64, seed: u64) -> bool needs { std.sys.Hos
     let said = theirs(root, what, cases)?
     let wrong: Vec<u64> = []
     let meant: u64 = 0
-    for i in 0..cases.len() { let mine = ours(what, cases[i], f, tests, zones); if mine != said[i] { if on_purpose(what, cases[i], mine, said[i], zones) { meant += 1 } else { wrong.push(i) } } }
+    for i in 0..cases.len() { let mine = ours(what, cases[i], f, tests, zones); let theirs = if what == "found" { said[i].split("|")[0].clone() } else { said[i].clone() }; if mine != theirs { if on_purpose(what, cases[i], mine, said[i], zones) { meant += 1 } else { wrong.push(i) } } }
     say("$what: $count tried, ${wrong.len()} differ${if meant > 0 { ", $meant more on purpose" } else { "" }}")
     for i in wrong[..std.num.min(wrong.len(), 3)] {
         let small = cases[i].clone()
@@ -433,7 +486,7 @@ fn hold(root: str, what: str, count: u64, seed: u64) -> bool needs { std.sys.Hos
             if next.is_empty() { break }
             let all = theirs(root, what, next)?
             let found = false
-            for k in 0..next.len() { if ours(what, next[k], f, tests, zones) != all[k] { small = next[k].clone(); theirs_now = all[k].clone(); found = true; break } }
+            for k in 0..next.len() { let got = ours(what, next[k], f, tests, zones); let want = if what == "found" { all[k].split("|")[0].clone() } else { all[k].clone() }; if got != want { small = next[k].clone(); theirs_now = all[k].clone(); found = true; break } }
             if !found { break }
         }
         say("  ${std.json.encode(small)}\n    t3code $theirs_now\n    toron  ${ours(what, small, f, tests, zones)}")
@@ -446,7 +499,11 @@ fn say(s: str) needs { std.sys.Stdio } { let _ = try std.sys.Stdio.write_out(std
 pub fn main() -> u8 needs { std.sys.Host } {
     let a: Vec<str> = []
     for x in std.os.args() { a.push(x.clone()) }
-    if a.is_empty() { say("beside T3CODE [PIECE] [CASES] [SEED]     from the folder of the repository, with t3code and its packages in the folder T3CODE"); say("beside T3CODE follow [FROM [TO]] [--answered]     names every change in t3code's core or an unjudged folder, and its answer"); for (name, about) in PIECES { say("  $name: $about") }; return 1 }
+    if a.is_empty() { say("beside T3CODE [PIECE] [CASES] [SEED]     from the folder of the repository, with t3code and its packages in the folder T3CODE"); say("beside T3CODE keep [CASES] [PIECE] [EXTRA]     write the cases t3code answered into beside/kept, held by CI without t3code"); say("beside T3CODE follow [FROM [TO]] [--answered]     names every change in t3code's core or an unjudged folder, and its answer"); for (name, about) in PIECES { say("  $name: $about") }; return 1 }
+    if a.len() > 1 && a[1] == "keep" {
+        let kept = keep(a[0], if a.len() > 2 { std.text.parse_u64(a[2]) ?? 20_000 } else { 20_000 }, if a.len() > 3 { a[3].clone() } else { "" }, if a.len() > 4 { a[4].clone() } else { "" }) catch { Broken { why } => { say("keep: $why"); 1 } }
+        return kept
+    }
     if a.len() > 1 && a[1] == "follow" {
         let show_answered = a.any({ x => x == "--answered" })
         let args = a.filter({ x => x != "--answered" })

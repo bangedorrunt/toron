@@ -1,6 +1,7 @@
+import { createRequire } from 'node:module'
 // t3code's own code, asked piece by piece: node beside.mjs T3CODE PIECE, a JSON list of strings on each line of the
 // input, and its answer on each line of the output. Everything else is in Blood, beside.blood.
-import { readFileSync, readdirSync } from 'node:fs'
+import { readFileSync, readdirSync, realpathSync } from 'node:fs'
 import { registerHooks } from 'node:module'
 import { pathToFileURL } from 'node:url'
 // Its translations need a running app; here every sentence stays as it is written.
@@ -55,20 +56,44 @@ const pieces = {
   async found() {
     const pkg = readdirSync(`${root}/node_modules/.pnpm`).find(n => n.startsWith('@pierre+diffs@'))
     const { searchDocument } = await of(`node_modules/.pnpm/${pkg}/node_modules/@pierre/diffs/dist/search/index.js`)
+    const doc = (text, lines, starts) => ({
+      lineCount: lines.length,
+      getLineText: i => lines[i],
+      getLineStartOffset: i => starts[i],
+      textLength: text.length,
+      charAt: o => (o < 0 || o >= text.length ? '' : text[o]),
+    })
+    const spans = (text, ranges) => ranges.map(([a, b]) => {
+      const from = Buffer.byteLength(text.slice(0, a), 'utf8')
+      return `${from}+${Buffer.byteLength(text.slice(0, b), 'utf8') - from}`
+    }).join(' ')
     return (text, pat, exact, word, pattern) => {
+      const flags = (exact === 'yes' ? '' : 'i') + (pattern === 'yes' ? 'm' : '')
+      try { if (pattern === 'yes') new RegExp(pat, flags) } catch { return 'refused|refused' }
+      const opts = { text: pat, regex: pattern === 'yes', wholeWord: word === 'yes', caseSensitive: exact === 'yes' }
+      const fold = s => [...s].map(c => { const n = c.codePointAt(0); return n > 0xffff ? '\uE000' : n === 0x130 ? '\uE001' : c }).join('')
+      const patOpts = { ...opts, text: fold(pat) }
       const lines = text.split('\n'), starts = []
       let at = 0
       for (const l of lines) { starts.push(at); at += l.length + 1 }
-      const doc = {
-        lineCount: lines.length,
-        getLineText: i => lines[i],
-        getLineStartOffset: i => starts[i],
-        textLength: text.length,
-        charAt: o => (o < 0 || o >= text.length ? '' : text[o]),
+      const plain = spans(text, searchDocument(doc(text, lines, starts), opts))
+      // The same search over code points: one cell per 🙂 and per İ, so no half letters or fold growth.
+      let small = '', map = [], orig = 0
+      for (const ch of text) {
+        const c = ch.codePointAt(0)
+        const one = c > 0xffff ? '\uE000' : c === 0x130 ? '\uE001' : ch
+        for (let k = 0; k < one.length; k++) map.push(orig)
+        small += one
+        orig += Buffer.byteLength(ch, 'utf8')
       }
-      return searchDocument(doc, { text: pat, regex: pattern === 'yes', wholeWord: word === 'yes', caseSensitive: exact === 'yes' })
-        .map(([a, b]) => `${Buffer.byteLength(text.slice(0, a), 'utf8')}+${Buffer.byteLength(text.slice(0, b), 'utf8') - Buffer.byteLength(text.slice(0, a), 'utf8')}`)
+      map.push(orig)
+      const ls = small.split('\n'), st = []
+      at = 0
+      for (const l of ls) { st.push(at); at += l.length + 1 }
+      const u = searchDocument(doc(small, ls, st), patOpts)
+        .map(([a, b]) => { const from = map[a] ?? 0; const to = map[Math.min(b, map.length - 1)] ?? from; return `${from}+${to - from}` })
         .join(' ')
+      return `${plain}|${u}`
     }
   },
   // Each part as it comes, with time enough in between that nothing is held back for coming too soon.
@@ -79,6 +104,17 @@ const pieces = {
       let text = '', shown = '', at = 0
       return parts.map(p => { text += p; const x = some.filter({ type: 'message.updated', message: { id: 'm', role: 'assistant', text, streaming: true } }, at += 1000); if (x) shown = x.message.text; return shown }).join('|')
     }
+  },
+  async spoken() {
+    const dir = readdirSync(`${root}/node_modules/.pnpm`).find(n => n.startsWith('speech-rule-engine@'))
+    const real = realpathSync(`${root}/node_modules/.pnpm/${dir}/node_modules/speech-rule-engine`)
+    globalThis.require = createRequire(real + '/package.json')
+    const { Engine } = await import(pathToFileURL(`${real}/mjs/common/engine.js`).href)
+    Engine.getInstance().setCustomLoader(async n => readFileSync(`${real}/lib/mathmaps/${n}.json`, 'utf8'))
+    const sre = await import(pathToFileURL(`${real}/mjs/common/system.js`).href)
+    await sre.setupEngine({ locale: 'en', domain: 'clearspeak', modality: 'speech' }); await sre.engineReady()
+    const katex = createRequire(`${root}/apps/web/package.json`)('katex')
+    return tex => { try { return sre.toSpeech(katex.renderToString(tex, { output: 'mathml', throwOnError: true }).match(/<math[\s\S]*<\/math>/)[0].replace(/<annotation[\s\S]*?<\/annotation>/, '')) } catch (e) { return "" } }
   },
   async way() { const { textDirection: f } = await of('packages/shared/src/textDirection.ts'); return text => f(text) ?? '' },
   async copied() { const { serializeRenderedMarkdownFragment: f } = await page(); return (...parts) => { const box = document.createElement('div'); box.innerHTML = parts.join('\n'); return f(box) } },

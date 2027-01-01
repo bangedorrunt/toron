@@ -346,3 +346,47 @@ test "the app's own page shows what is left of a harness in the panel and above 
     b.press("document.querySelector('.card')")?
     b.waits("document.querySelector('.det')?.innerText.includes('Claude Code') && document.querySelector('.det')?.innerText.includes('Session: 46% left') && document.querySelector('.compose-banner')?.innerText.includes('Weekly: 9% left')")?
 } }
+
+test "a drawn picture waiting in the box takes its own place on Enter, keeping the other" { provide { std.sys.Host } {
+    let s = scene()?
+    defer s.end()
+    let b = s.b
+    let paste = "const make = color => new Promise(resolve => { const c = Object.assign(document.createElement('canvas'), { width: 200, height: 100 }), x = c.getContext('2d'); x.fillStyle = color; x.fillRect(0, 0, 200, 100); c.toBlob(p => resolve(new File([p], color === '#008080' ? 'first.png' : 'second.png', { type: 'image/png' })), 'image/png') }); Promise.all([make('#008080'), make('#0000ff')]).then(files => { const d = new DataTransfer(); for (const f of files) d.items.add(f); const t = document.querySelector('.comp textarea'); t.focus(); t.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: d })) })"
+    let _ = b.js(paste)?
+    b.waits("document.querySelectorAll('.comp .clip-pic').length === 2")?
+    let before = b.js("return document.querySelectorAll('.comp .clip-pic img')[1].getAttribute('src')")?
+    b.press("[...document.querySelectorAll('.comp .clip-pic')][1]")?
+    b.press("document.querySelector('.big [title=\"Draw\"]')")?
+    b.waits("document.querySelector('.big .paint')")?
+    b.press("document.querySelector('.big .painting [title=\"Red\"]')")?
+    let rect = b.js("const r = document.querySelector('.big .paint').getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)].join()")?.split(",")
+    let (left, top, wide, high) = (std.text.parse_i64(rect[0]) ?? 0, std.text.parse_i64(rect[1]) ?? 0, std.text.parse_i64(rect[2]) ?? 0, std.text.parse_i64(rect[3]) ?? 0)
+    let x0 = left + (wide.to_f64() * 0.3).round().to_i64()
+    let y0 = top + (high.to_f64() * 0.3).round().to_i64()
+    let x1 = left + (wide.to_f64() * 0.7).round().to_i64()
+    let y1 = top + (high.to_f64() * 0.7).round().to_i64()
+    let _ = b.acts(["{\"type\":\"pointerMove\",\"duration\":0,\"x\":$x0,\"y\":$y0}", "{\"type\":\"pointerDown\",\"duration\":0,\"button\":0}", "{\"type\":\"pointerMove\",\"duration\":25,\"x\":$x1,\"y\":$y1}", "{\"type\":\"pause\",\"duration\":50}", "{\"type\":\"pointerUp\",\"duration\":0,\"button\":0}"])?
+    b.types("\u{E007}")?
+    b.waits("!document.querySelector('.big') && document.querySelectorAll('.comp .clip-pic').length === 2")?
+    b.waits("document.querySelectorAll('.comp .clip-pic img')[1].getAttribute('src') !== ${std.json.encode(before)}")?
+    let check = "return await Promise.all([...document.querySelectorAll('.comp .clip-pic img')].map(async img => { await new Promise(g => { if (img.complete && img.naturalWidth) g(); else { img.onload = g; img.onerror = g } }); const c = Object.assign(document.createElement('canvas'), { width: img.naturalWidth, height: img.naturalHeight }), x = c.getContext('2d'); x.drawImage(img, 0, 0); const at = (fx, fy) => [...x.getImageData(Math.round(img.naturalWidth * fx), Math.round(img.naturalHeight * fy), 1, 1).data].slice(0, 3).join(); return [at(0.1, 0.1), at(0.5, 0.5)].join('|') })).then(all => all.join(','))"
+    let pixels = b.js(check)?
+    assert if pixels == "0,128,128|0,128,128,0,0,255|239,68,68" { "ok" } else { "waiting $pixels" } == "ok"
+} }
+
+test "a row layout is still there after a reload" { provide { std.sys.Host } {
+    let s = scene()?
+    defer s.end()
+    s.b.press(seen.named("Settings"))?
+    s.b.waits("document.querySelector('.row-edit')")?
+    let focus = s.b.js("const n = [...document.querySelectorAll('[data-row-lane=top] [data-row-chip]')].find(e => e.innerText.includes('Project')); if (n) { n.focus(); return 'yes' }; return 'no'")?
+    assert focus == "yes"
+    let _ = s.b.calm("document.querySelector('.row-edit')")?
+    s.b.types(" \u{E015} ")?
+    s.b.waits("[...document.querySelectorAll('[data-row-lane=middle] [data-row-chip]')].some(e => e.innerText.includes('Project'))")?
+    let _ = s.b.js("location.reload()")?
+    s.b.waits("document.querySelector('.side .card .top-of')")?
+    s.b.press(seen.named("Settings"))?
+    s.b.waits("document.querySelector('.row-edit')")?
+    assert s.b.measured("return [...document.querySelectorAll('[data-row-lane=middle] [data-row-chip]')].some(e => e.innerText.includes('Project')) ? 'yes' : 'no'")? == "yes"
+} }

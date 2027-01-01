@@ -274,6 +274,9 @@ pub enum In {
     /// up for itself when you said it at its pane; or an agent of another project asks it.
     /// Work without words under a question about work is that work with another check: the one it had was wrong. And a
     /// note of yours to nobody under what you said, while that waits its turn, is said in its place.
+    /// A note of yours to nobody and without words under what you said while that waits its turn moves
+    /// its words right after the waiting one that `after` names, or before all that wait when `after` is empty.
+    /// It changes the order words are said in, and nothing else; files, pictures and the hold for a plan go with the words.
     Ask { by: u64, epoch: u64, parent: Option<u64>, to: Option<u64>, kind: Kind, text: str, after: Vec<u64>, plan: bool = false }
     /// You have seen the plan, and it may start.
     Go { ask: u64 }
@@ -961,6 +964,67 @@ priv fn World.ungate(mut w: World) {
     w.gating = []
 }
 
+/// Whether `a` still waits in the thread that owes `to`.
+fn World.waits_for(w: World, a: u64, to: Option<u64>) -> bool {
+    w.asks[a].parent is .None && w.asks[a].kind is .Reply { .. } && w.asks[a].from is .None && w.asks[a].to == to && w.asks[a].after.len() == 1 && w.asks[a].after[0] < w.asks.len() && w.open(a) && !w.may_start(a)
+}
+
+/// The asks of this thread that wait, in the order they are said.
+fn World.waits_with(w: World, p: u64) -> Vec<u64> {
+    let to = w.asks[p].to
+    let first = p
+    while w.waits_for(w.asks[first].after[0], to) { first = w.asks[first].after[0] }
+    let line = [first]
+    loop {
+        let next: Option<u64> = .None
+        for a in 0..w.asks.len() {
+            if a != line[line.len() - 1] && w.waits_for(a, to) && w.asks[a].after[0] == line[line.len() - 1] { next = .Some(a); break }
+        }
+        let .Some(n) = next else { break }
+        line.push(n)
+    }
+    line
+}
+
+/// Moves the words of one of your waiting asks right after another waiting ask (`after`), or before
+/// all that wait (`after` empty), by writing the words back along the waiting chain of that thread.
+priv fn World.moved_after(mut w: World, p: u64, after: Vec<u64>) -> Option<No> {
+    if p >= w.asks.len() { return .Some(.Unknown) }
+    let one = w.asks[p].clone()
+    if !w.open(p) || one.parent is .Some(_) || !(one.kind is .Reply { .. }) || one.from is .Some(_) || one.after.len() != 1 || w.may_start(p) || w.asker(p) != .Some(YOU) { return .Some(.NotNow) }
+    if after.len() > 1 { return .Some(.BadOrder) }
+    if after.len() == 1 && after[0] == p { return .Some(.BadOrder) }
+    if after.len() == 1 && after[0] >= w.asks.len() { return .Some(.Unknown) }
+    let line = w.waits_with(p)
+    let rest: Vec<u64> = []
+    let words: Vec<str> = []
+    let holds: Vec<bool> = []
+    for a in line {
+        if a != p { rest.push(a); words.push(w.asks[a].text.clone()); holds.push(w.asks[a].held) }
+    }
+    let at = if after.is_empty() {
+        0u64
+    } else {
+        let place: Option<u64> = .None
+        for i in 0..rest.len() { if rest[i] == after[0] { place = .Some(i + 1) } }
+        let .Some(n) = place else { return .Some(.NotNow) }
+        n
+    }
+    let said: Vec<str> = []
+    let plan: Vec<bool> = []
+    for i in 0..words.len() {
+        if i == at { said.push(one.text.clone()); plan.push(one.held) }
+        said.push(words[i].clone())
+        plan.push(holds[i])
+    }
+    if at >= words.len() { said.push(one.text.clone()); plan.push(one.held) }
+    for i in 0..line.len() {
+        w.asks[line[i]].text = said[i].clone()
+        w.asks[line[i]].held = plan[i]
+    }
+    .None
+}
+
 /// Changes the world by one thing that happened, or refuses it and changes nothing.
 /// Changes the world by one thing that happened, or refuses it and changes nothing.
 pub fn World.step(mut w: World, x: In) -> Option<No> {
@@ -1155,8 +1219,9 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
                 if w.asks[p].kind is .Note | .Review { .. } | .Trial || w.in_flight(p) { return .Some(.NotNow) }
                 if kind is .Work { check, .. } && text == "" { return w.checked_by(p, by, check) }
                 if kind is .Note && by == YOU && to is .None {
+                    if text == "" { return w.moved_after(p, after) }
                     // Nobody was handed it yet.
-                    if text == "" || w.asker(p) != .Some(YOU) || !(w.asks[p].kind is .Reply { .. }) || w.may_start(p) { return .Some(.NotNow) }
+                    if w.asker(p) != .Some(YOU) || !(w.asks[p].kind is .Reply { .. }) || w.may_start(p) { return .Some(.NotNow) }
                     w.asks[p].text = text.clone()
                     return .None
                 }

@@ -37,3 +37,42 @@ test "what does not come up is given up on, and tried again later" {
         assert watched(1000, 1000, 320) == "start;no;start;no;"
     }
 }
+
+test "every file of the page is served, so no new script is left out" { provide { std.sys.Host } {
+    let missed: Vec<str> = []
+    for e in std.sys.Fs.list("web") ?? [] {
+        let name = e.name.clone()
+        if name != "try.js" && (name.ends_with(".js") || name.ends_with(".css") || name.ends_with(".wasm") || name == "index.html" || name == "app.webmanifest" || name == "icon.svg" || name == "icon.png") {
+            if file("web", name).status != 200 { missed.push(name) }
+        }
+    }
+    assert missed == []
+} }
+/// Two writers adding and taking lines of one mark must agree with a plain set:
+/// one writer never drops what the other added, and nothing stands twice.
+test "two writers keep every line they did not take out" {
+    verify.property(name: "mark list", trials: 500) { mut t =>
+        let set: Vec<str> = []
+        let was = ""
+        for _ in 0..1 + t.pick(12) {
+            let one = ["opus", "sonnet", "haiku", "big"][t.pick(4)]
+            let add = t.pick(2) == 0
+            was = mark_list(was, one.clone(), add)
+            set.retain({ x => x != one })
+            if add { set.push(one.clone()) }
+            let want = if set.is_empty() { "" } else { "=${std.text.join(set, "\n")}" }
+            if was != want { return false }
+        }
+        true
+    }
+}
+
+test "a phone is rung with short words that hold no reason, project or thread name" {
+    let h = Hub { home: "", me: "", key: "", name: "", port: 0, shelf: Shelf {}, projects: [], machines: [] }
+    h.need = "Something needs you."
+    h.rung_at = 10_000
+    h.done = "That is settled by now."
+    h.done_on = 1000
+    assert Hub.words(h.clone(), true, 10_000) == "Something needs you."
+    assert Hub.words(h.clone(), true, 20_000) == ""
+}

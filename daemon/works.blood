@@ -12,11 +12,19 @@ namespace toron
 pub bundle Machine = { std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Random }
 
 /// `vars` is the environment that commands run in.
-pub struct Works { repo: str, house: str, name: str, vars: Vec<(str, str)> = [] }
+pub struct Works { repo: str, house: str, name: str, epoch: u64 = 0, vars: Vec<(str, str)> = [] }
 
 /// As the environment of a seat says.
+/// The epoch in a seat's key, `SEAT.EPOCH.HMAC`.
+pub fn epoch_of(key: str) -> u64 {
+    let parts = key.split(".")
+    if parts.len() < 2 { return 0 }
+    std.text.parse_u64(parts[1]) ?? 0u64
+}
+
 pub fn Works.here() -> Works needs { std.sys.Env } {
-    Works { repo: std.sys.Env.var("TORON_REPO") ?? ".", house: std.sys.Env.var("TORON_HOUSE") ?? ".toron", name: std.sys.Env.var("TORON_SEAT") ?? "", vars: std.sys.Env.vars() }
+    let epoch = std.text.parse_u64(std.sys.Env.var("TORON_EPOCH") ?? "") ?? epoch_of(std.sys.Env.var("TORON_KEY") ?? "")
+    Works { repo: std.sys.Env.var("TORON_REPO") ?? ".", house: std.sys.Env.var("TORON_HOUSE") ?? ".toron", name: std.sys.Env.var("TORON_SEAT") ?? "", epoch, vars: std.sys.Env.vars() }
 }
 
 /// What an agent knows and owes, one file in its folder.
@@ -42,6 +50,34 @@ pub struct Pair { key: str, text: str }
 pub const TIP: str = "refs/toron/tip"
 
 pub fn Works.file(w: Works, what: str) -> str { "${w.house}/seats/${w.name}/$what" }
+
+/// A file no other epoch of this seat may write: its name carries the epoch of this session.
+pub fn Works.own(w: Works, what: str) -> str { "${w.house}/seats/${w.name}/$what.${w.epoch}" }
+
+/// The newest file of `what` across the epochs of `name`, with its epoch; 0 for none.
+pub fn newest_own(house: str, name: str, what: str) -> (str, u64) needs { std.sys.Fs } {
+    let dir = "$house/seats/$name"
+    let best = ""
+    let epoch = 0u64
+    for e in std.sys.Fs.list(dir) ?? [] {
+        let parts = e.name.split(".")
+        if parts.len() != 2 || parts[0] != what { continue }
+        let at = std.text.parse_u64(parts[1]) ?? continue
+        if at >= epoch { epoch = at; best = "$dir/${e.name}" }
+    }
+    (best, epoch)
+}
+
+/// Takes away a session's files from epochs before `epoch`, when its seat starts anew.
+pub fn clear_older(house: str, name: str, epoch: u64) needs { std.sys.Fs } {
+    let dir = "$house/seats/$name"
+    for e in std.sys.Fs.list(dir) ?? [] {
+        let parts = e.name.split(".")
+        if parts.len() != 2 || !(parts[0] == "whose" || parts[0] == "chair") { continue }
+        let at = std.text.parse_u64(parts[1]) ?? continue
+        if at < epoch { let _ = try std.sys.Fs.remove("$dir/${e.name}") }
+    }
+}
 
 pub fn Works.mind(w: Works) -> Mind needs { std.sys.Fs } {
     let text = std.sys.Fs.read_text(w.file("mind")) ?? return Mind {}
@@ -972,15 +1008,19 @@ priv fn Works.news(w: Works, c: code.Code, mut m: Mind, mut said: Vec<str>) need
 
 /// Takes the agent's word on the readers it owes one, and answers its changes as one patch on main,
 /// with those words before it.
+/// Whether a reader's verdict belongs to an owed item: by `path#item`, by the item alone, or by a method's end.
+pub fn owes_reader(key: str, reader: str) -> bool {
+    let name = reader.replace("::", ".")
+    let parts = key.split("#")
+    let item = parts[parts.len() - 1]
+    key == name || item.ends_with(".$name") || (name.ends_with(item) && (name.starts_with(parts[0]) || !name.contains("/")))
+}
+
 pub fn Works.pack(w: Works, words: Vec<Word>) -> str needs { Machine } fails { Refused } {
     let m = w.mind()
     for one in words {
-        let name = one.reader.replace("::", ".")
         for i in 0..m.owed.len() {
-            // Named as `path#item`, as it was shown, or by the item alone.
-            let parts = m.owed[i].key.split("#")
-            let item = parts[parts.len() - 1]
-            if m.owed[i].key == name || item.ends_with(".$name") || (name.ends_with(item) && (name.starts_with(parts[0]) || !name.contains("/"))) { m.owed[i].text = one.word.clone() }
+            if owes_reader(m.owed[i].key.clone(), one.reader.clone()) { m.owed[i].text = one.word.clone() }
         }
     }
     w.keep(m)?

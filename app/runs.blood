@@ -56,7 +56,7 @@ fn Model.listing(m: Model, hub: str, key: str) -> Vec<str> {
 fn Model.models_of(m: Model, hub: str, h: str, all: bool = false) -> Vec<core.Model> {
     let out: Vec<core.Model> = []
     let hidden = if all { [] } else { m.listing(hub, "$h/hide") }
-    for l in m.hubs[m.hub(hub)].lists { if l.harness == h { for one in l.models { if one.id != "" && !hidden.contains(one.id) { out.push(one.clone()) } } } }
+    for l in m.hubs[m.hub(hub)].lists { if l.harness == h { for one in l.models { if one.id != "" && !hidden.contains(one.id) && !out.any({ x => x.id == one.id }) { out.push(one.clone()) } } } }
     for id in m.listing(hub, "$h/more") { if !out.any({ x => x.id == id }) { out.push(core.Model { id: id.clone(), name: short_name(id) }) } }
     out
 }

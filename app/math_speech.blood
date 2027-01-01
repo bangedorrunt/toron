@@ -1,0 +1,461 @@
+/// English words for the MathML that formula() draws, in the phrases screen readers use (ClearSpeak).
+/// The words come from the MathML itself, never from the TeX it was made of, so what is heard is what is seen.
+/// Figures stay figures: the voice reads "12" and "3.14" as they are written.
+namespace app
+
+struct Mml { s: Vec<u32>, i: u64, deep: u64 }
+struct Mnode { tag: str, text: str, attrs: str, kids: Vec<Mnode> }
+
+pub fn spoken_math(mml: str) -> str {
+    let t = Mml { s: scalars(mml), i: 0, deep: 0 }
+    let kids: Vec<Mnode> = []
+    while t.i < t.s.len() { kids.push(t.node()) }
+    let out: Vec<str> = []
+    say_seq(kids, mut out)
+    let clean = std.text.join(out, " ").trim()
+    while clean.contains("  ") { clean = clean.replace("  ", " ") }
+    clean.replace("\u{a0}", " ")
+}
+
+priv fn starts_at(s: Vec<u32>, at: u64, word: str) -> bool {
+    let w = scalars(word)
+    if at + w.len() > s.len() { return false }
+    for k in 0..w.len() { if s[at + k] != w[k] { return false } }
+    true
+}
+
+priv fn Mml.gap(mut t: Mml) {
+    while t.i < t.s.len() && (t.s[t.i] == 32 || t.s[t.i] == 9 || t.s[t.i] == 10 || t.s[t.i] == 13) { t.i += 1 }
+}
+
+priv fn Mml.tag(mut t: Mml) -> (str, bool) {
+    if t.i >= t.s.len() || t.s[t.i] != '<' { return ("", false) }
+    t.i += 1
+    let from = t.i
+    while t.i < t.s.len() && t.s[t.i] != '>' && t.s[t.i] != 32 && t.s[t.i] != 9 && t.s[t.i] != 10 && t.s[t.i] != '/' { t.i += 1 }
+    let name = text_of(t.s[from..t.i].to_vec())
+    let alone = false
+    while t.i < t.s.len() && t.s[t.i] != '>' { if t.s[t.i] == '/' { alone = true }; t.i += 1 }
+    if t.i < t.s.len() { t.i += 1 }
+    (name, alone)
+}
+
+priv fn Mml.leaf(mut t: Mml, end: str) -> str {
+    let close = "</$end>"
+    let out = ""
+    while t.i < t.s.len() && !starts_at(t.s, t.i, close) { std.text.push_scalar(mut out, t.s[t.i]); t.i += 1 }
+    if starts_at(t.s, t.i, close) { t.i += close.len() }
+    unescaped(out)
+}
+
+priv fn Mml.node(mut t: Mml) -> Mnode {
+    t.gap()
+    if t.i >= t.s.len() || t.s[t.i] != '<' || t.deep > 40 { return Mnode { tag: "", text: "", attrs: "", kids: [] } }
+    let start = t.i
+    let (name, alone) = t.tag()
+    let raw = text_of(t.s[start + 1..t.i - 1].to_vec())
+    if name == "" || alone { return Mnode { tag: name, text: "", attrs: "", kids: [] } }
+    let kids: Vec<Mnode> = []
+    let text = ""
+    if ["mn", "mi", "mo", "mtext"].any({ x => x == name }) {
+        text = t.leaf(name)
+    } else {
+        t.deep += 1
+        while t.i < t.s.len() {
+            t.gap()
+            if t.i >= t.s.len() { break }
+            if t.s[t.i] != '<' { std.text.push_scalar(mut text, t.s[t.i]); t.i += 1; continue }
+            if t.i + 1 < t.s.len() && t.s[t.i + 1] == '/' { let (end, _) = t.tag(); if end == name || end == "" { break }; continue }
+            kids.push(t.node())
+        }
+        t.deep -= 1
+    }
+    Mnode { tag: name, text, attrs: raw, kids }
+}
+
+/// A braced argument is wrapped in a single mrow; the words care about what is inside it.
+priv fn sole(n: Mnode) -> Mnode {
+    if (n.tag == "mrow" || n.tag == "mstyle") && n.kids.len() == 1 { n.kids[0].clone() }
+    else { n.clone() }
+}
+
+priv fn sign_of(n: Mnode) -> str {
+    let value = sole(n)
+    if value.tag == "mo" || value.tag == "mi" || value.tag == "mn" { value.text.trim() } else { "" }
+}
+
+/// Whether a fraction's part is more than one simple sign, so it needs the long form.
+priv fn compound(n: Mnode) -> bool {
+    let one = sole(n)
+    if one.tag == "mfrac" { return true }
+    one.kids.len() > 1
+}
+
+/// A row of MathML: what stands beside a part decides how it is read.
+priv fn say_seq(kids: Vec<Mnode>, mut out: Vec<str>) {
+    let i: u64 = 0
+    while i < kids.len() {
+        let here = kids[i]
+        let one = sole(here.clone())
+        let s = sign_of(here.clone())
+        // A matrix or a cases table, with its fence.
+        if (s == "(" || s == "{" || s == "[" || s == "|") && i + 1 < kids.len() && kids[i + 1].tag == "mtable" {
+            let table = kids[i + 1]
+            let close = if s == "(" { ")" } else if s == "{" { "}" } else if s == "[" { "]" } else { "|" }
+            let last = if i + 2 < kids.len() && sign_of(kids[i + 2].clone()) == close { i + 3 } else { i + 2 }
+            say_table(table, s == "{", mut out)
+            i = last
+            continue
+        }
+        // A binomial: `n choose k`, without the fences around it.
+        if (s == "(" || s == "[") && i + 1 < kids.len() && kids[i + 1].tag == "mfrac" && kids[i + 1].attrs.contains("linethickness=\"0\"") {
+            say(kids[i + 1], mut out)
+            i = if i + 2 < kids.len() && (sign_of(kids[i + 2].clone()) == ")" || sign_of(kids[i + 2].clone()) == "]") { i + 3 } else { i + 2 }
+            continue
+        }
+        // Paired bars: absolute value (|) or norm (‖), said once around what is between them.
+        let bar = if s == "|" || s == "∣" { "|" } else if s == "‖" { "‖" } else { "" }
+        if bar != "" {
+            let end = pair_at(kids, i, bar)
+            if end > i + 1 && end < kids.len() {
+                out.push(if bar == "|" { "the absolute value of" } else { "the norm of" })
+                say_seq(kids[i + 1..end].to_vec(), mut out)
+                i = end + 1
+                continue
+            }
+        }
+        // Floor and ceiling bars say what they do, not just the number inside.
+        if s == "⌊" || s == "⌈" {
+            let close = if s == "⌊" { "⌋" } else { "⌉" }
+            let end = pair_at(kids, i, close)
+            if end > i + 1 && end < kids.len() {
+                out.push(if s == "⌊" { "the floor of" } else { "the ceiling of" })
+                say_seq(kids[i + 1..end].to_vec(), mut out)
+                i = end + 1
+                continue
+            }
+        }
+        // A set in braces: `the set a comma b comma c`.
+        if s == "{" {
+            let end = pair_at(kids, i, "}")
+            if end > i + 1 && end < kids.len() {
+                out.push("the set")
+                say_seq(kids[i + 1..end].to_vec(), mut out)
+                i = end + 1
+                continue
+            }
+        }
+        // Function application: `f(x)` is `f of x`, `f(x, y)` keeps its parens.
+        if i + 1 < kids.len() && (here.tag == "mi" || here.tag == "msup" || here.tag == "msub") && sign_of(kids[i + 1].clone()) == "(" {
+            let end = pair_at(kids, i + 1, ")")
+            if end > i + 2 && end < kids.len() {
+                say(here, mut out)
+                out.push("of")
+                let inner = kids[i + 2..end].to_vec()
+                let simple = inner.len() == 1 && !["mrow", "mfrac", "msqrt", "mroot", "mtable"].any({ x => x == inner[0].tag })
+                if simple { say_seq(inner, mut out) }
+                else { out.push("open paren"); say_seq(inner, mut out); out.push("close paren") }
+                i = end + 1
+                continue
+            }
+        }
+        // `log base 2 x` and `the integral f of x`: the function takes what follows.
+        if s == "∫" && i + 1 < kids.len() { out.push("the integral of"); i += 1; continue }
+        if here.tag == "msub" && ["log", "ln", "lg"].any({ x => x == sign_of(here.kids[0].clone()) }) && i + 1 < kids.len() {
+            say(here, mut out)
+            out.push("of")
+            i += 1
+            continue
+        }
+        // A minus or plus at the start of a row is a sign on the number, not an operation.
+        if (s == "-" || s == "−" || s == "+") && (i == 0 || ["(", "[", "{", ",", "+", "-", "−", "=", "≤", "≥", "<", ">"].any({ x => x == sign_of(kids[i - 1].clone()) })) {
+            out.push(if s == "+" { "positive" } else { "negative" })
+        } else if s == "!" && i > 0 {
+            out.push("factorial")
+        } else {
+            say(here, mut out)
+        }
+        i += 1
+    }
+}
+
+/// Where the matching closing fence stands, or `kids.len()` when there is none.
+priv fn pair_at(kids: Vec<Mnode>, from: u64, close: str) -> u64 {
+    let i = from + 1
+    while i < kids.len() {
+        if sign_of(kids[i].clone()) == close { return i }
+        i += 1
+    }
+    kids.len()
+}
+
+/// A matrix or a system of cases, row by row.
+priv fn say_table(n: Mnode, cases: bool, mut out: Vec<str>) {
+    let rows = n.kids.len()
+    let cols = if rows > 0 && n.kids[0].kids.len() > 0 { n.kids[0].kids.len() } else { 0 }
+    if cases { out.push("$rows cases") } else { out.push("the $rows by $cols matrix") }
+    for i in 0..rows {
+        out.push(if cases { "Case ${i + 1}:" } else { "Row ${i + 1}:" })
+        for k in 0..n.kids[i].kids.len() { say(n.kids[i].kids[k], mut out) }
+    }
+}
+
+priv fn say(n: Mnode, mut out: Vec<str>) {
+    let value = sole(n.clone())
+    match value.tag {
+        "mn" => out.push("${value.text}"),
+        "mi" => {
+            let s = value.text.trim()
+            let word = symbol_words(s)
+            if word != "" { out.push(word) }
+            else if s != "" { out.push(s) }
+        }
+        "mo" => {
+            let word = sign_words(value.text.trim())
+            if word != "" { out.push(word) }
+        }
+        "mtext" => {
+            let s = n.text.replace("\u{a0}", " ").trim()
+            if s != "" { out.push(s) }
+        }
+        "mspace" => {}
+        "mfrac" => {
+            if n.kids.len() >= 2 {
+                let top = sole(n.kids[0])
+                let bottom = sole(n.kids[1])
+                let half = if top.tag == "mn" && bottom.tag == "mn" { vulgar(top.text.trim(), bottom.text.trim()) } else { "" }
+                if half != "" { out.push(half) }
+                else if n.attrs.contains("linethickness=\"0\"") {
+                    say(top, mut out)
+                    out.push("choose")
+                    say(bottom, mut out)
+                } else if compound(top) || compound(bottom) {
+                    out.push("the fraction with numerator")
+                    say(top, mut out)
+                    out.push("and denominator")
+                    say(bottom, mut out)
+                } else {
+                    say(top, mut out)
+                    out.push("over")
+                    say(bottom, mut out)
+                }
+            }
+        }
+        "msup" => {
+            if n.kids.len() >= 2 {
+                say(n.kids[0], mut out)
+                say_power(sole(n.kids[1]), mut out)
+            }
+        }
+        "msub" => {
+            if n.kids.len() >= 2 {
+                let base = sole(n.kids[0])
+                let op = if base.tag == "mo" || base.tag == "mi" { base.text.trim() } else { "" }
+                if op == "∑" { out.push("the sum over"); say_seq(n.kids[1..].to_vec(), mut out); out.push("of") }
+                else if op == "∏" { out.push("the product over"); say_seq(n.kids[1..].to_vec(), mut out); out.push("of") }
+                else if op == "∫" { out.push("the integral over"); say_seq(n.kids[1..].to_vec(), mut out); out.push("of") }
+                else if ["lim", "lim sup", "lim inf", "max", "min", "sup", "inf"].any({ x => x == op }) {
+                    out.push("$op over"); say_seq(n.kids[1..].to_vec(), mut out); out.push("of")
+                } else if ["log", "ln", "lg"].any({ x => x == op }) {
+                    out.push("the $op base"); say_seq(n.kids[1..].to_vec(), mut out)
+                } else {
+                    say(n.kids[0], mut out); out.push("sub"); say(n.kids[1], mut out)
+                }
+            }
+        }
+        "msubsup" => {
+            if n.kids.len() >= 3 {
+                let base = sole(n.kids[0])
+                let op = if base.tag == "mo" || base.tag == "mi" { base.text.trim() } else { "" }
+                if ["∑", "∏", "∫"].any({ x => x == op }) {
+                    out.push(if op == "∑" { "the sum from" } else if op == "∏" { "the product from" } else { "the integral from" })
+                    say(n.kids[1], mut out)
+                    out.push("to")
+                    say(n.kids[2], mut out)
+                    out.push("of")
+                } else {
+                    say(n.kids[0], mut out)
+                    out.push("sub")
+                    say(n.kids[1], mut out)
+                    say_power(sole(n.kids[2]), mut out)
+                }
+            }
+        }
+        "msqrt" => { out.push("the square root of"); say_seq(n.kids, mut out) }
+        "mroot" => {
+            if n.kids.len() >= 2 {
+                let root_index = sole(n.kids[1])
+                let index: Option<u64> = if root_index.tag == "mn" { try std.text.parse_u64(root_index.text.trim()) } else { .None }
+                if index is .Some(3) { out.push("the cube root of") }
+                else if index is .Some(k) { out.push("the ${ordinal(k)} root of") }
+                else { out.push("the ${root_index.text.trim()}-th root of") }
+                say(n.kids[0], mut out)
+            }
+        }
+        "munderover" => {
+            if n.kids.len() >= 3 {
+                let base = sole(n.kids[0])
+                let op = if base.tag == "mo" { base.text.trim() } else { "" }
+                out.push(if op == "∏" { "the product from" } else if op == "∫" { "the integral from" } else { "the sum from" })
+                say(n.kids[1], mut out)
+                out.push("to")
+                say(n.kids[2], mut out)
+                out.push("of")
+            }
+        }
+        "munder" | "mover" => {
+            if n.kids.len() >= 2 {
+                let base = sole(n.kids[0])
+                let high = sole(n.kids[1])
+                let op = if base.tag == "mo" || base.tag == "mi" { base.text.trim() } else { "" }
+                if n.tag == "munder" {
+                    if ["lim", "lim sup", "lim inf", "max", "min", "sup", "inf"].any({ x => x == op }) {
+                        out.push("the $op as"); say(n.kids[1], mut out); out.push("of")
+                    } else if high.tag == "mo" && ["_", "⏟"].any({ x => x == high.text.trim() }) {
+                        say(n.kids[0], mut out)
+                    } else { say(n.kids[0], mut out); out.push("under"); say(n.kids[1], mut out) }
+                } else {
+                    let mark = if high.tag == "mo" { accent(high.text.trim()) } else { "" }
+                    say(n.kids[0], mut out)
+                    if mark != "" { out.push(mark) }
+                    else { out.push("over"); say(n.kids[1], mut out) }
+                }
+            }
+        }
+        "mtable" => say_table(n, false, mut out)
+        "mtr" => { for k in n.kids { say(k, mut out) } }
+        "mtd" | "mrow" | "mstyle" | "math" | _ => say_seq(n.kids, mut out)
+    }
+}
+
+/// What a superscript says: squared, cubed, an ordinal power, or a prime.
+priv fn say_power(p: Mnode, mut out: Vec<str>) {
+    if p.tag == "mn" {
+        let v: Option<u64> = try std.text.parse_u64(p.text.trim())
+        match v {
+            .Some(2) => out.push("squared")
+            .Some(3) => out.push("cubed")
+            .Some(k) => out.push("to the ${ordinal(k)} power")
+            .None => out.push("to the ${p.text.trim()} power")
+        }
+        return
+    }
+    if p.tag == "mo" {
+        let s = p.text.trim()
+        let only_primes = true
+        for c in s.chars() { if std.text.from_scalar(c) != "′" { only_primes = false } }
+        if s != "" && only_primes { out.push(s.replace("′", "prime ").trim()); return }
+        if s == "∘" { out.push("degrees"); return }
+        if s == "∗" || s == "*" { out.push("star"); return }
+    }
+    // A run of primes, or a negative numeral, is one short exponent.
+    if p.tag == "mrow" {
+        let primes: str = ""
+        let all_primes = true
+        for k in p.kids {
+            if k.tag == "mo" && k.text.trim() == "′" { primes.push("prime ") }
+            else { all_primes = false }
+        }
+        if all_primes && primes != "" { out.push(primes.trim()); return }
+        if p.kids.len() == 2 && p.kids[0].tag == "mo" && ["-", "−", "+"].any({ x => x == p.kids[0].text.trim() }) && p.kids[1].tag == "mn" {
+            let s0 = if p.kids[0].text.trim() == "+" { "positive" } else { "negative" }
+            out.push("to the $s0 ${say_text(p.kids[1])} power")
+            return
+        }
+        out.push("raised to the")
+        say_seq(p.kids, mut out)
+        out.push("power")
+        return
+    }
+    out.push("to the")
+    say(p, mut out)
+    out.push("power")
+}
+
+priv fn say_text(n: Mnode) -> str {
+    if n.tag == "mn" || n.tag == "mi" || n.tag == "mo" { n.text.trim() } else { "" }
+}
+
+/// A vulgar fraction's name, as ClearSpeak says it.
+priv fn vulgar(top: str, bottom: str) -> str {
+    if top == "1" {
+        match bottom {
+            "2" => "one half", "3" => "one third", "4" => "one quarter",
+            "5" => "one fifth", "6" => "one sixth", "8" => "one eighth",
+            "10" => "one tenth", "12" => "one twelfth", _ => "",
+        }
+    } else if top == "3" && bottom == "4" { "three fourths" }
+    else if top == "2" && bottom == "2" { "two halves" }
+    else if top == "2" && bottom == "3" { "two thirds" } else { "" }
+}
+
+const ONES: [str; 20] = ["zero", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth"]
+
+/// Ordinal words for a power: "x to the tenth power".
+priv fn ordinal(k: u64) -> str {
+    if k < 20 { return ONES[k].clone() }
+    let last = k % 10
+    let tail = k % 100
+    "${k}${if tail >= 11 && tail <= 13 { "th" } else if last == 1 { "st" } else if last == 2 { "nd" } else if last == 3 { "rd" } else { "th" }}"
+}
+
+/// Names of letters and symbols that stand on their own.
+priv fn symbol_words(s: str) -> str {
+    match s {
+        "ℝ" => "the real numbers", "ℕ" => "the natural numbers", "ℤ" => "the integers",
+        "ℚ" => "the rational numbers", "ℂ" => "the complex numbers", "ℙ" => "double struck cap P",
+        "ℏ" => "normal italic h over two pi", "ℎ" => "normal italic h over two pi",
+        "′" => "prime", "∞" => "infinity", "∂" => "partial differential", "∇" => "nabla",
+        "∀" => "for all", "∃" => "there exists", "∄" => "there does not exist",
+        "%" => "percent sign", "$" => "normal dollar sign", "…" => "dot dot dot",
+        "α" => "alpha", "β" => "beta", "γ" => "gamma", "δ" => "delta",
+        "ε" | "ϵ" => "epsilon", "ζ" => "zeta", "η" => "eta", "θ" | "ϑ" => "theta",
+        "ι" => "iota", "κ" => "kappa", "λ" => "lambda", "μ" => "mu", "ν" => "nu",
+        "ξ" => "xi", "π" | "ϖ" => "pi", "ρ" | "ϱ" => "rho", "σ" | "ς" => "sigma",
+        "τ" => "tau", "υ" => "upsilon", "φ" | "ϕ" => "phi", "χ" => "chi",
+        "ψ" => "psi", "ω" => "omega", "Δ" => "capital delta",
+        "Γ" => "capital gamma", "Θ" => "capital theta", "Λ" => "capital lambda",
+        "Ξ" => "capital xi", "Π" => "capital pi", "Σ" => "capital sigma",
+        "Υ" => "capital upsilon", "Φ" => "capital phi", "Ψ" => "capital psi",
+        "Ω" => "capital omega",
+        "sin" => "sine", "cos" => "cosine", "tan" => "tangent", "log" => "log",
+        _ => s.clone(),
+    }
+}
+
+/// Words for the signs between the parts.
+priv fn sign_words(s: str) -> str {
+    match s {
+        "+" => "plus", "-" | "−" => "minus", "=" => "equals", "≠" => "is not equal to",
+        "<" => "is less than", ">" => "is greater than", "≤" => "is less than or equal to",
+        "≥" => "is greater than or equal to", "≪" => "much less than", "≫" => "much greater than",
+        "≈" => "almost equals", "≡" => "equivalent to", "∼" => "similar to", "∝" => "proportional to",
+        "±" => "plus or minus", "∓" => "minus or plus",
+        "×" | "⋅" | "∗" | "⋆" => "times", "∘" => "composed with", "÷" | "/" => "divided by",
+        "∣" => "divides", "∥" => "the norm of", "⊥" => "perpendicular to",
+        "∑" => "the sum", "∏" => "the product", "∫" => "the integral", "∮" => "the contour integral",
+        "⋃" => "union", "⋂" => "intersection", "∪" => "union", "∩" => "intersection", "√" => "the square root of",
+        "→" | "⟶" | "↦" => "right arrow", "←" => "from", "↔" => "if and only if",
+        "⇒" | "⟹" => "right double arrow", "⇐" => "is implied by", "⇔" | "⟺" => "if and only if",
+        "∈" => "is a member of", "∉" => "is not a member of", "∋" => "contains",
+        "⊂" => "a subset of", "⊃" => "a superset of",
+        "⊆" => "subset of or equal to", "⊇" => "superset of or equal to",
+        "∅" => "the empty set", "\u{2061}" => "",
+        "(" => "open paren", ")" => "close paren", "[" => "open bracket", "]" => "close bracket",
+        "⟨" => "open angle", "⟩" => "close angle", "|" => "the absolute value of",
+        "," => "comma", ":" => "colon", ";" => "semicolon",
+        "…" | "⋯" | "⋮" | "⋱" => "dot dot dot", "'" | "′" => "prime",
+        " " | "\u{a0}" | "\u{2061}" | "\u{2062}" | "\u{2063}" | "\u{2064}" => "", "%" => "percent sign", "$" => "normal dollar sign",
+        _ => s.clone(),
+    }
+}
+
+/// What a mark over a base is called.
+priv fn accent(s: str) -> str {
+    match s {
+        "^" => "hat", "¯" | "ˉ" => "bar", "→" => "⃗",
+        "˙" => "dot above", "¨" => "double dot above", "~" => "tilde",
+        "ˇ" => "check", "˘" => "breve", "´" => "acute", "`" => "grave",
+        "⏞" => "overbrace", _ => "",
+    }
+}

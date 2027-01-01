@@ -60,7 +60,7 @@ fn Model.pausing(mut m: Model, field: str, value: str) {
     let d = m.dialog.clone() ?? return
     match field { "span" => d.pause.span = value == "yes", "date" => d.pause.date = value.clone(), "time" => d.pause.time = value.clone(), "n" => d.pause.n = value.clone(), _ => d.pause.unit = value.clone() }
     d.why = ""
-    m.dialog = .Some(d)
+    m.uncover(.Dialog(d))
 }
 
 // The rows, in the settings

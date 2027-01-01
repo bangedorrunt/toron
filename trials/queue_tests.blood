@@ -1,0 +1,58 @@
+/// Two pages of one log, one of which has heard of a move and the other has not.
+namespace trials
+
+/// One press that must be refused with the sentence for a changed order.
+priv fn old_press(h: House, words: str, x: core.In) needs { std.sys.Stdio, std.sys.Net, std.sys.Fs } fails { Broken } {
+    let body = std.json.encode(x)
+    let got = h.call("/tell?words=$words", .Some(body.clone())) catch {
+        Lost.Refused { code, text } => { assert code == 409 && text == "The order changed just now. Look again."; return }
+        _ => fail broken("an old press went through: $body")
+    }
+    fail broken("an old press went through: $body -> $got")
+}
+
+test "a move on one page leaves the other page's old presses refused, and every word stays once" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    assert h.cmd(["captain", "duet", "outside"]).ok
+    let epoch = h.world()?.seats[1].epoch
+    h.tell(.Cap { seat: 1, epoch, until: core.HELD, why: "wait" })?
+    let start = h.ask(.Some(1), "Start")?
+    h.tell(.Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "Buy bread", after: [start] })?
+    let buy = h.world()?.asks.len() - 1
+    h.tell(.Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "Sell the car", after: [buy] })?
+    let sell = h.world()?.asks.len() - 1
+    let hash_buy = core.short_hash(std.bytes.of_str("Buy bread"))
+    let hash_sell = core.short_hash(std.bytes.of_str("Sell the car"))
+    // The phone moves "Buy bread" behind "Sell the car".
+    h.call("/tell?words=$hash_buy", .Some(std.json.encode(core.In.Ask { by: core.YOU, epoch: 0, parent: .Some(buy), to: .None, kind: .Note, text: "", after: [sell] })))?
+    let w = h.world()?
+    assert w.asks[buy].text == "Sell the car" && w.asks[sell].text == "Buy bread"
+    // The desk has not heard: its old presses name "Buy bread", which is no longer at ask `buy`.
+    old_press(h, hash_buy, .Drop { by: core.YOU, epoch: 0, ask: buy, why: "you took it back" })?
+    old_press(h, hash_buy, .Go(buy))?
+    old_press(h, hash_buy, .Ask { by: core.YOU, epoch: 0, parent: .Some(buy), to: .None, kind: .Note, text: "Buy bread again", after: [] })?
+    old_press(h, hash_buy, .Ask { by: core.YOU, epoch: 0, parent: .Some(buy), to: .None, kind: .Note, text: "", after: [sell] })?
+    // The dialog case: it opened with "Buy bread" and saves after the order changed.
+    old_press(h, hash_buy, .Ask { by: core.YOU, epoch: 0, parent: .Some(buy), to: .None, kind: .Note, text: "Buy rye", after: [] })?
+    let w = h.world()?
+    assert w.asks[buy].text == "Sell the car" && w.asks[sell].text == "Buy bread"
+    let texts = [a.text.clone() for a in w.asks]
+    assert [t.clone() for t in texts if t == "Buy bread"].len() == 1
+    assert [t.clone() for t in texts if t == "Sell the car"].len() == 1
+    // The same press sent twice under one `once` counts once.
+    let once = "same-press"
+    let shift = std.json.encode(core.In.Ask { by: core.YOU, epoch: 0, parent: .Some(1), to: .None, kind: .Note, text: "", after: [2] })
+    let first = h.call("/tell?once=$once&words=$hash_sell", .Some(shift.clone())) catch { Lost.Refused { code, text } => fail broken("shift: $code $text"), _ => fail broken("shift lost") }
+    let again = h.call("/tell?once=$once&words=$hash_sell", .Some(shift.clone()))?
+    assert first == "ok" && again == "ok"
+    let w = h.world()?
+    assert w.asks[1].text == "Buy bread" && w.asks[2].text == "Sell the car"
+    // A press with both `once` and `words` that names words that moved is refused with the sentence.
+    old_press(h, hash_sell, .Drop { by: core.YOU, epoch: 0, ask: 1, why: "you took it back" })?
+    // A press from an older page that carries no hash is taken as before.
+    let drop = h.call("/tell", .Some(std.json.encode(core.In.Drop { by: core.YOU, epoch: 0, ask: sell, why: "you took it back" }))) catch { Lost.Refused { code, text } => fail broken("drop: $code $text"), _ => fail broken("drop lost") }
+    assert drop == "ok"
+    let w = h.world()?
+    assert w.asks[sell].end is .Dropped && w.asks[buy].text == "Buy bread"
+} }

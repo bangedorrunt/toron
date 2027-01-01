@@ -229,6 +229,23 @@ pub fn Node.keyed(move n: Node, key: str) -> Node {
     match move n { .El(e) => { e.key = key.clone(); .El(e) }, other => other }
 }
 
+/// A class added to what is already there.
+pub fn Node.classed(move n: Node, extra: str) -> Node {
+    match move n {
+        .El(e) => {
+            for i in 0..e.attrs.len() {
+                if e.attrs[i].0 == "class" {
+                    let cls = "${e.attrs[i].1} $extra"
+                    e.attrs[i] = ("class", cls)
+                    break
+                }
+            }
+            .El(e)
+        }
+        other => other,
+    }
+}
+
 pub fn Node.with(move n: Node, name: str, value: str) -> Node {
     match move n { .El(e) => { e.attrs.push((name.clone(), value.clone())); .El(e) }, other => other }
 }

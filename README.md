@@ -208,6 +208,7 @@ Blood 0.0.19, and Clang 19 or newer for the app.
     BLOOD_CC=clang-20 BLOOD_WASM_LD=wasm-ld-20 sh tools/build.sh toron
     ln -s "$PWD/toron" ~/.local/bin/toron    the app is read from web/ beside the program itself
     blood test flow core code app daemon play --release
+    WALKS=20000 blood test app -k 'a walk over the whole page' --release    chance walk over the whole page
     blood test desk && sh tools/mac.sh       on a Mac: toron.app; tools/mac.js then uses it as you would
     JSDOM=/path/to/node_modules/jsdom tools/app.mjs toron    presses through the whole app, over a real one
     TORON=$PWD/toron blood test trials --release    what toron has to do for people and agents, scene by scene

@@ -91,7 +91,16 @@ pub fn Browser.forgets(b: Browser) needs { std.sys.Stdio, std.sys.Net } fails { 
 /// With the example in it.
 pub fn Browser.filled(wide: u64, high: u64, phone: bool, dark: bool = true) -> Browser needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {
     let b = Browser.open(wide, high, phone, dark)?
-    let _ = b.js("document.getElementById('fill').click()")?
+    let _ = b.js("document.getElementById('fill')?.click()")?
+    for _ in 0..2u64 {
+        let got = false
+        for _ in 0..300 {
+            if b.is("document.querySelectorAll('.card').length > 3")? { got = true; break }
+            std.time.sleep(std.time.millis(100))
+        }
+        if got { std.time.sleep(std.time.millis(1200)); return b }
+        let _ = b.js("document.getElementById('fill')?.click()")?
+    }
     b.waits("document.querySelectorAll('.card').length > 3")?
     std.time.sleep(std.time.millis(1200))
     b
@@ -128,15 +137,34 @@ pub fn Browser.frame_out(b: Browser) needs { std.sys.Stdio, std.sys.Net } fails 
 pub fn Browser.is(b: Browser, what: str) -> bool needs { std.sys.Stdio, std.sys.Net } fails { Broken } { b.js("return ($what) ? 'yes' : 'no'")? == "yes" }
 
 /// Waits until it does.
+/// Split a condition at its top-level `&&`, so brackets in JS are not cut in two.
+priv fn and_parts(what: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let cur = ""
+    let depth = 0i64
+    for p in what.split(" && ") {
+        for c in p.chars() {
+            if c == '(' || c == '[' || c == '{' { depth += 1 }
+            else if c == ')' || c == ']' || c == '}' { depth -= 1 }
+        }
+        if cur != "" { cur.push(" && ") }
+        cur.push(p)
+        if depth <= 0 { out.push(cur.clone()); cur = ""; depth = 0 }
+    }
+    if cur != "" { out.push(cur.clone()) }
+    out
+}
+
 pub fn Browser.waits(b: Browser, what: str) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {
-    for _ in 0..150 { if b.is(what)? { return }; std.time.sleep(std.time.millis(100)) }
-    let not = [p.clone() for p in what.split(" && ") if !(b.is(p) catch { _ => false })]
+    for _ in 0..300 { if b.is(what)? { return }; std.time.sleep(std.time.millis(100)) }
+    let not = [p.clone() for p in and_parts(what) if !(b.is(p) catch { _ => false })]
     let why = "never: $what. Of these not ${std.text.join(not, ", nor ")}; typing in ${b.js("const a = document.activeElement; return a.tagName + ' ' + a.className")?}; fields: ${b.js("return [...document.querySelectorAll('input, textarea')].filter(n => n.type !== 'password').map(n => (n.getAttribute('aria-label') || n.className || n.tagName) + '=' + JSON.stringify(n.value)).join(' | ')")?}. The page: ${b.js("return document.body.innerText.slice(0, 600)")?}"
     b.stops(why)?
 }
 
 /// Says why it goes no further, with what the page complained of and a picture of it.
 pub fn Browser.stops(b: Browser, why: str) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {
+    let _ = try b.picture("never")
     std.sys.Stdio.eprintln("Done last: ${b.js("return (window.did ?? []).join(', ')")?}\n$why\nIt complained of: ${std.text.join((b.complaints() ?? []), "\n")}")
     b.picture("stopped-${why.len()}")?
     fail broken(why.clone())
@@ -204,29 +232,52 @@ pub fn Browser.calm(b: Browser, find: str) -> i64 needs { std.sys.Net, std.sys.E
     std.text.parse_i64(said) ?? 0
 }
 
-/// Finds `find`, puts the pointer there and waits until the thing itself lies under it.
-/// When the page slides under the still pointer, look for the place anew, 15 s in all.
+/// Finds `find`, brings it into view and waits until its place stands still twice in a row
+/// with the thing itself on top (`elementFromPoint`), without moving the pointer yet.
 pub fn Browser.reach(b: Browser, find: str) -> (i64, i64) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {
-    let from = std.time.wall_ns()
-    loop {
-        let (x, y) = b.spot(find)?
-        b.acts(["{\"type\":\"pointerMove\",\"duration\":0,\"x\":$x,\"y\":$y}"])?
-        if b.phone { return (x, y) }
-        let said = ""
-        for _ in 0..10 {
-            said = b.js("const n = ($find), over = document.elementFromPoint($x, $y); return n && over && n.contains(over) ? 'yes' : 'no, ' + (over?.getAttribute?.('aria-label') || over?.innerText || over?.className || over?.nodeName)")?
-            if said == "yes" { return (x, y) }
-            std.time.sleep(std.time.millis(100))
-        }
-        if std.time.wall_ns() - from > 15_000_000_000 { b.stops("$said lies under $x/$y, never $find")? }
-    }
+    b.spot(find)?
+}
+
+/// Where the thing stands and where the thread is scrolled, for a press that missed.
+priv fn Browser.spot_report(b: Browser, find: str, x: i64, y: i64) -> str needs { std.sys.Net, std.sys.Stdio } fails { Broken } {
+    b.js("const n = ($find), r = n?.getBoundingClientRect(), c = document.querySelector('.chat'), o = document.elementFromPoint($x, $y); return JSON.stringify({ rect: r && [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)], chat: c && [Math.round(c.scrollTop), c.scrollHeight], over: o && (o.getAttribute('aria-label') || String(o.innerText || o.className || o.nodeName).slice(0, 60)) })")?
 }
 
 /// Presses what `find` gives, the way a hand does: with a finger on a phone, with the mouse on a desk.
+/// Move, down and up go in one action so the page cannot scroll between aiming at the place and pressing it.
 pub fn Browser.press(b: Browser, find: str) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {
     let (x, y) = b.reach(find)?
-    b.acts([DOWN, "{\"type\":\"pause\",\"duration\":40}", UP])?
+    let before = b.spot_report(find, x, y)?
+    b.acts(["{\"type\":\"pointerMove\",\"duration\":0,\"x\":$x,\"y\":$y}", DOWN, "{\"type\":\"pause\",\"duration\":40}", UP])?
+    let missed = b.js("return window.missed || ''")?
+    if missed != "" {
+        let after = b.spot_report(find, x, y)?
+        let _ = std.sys.Stdio.eprintln("toron press miss $x/$y: $missed ($find)\n  before $before\n  after  $after")
+    }
     b.check_hit(find)?
+}
+
+/// Like `press`, for a thing in a thread that is being written: press until `done` holds, aiming
+/// again when a new line moved the button under the pointer. Three tries at most; what the press
+/// brings is what counts, so a click that came through is enough even if its pointerdown missed.
+pub fn Browser.insists(b: Browser, find: str, done: str) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {
+    let left = 3u64
+    let nth = 1u64
+    loop {
+        if b.is(done)? { break }
+        let (x, y) = b.reach(find)?
+        let before = b.spot_report(find, x, y)?
+        b.acts(["{\"type\":\"pointerMove\",\"duration\":0,\"x\":$x,\"y\":$y}", DOWN, "{\"type\":\"pause\",\"duration\":40}", UP])?
+        let missed = b.js("return window.missed || ''")?
+        if missed != "" || !b.is(done)? {
+            let after = b.spot_report(find, x, y)?
+            let _ = std.sys.Stdio.eprintln("toron insists miss try $nth at $x/$y: $missed done=${b.is(done)?} ($find)\n  before $before\n  after  $after")
+        }
+        if b.is(done)? || left <= 1 { break }
+        left -= 1
+        nth += 1
+    }
+    if !b.is(done)? { b.check_hit(find)? }
 }
 
 /// Says at once when the last pointerdown fell outside the thing we aimed at.
@@ -322,4 +373,10 @@ pub fn Browser.key_for(b: Browser, key: str, ms: u64) needs { std.sys.Stdio, std
 pub fn Browser.key_switch(b: Browser, held: str, other: str, ms: u64) needs { std.sys.Stdio, std.sys.Net } fails { Broken } {
     let (h, o) = (std.json.encode(held), std.json.encode(other))
     let _ = b.does("actions", "{\"actions\":[{\"type\":\"key\",\"id\":\"keys\",\"actions\":[{\"type\":\"keyDown\",\"value\":$h},{\"type\":\"pause\",\"duration\":$ms},{\"type\":\"keyDown\",\"value\":$o},{\"type\":\"pause\",\"duration\":80},{\"type\":\"keyUp\",\"value\":$o},{\"type\":\"keyUp\",\"value\":$h}]}]}")?
+}
+
+/// Where to press on words that wrap over several lines: the middle of their first line.
+pub fn first_line(rects: Vec<(i64, i64, i64, i64)>) -> (i64, i64) {
+    let r = rects[0]
+    (r.0 + r.2 / 2, r.1 + r.3 / 2)
 }

@@ -30,6 +30,9 @@ const chooses = (kinds, then) => { const f = Object.assign(document.createElemen
 // The parts of the page, as one goes through them.
 const PARTS = ['.side .find button', '.page .chat, .page .scroll', '.page .comp textarea', '.beside .tab.on']
 
+export function should_forget(moving, ok) { return moving !== null && !ok }
+export function still_pending(moving, pending) { return moving !== null && moving === pending }
+
 export function likes(root, app, tell) {
   const $ = s => root.querySelector(s), page = document.documentElement, KEPT = 'toron-behind'
   let focus_was = null, focus_part = ''
@@ -91,6 +94,24 @@ export function likes(root, app, tell) {
       focus_part = part
       to.focus({ preventScroll: true })
     },
+    'see row chip'() {
+      const row = document.querySelector('.chip.lifted, .chip.on')
+      const to = row?.querySelector('[data-row-chip]')
+      if (!to) return
+      to.scrollIntoView({ block: 'nearest' })
+      to.focus({ preventScroll: true })
+    },
+    'see settings search'() { const f = document.querySelector('.seek input'); f?.focus(); f?.select() },
+    'see settings search mark'() { document.querySelector('.sift .sift-on')?.scrollIntoView({ block: 'nearest' }) },
+    'see setting'(target) {
+      const to = [...document.querySelectorAll('[data-target]')].find(n => n.dataset.target === target)
+      if (!to) return
+      to.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+      to.classList.remove('sift-pulse')
+      void to.offsetWidth
+      to.classList.add('sift-pulse')
+      setTimeout(() => to.classList.remove('sift-pulse'), 1400)
+    },
     closed(what) {
       if (what !== 'panel' || !panelFocus?.isConnected) return
       panelFocus.focus({ preventScroll: true })
@@ -98,6 +119,36 @@ export function likes(root, app, tell) {
     },
     window(to) { open(location.pathname + to, '_blank') },
     go(to) { location.href = to },
+  }
+  // A move swaps the words between rows: keep the same button at the place the words had to come to.
+  let moving = null
+  const forget = () => { moving = null }
+  if (app.reply) {
+    const was_reply = app.reply.bind(app)
+    app.reply = (...a) => { if (should_forget(moving, a[1])) forget(); return was_reply(...a) }
+  }
+  root.addEventListener('click', ev => {
+    const b = ev.target.closest?.('button')
+    const label = b?.getAttribute('aria-label')
+    if (b && (label === 'Move up' || label === 'Move down')) {
+      const row = b.closest('[data-name]')
+      const pos = Number(row?.getAttribute('aria-posinset'))
+      const pending = { label, to: label === 'Move up' ? pos - 1 : pos + 1 }
+      moving = pending
+      setTimeout(() => { if (still_pending(moving, pending)) forget() }, 4000)
+    }
+  }, true)
+  function follow_words() {
+    if (!moving) return
+    const here = document.activeElement
+    if (here?.matches?.('input, textarea, select, [contenteditable]')) { forget(); return }
+    const target = [...root.querySelectorAll('.msg[data-name]')].find(n => n.getAttribute('aria-posinset') === String(moving.to))
+    if (!target) { forget(); return }
+    const other = moving.label === 'Move up' ? 'Move down' : 'Move up'
+    const next = [...target.querySelectorAll('button')].find(n => n.getAttribute('aria-label') === moving.label)
+      ?? [...target.querySelectorAll('button')].find(n => n.getAttribute('aria-label') === other)
+    forget()
+    if (!here || here === document.body || here.getAttribute?.('aria-label') === 'Move up' || here.getAttribute?.('aria-label') === 'Move down') next?.focus({ preventScroll: true })
   }
   let did = root.dataset.hand ?? ''
   let panelFocus = null
@@ -114,6 +165,7 @@ export function likes(root, app, tell) {
       const here = document.activeElement
       if (here && here !== document.body && !here.closest('.beside')) panelFocus = here
     }
+    follow_words()
     const now = root.dataset.hand ?? ''
     if (now === did) return
     did = now

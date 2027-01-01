@@ -145,10 +145,10 @@ export function reads(root, app, move) {
       const next = by < 0 ? all.filter(n => n.getBoundingClientRect().top < top - 8).pop() : all.find(n => n.getBoundingClientRect().top > top + 8)
       if (!next && by < 0 && $('.earlier') && !again) { again = true; earlier(); return }
       again = false
-      if (next) chat.scrollBy({ top: next.getBoundingClientRect().top - top, behavior: smooth() })
+      if (next) { chat.scrollBy({ top: next.getBoundingClientRect().top - top, behavior: smooth() }); app.paged?.() }
       else if (by > 0) does.end()
     },
-    end() { const chat = $('.chat'); chat?.scrollTo({ top: chat.scrollHeight, behavior: smooth() }) },
+    end() { app.follow?.(); const chat = $('.chat'); chat?.scrollTo({ top: chat.scrollHeight, behavior: smooth() }); app.paged?.() },
     place() { const bar = $('.within input'), at = first(); if (bar && at) app.event('place', bar, at.dataset.name) },
     marked() { if (said && bar.isConnected && !quote.hidden) quote.click(); else { marks(); if (said && bar.isConnected && !quote.hidden) quote.click() } },
     quoted() { if (move.keys()) [...$$('.cite input')].pop()?.focus(); getSelection()?.removeAllRanges() },
@@ -178,7 +178,7 @@ export function reads(root, app, move) {
     if (!hold) return
     const n = named(hold.name), chat = $('.chat')
     if (n && chat && chat.querySelector('[data-name]').dataset.name !== hold.top) {
-      chat.scrollTop += n.getBoundingClientRect().top - hold.off
+      chat.scrollTop += n.getBoundingClientRect().top - hold.off; app.paged?.()
       hold = null
       if (again) does.turn(-1)
     } else if (Date.now() > hold.until) hold = null
@@ -307,17 +307,33 @@ export function reads(root, app, move) {
   // The sentences of a message, each with where it stands; code is not read.
   function sentences(msg) {
     const out = []
+    const drawn = root.dataset.math === 'yes' || document.documentElement?.dataset?.math === 'yes'
     for (const block of msg.querySelectorAll('.md :is(p, li, h1, h2, h3, h4, h5, h6, td, th)')) {
       if (block.closest('pre, .rolls.rendered') || block.querySelector('p, li')) continue
-      const nodes = [], walk = document.createTreeWalker(block, NodeFilter.SHOW_TEXT)
+      // A drawn formula's words stand in the text where it is, so the sentence cutter sees one sentence.
+      const nodes = [], walk = document.createTreeWalker(block, 5)
       let text = ''
-      for (let n; (n = walk.nextNode());) if (!n.parentElement.closest('math, svg')) { nodes.push([text.length, n]); text += n.data }
-      const spot = (i, end) => { let k = nodes.length - 1; while (k > 0 && (end ? nodes[k][0] >= i : nodes[k][0] > i)) k--; return [nodes[k][1], i - nodes[k][0]] }
+      for (let n; (n = walk.nextNode());) {
+        if (n.nodeType === 3) {
+          if (!n.parentElement.closest('math, svg') && (drawn ? !n.parentElement.closest('.tex .raw') : true)) { nodes.push([text.length, n]); text += n.data }
+        } else if (drawn && n.tagName?.toLowerCase() === 'math' && n.getAttribute('aria-label')) {
+          const label = n.getAttribute('aria-label').trim() + (n.getAttribute('display') === 'block' ? '.' : '')
+          nodes.push([text.length, n])
+          text += label
+        }
+      }
+      const spot = (i, end) => {
+        let k = nodes.length - 1
+        while (k > 0 && (end ? nodes[k][0] >= i : nodes[k][0] > i)) k--
+        return nodes[k]?.[1]?.nodeType === 3 ? [nodes[k][1], i - nodes[k][0]] : [nodes[k]?.[1], end ? 'after' : 'before']
+      }
       const cut = globalThis.Intl?.Segmenter ? [...new Intl.Segmenter(undefined, { granularity: 'sentence' }).segment(text)].map(s => [s.index, s.segment]) : [[0, text]]
       for (const [i, words] of cut) {
         if (!words.trim()) continue
         const range = document.createRange()
-        range.setStart(...spot(i)); range.setEnd(...spot(i + words.trimEnd().length, true))
+        const from = spot(i), to = spot(i + words.trimEnd().length, true)
+        if (typeof from[1] === 'string') range.setStartBefore(from[0]); else range.setStart(...from)
+        if (typeof to[1] === 'string') range.setEndAfter(to[0]); else range.setEnd(...to)
         out.push({ words: words.trim(), range })
       }
     }

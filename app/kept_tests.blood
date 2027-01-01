@@ -203,6 +203,14 @@ test "the memory bar turns amber at 80 percent and red at 90 percent" {
 test "code in a change and in a file is colored by its language" {
     let all = colored("rs", ["fn main() { let x = \"a\" } // done"])
     assert all[0].contains("fn") && all[0].contains("class=") && colored("unknown", ["words"]) == ["words"]
+    // Two languages color the same line differently, from the file's ending.
+    let py = colored("py", ["def main(): # hi"])
+    let rs = colored("rs", ["def main(): # hi"])
+    assert py != rs && py[0].contains("class=k") && !rs[0].contains("class=k")
+    let m = some_said([("Do it", "Done")])?
+    let patch = "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n-def main(): # hi\n+def main(): # hi\n"
+    let rows = patch_rows(m, m.room_of("1"), Diff { key: "k", patch, at: "", program: .None, tests: [] })
+    assert read_all(rows[0].clone()).contains("class=k")
 }
 
 test "a page opens with what it had, asks nothing on the word of that, and goes on from there" {
@@ -213,6 +221,12 @@ test "a page opens with what it had, asks nothing on the word of that, and goes 
     let text = m.saved()
     let again = Model { now: 9000 }
     assert again.recall(text) && again.out.is_empty() && again.now == 9000 && again.ahead == 0
+    // One list carries the local projects and a reached machine's too.
+    let _ = m.feed("studio/0 ${std.json.encode(state(["quay"]))}")
+    let both = m.saved()
+    let elsewhere = Model { now: 9000 }
+    assert elsewhere.recall(both) && elsewhere.hubs.len() == 2 && elsewhere.rooms.len() == 2
+    assert elsewhere.rooms.any({ r => r.name == "quay" }) && elsewhere.spot() == m.spot()
     assert again.spot() == m.spot() && std.json.encode(again.rooms[0].world) == std.json.encode(m.rooms[0].world)
     again.on(.Go(.Thread { room: "1", ask: 0 }))
     assert again.says("It is a log.") && again.says("lantern")
@@ -326,3 +340,19 @@ test "a thread that went away while the list was open is not opened" {
     assert m.at == before
 }
 
+
+test "a page that opens with what it had asks only for what came after" {
+    let m = started("Say hello")?
+    let epoch = m.wakes(1)
+    let saved = m.saved()
+    assert saved.contains("1 @${m.rooms[0].at - 1}") && saved.contains("{\"by\":")
+    let other = Model {}
+    assert other.recall(saved) && other.out.is_empty()
+    other.on(.Go(ASKED))
+    let spot = other.spot()
+    assert spot != "1:0"
+    m.log("1", 4000, .Answer { by: 1, epoch, ask: 0, ok: true, text: "Hello" })
+    let line = "1 ${std.json.encode(core.Entry { at: 4000, x: .Answer { by: 1, epoch, ask: 0, ok: true, text: "Hello" } })}"
+    assert other.feed(line)
+    assert other.spot() != spot && other.says("Hello")
+}

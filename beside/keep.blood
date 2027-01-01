@@ -1,0 +1,101 @@
+/// What t3code answered, kept beside toron so that CI can hold every case without t3code.
+namespace beside
+
+/// The time zones that cases are made in, read the same way everywhere.
+fn zones_of() -> Vec<(str, flow.Zone)> needs { std.sys.Fs } {
+    let zones: Vec<(str, flow.Zone)> = []
+    for p in PLACES { let b = std.sys.Fs.read("/usr/share/zoneinfo/$p") catch { _ => continue }; if flow.Zone.of(b.view_of()) is .Some(z) { zones.push((p.clone(), z.clone())) } }
+    zones
+}
+
+/// An answer with letters and digits made alike, so that cases that go through something new come first.
+fn shape_of(s: str) -> str {
+    let out = ""
+    for ch in s.chars() {
+        let c: u32 = ch
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') { out.push("a") }
+        else if c >= '0' && c <= '9' { out.push("0") }
+        else { let one = ""; std.text.push_char(mut one, ch); out.push(one.clone()) }
+    }
+    out
+}
+
+/// Shapes that come up often, which tell little about a branch of the code.
+fn common_shapes(shapes: Vec<str>) -> Set<str> {
+    let sorted = shapes.clone()
+    sorted.sort()
+    let common = Set.new()
+    let run = 0u64
+    for i in 0..sorted.len() {
+        if i > 0 && sorted[i] == sorted[i - 1] { run += 1; continue }
+        if run > 2 { common.insert(sorted[i - 1].clone()) }
+        run = 0
+    }
+    if run > 2 && !sorted.is_empty() { common.insert(sorted[sorted.len() - 1].clone()) }
+    common
+}
+
+/// Which cases to keep from one part: rare answer shapes first, then new case shapes
+/// from the back of the stream, then by chance; only what toron agrees with t3code on.
+fn keep_lines(what: str, cases: Vec<Vec<str>>, said: Vec<str>, zones: Vec<(str, flow.Zone)>, share: u64) -> Vec<str> {
+    let (f, tests) = (app.Finder.new(), flow.Tests.new())
+    let d = Dice { r: std.rand.seeded(1) }
+    let shapes: Vec<str> = [shape_of(if what == "found" { said[i].split("|")[0].clone() } else { said[i].clone() }) for i in 0..cases.len()]
+    let common = common_shapes(shapes.clone())
+    let case_seen = Set.new()
+    let taken = Set.new()
+    let lines: Vec<str> = []
+    let used = 0u64
+    for pass in 0..3u64 {
+        let cap = if pass == 0 { 250u64 } else if pass == 1 { 350 } else { 400 }
+        for k in 0..cases.len() {
+            if lines.len() >= cap { break }
+            let i = if pass == 0 { k } else if pass == 1 { cases.len() - 1 - k } else { d.to(cases.len()) }
+            let raw = said[i].clone()
+            let want = if what == "found" { raw.split("|")[0].clone() } else { raw.clone() }
+            let mine = ours(what, cases[i].clone(), f, tests, zones.clone())
+            if mine != want && !on_purpose(what, cases[i].clone(), mine.clone(), raw.clone(), zones.clone()) { continue }
+            if pass == 0 && common.contains(shapes[i].clone()) { continue }
+            if pass == 1 {
+                let key = shape_of(std.text.join(cases[i].clone(), "\t"))
+                if case_seen.contains(key.clone()) { continue }
+                case_seen.insert(key)
+            }
+            let line = "${std.json.encode(cases[i])}\t${std.json.encode(raw)}"
+            if taken.contains(line.clone()) { continue }
+            taken.insert(line.clone())
+            if used + line.len() + 1 > share { break }
+            used += line.len() + 1
+            lines.push(line)
+        }
+    }
+    lines
+}
+
+/// `beside T3CODE keep [CASES] [PIECE] [EXTRA]`: ask t3code for every part in PIECES and write case and answer,
+/// rare answers first, then new case shapes, then by chance; under 400 a part and under 1 MB in all.
+pub fn keep(root: str, count: u64, only: str, extra: str) -> u8 needs { std.sys.Host } fails { Broken } {
+    let pinned = (std.sys.Fs.read_text("PARITY.md") ?? "").split("`")[1].clone()
+    let (ok, head, _) = core_git(root.clone(), ["rev-parse", "HEAD"])
+    if !ok || head.trim() != pinned { say("keep: t3code is at ${head.trim()}, PARITY.md holds $pinned"); return 1 }
+    let zones = zones_of()
+    let _ = try std.sys.Fs.make_dir_all("beside/kept")
+    let budget = 950_000u64
+    let used = 0u64
+    let left = PIECES.len()
+    for (name, _) in PIECES {
+        if UNKEPT.any({ x => x == name.clone() }) || only != "" && only != name { continue }
+        let d = Dice { r: std.rand.seeded(1) }
+        let share = (budget - used) / left
+        let cases = [d.case(name.clone(), zones.clone()) for _ in 0..count]
+        if extra != "" && only == name { let one: Vec<str> = std.json.decode<Vec<str>>(extra) ?? []; cases.push(one) }
+        let said = theirs(root.clone(), name.clone(), cases.clone())?
+        let lines = keep_lines(name.clone(), cases, said, zones.clone(), share)
+        used += std.text.join(lines.clone(), "\n").len() + 1
+        let text = "${pinned}\n${std.text.join(lines, "\n")}\n"
+        std.sys.Fs.write_atomic("beside/kept/$name.txt", std.bytes.of_str(text)) catch { e => fail Broken { why: "$name: $e" } }
+        say("$name: ${lines.len()} of $count, $used bytes in all")
+        left -= 1
+    }
+    0
+}

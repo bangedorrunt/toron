@@ -138,10 +138,13 @@ priv layer Gate(w: Works, c: Caller, key: str, cap: u64, handle: http.ServerHand
                         WireError.Status { text, .. } => { w.stands("there"); out.push_str(mcp_result(id.clone(), mcp_said([mcp_text(text)], true))); all.retain({ o => o.request != flight.raw() }); return http.PullStep.Done }
                         _ => { w.stands("there"); out.push_str(mcp_result(id.clone(), mcp_said([mcp_text("toron does not answer; try again.")], true))); all.retain({ o => o.request != flight.raw() }); return http.PullStep.Done }
                     }
-                    w.shows("\u{2190} ${text.trim()}")
-                    out.push_str(mcp_result(id.clone(), mcp_said([mcp_text(text)], false)))
-                    all.retain({ o => o.request != flight.raw() })
-                    return http.PullStep.Done
+                    if text != "" {
+                        w.shows("\u{2190} ${text.trim()}")
+                        out.push_str(mcp_result(id.clone(), mcp_said([mcp_text(text)], false)))
+                        all.retain({ o => o.request != flight.raw() })
+                        return http.PullStep.Done
+                    }
+                    w.stands("over")
                 }
                 if now >= all[i].until {
                     out.push_str(mcp_result(id.clone(), mcp_said([mcp_text(DOOR_NOTHING)], false)))
@@ -190,8 +193,12 @@ priv fn turn(w: Works, c: Caller, id: str, waiting: std.sync.Mutex<Vec<Waiting>>
             WireError.Status { text, .. } => { if was == "there" { w.stands("there") }; return .Reply(json(200, mcp_result(id, mcp_said([mcp_text(text)], true)))) }
             _ => { if was == "there" { w.stands("there") }; return .Reply(json(200, mcp_result(id, mcp_said([mcp_text("toron does not answer; try again.")], true)))) }
         }
-        w.shows("\u{2190} ${text.trim()}")
-        return .Reply(json(200, mcp_result(id, mcp_said([mcp_text(text)], false))))
+        if text != "" {
+            w.shows("\u{2190} ${text.trim()}")
+            return .Reply(json(200, mcp_result(id, mcp_said([mcp_text(text)], false))))
+        }
+        // Nothing is waiting after all: end this turn so the chair rests and listens again.
+        w.stands("over")
     }
     // Nothing yet: wait a little for news, without holding the server.
     let until = std.time.wall_ns() / 1_000_000 + TURN_MS

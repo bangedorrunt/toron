@@ -317,3 +317,30 @@ pub fn House.told(h: House) -> core.World needs { std.sys.Stdio, std.sys.Net, st
     }
     w
 }
+
+/// The stand of the newest chair of a seat, from its epoch's `whose` file.
+pub fn whose_at(dir: str) -> str needs { std.sys.Fs } {
+    let best = ""
+    let epoch = 0u64
+    for e in std.sys.Fs.list(dir) ?? [] {
+        let parts = e.name.split(".")
+        if parts.len() != 2 || parts[0] != "whose" { continue }
+        let at = std.text.parse_u64(parts[1]) ?? continue
+        if at >= epoch { epoch = at; best = read("$dir/${e.name}") }
+    }
+    best.trim()
+}
+
+/// What the newest epoch of `name` says in its `whose` file.
+pub fn House.whose(h: House, name: str) -> str needs { std.sys.Fs } {
+    let dir = "${h.repo}/.toron/seats/$name"
+    let best = ""
+    let epoch = 0u64
+    for e in std.sys.Fs.list(dir) ?? [] {
+        let parts = e.name.split(".")
+        if parts.len() != 2 || parts[0] != "whose" { continue }
+        let at = std.text.parse_u64(parts[1]) ?? continue
+        if at >= epoch { epoch = at; best = read("$dir/${e.name}") }
+    }
+    best.trim()
+}

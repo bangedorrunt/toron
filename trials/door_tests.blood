@@ -73,7 +73,7 @@ test "a bot elsewhere leads a captain through the door, and the door keeps to it
     if !nothing.contains("Nothing waits for you") { fail broken("at first it hears: $tcode $nothing") }
     // You ask the captain something; the bot hears of it on its next turn.
     let ask = h.ask(.Some(1), "a door for the cat")?
-    assert until(10_000, { => read("${h.repo}/.toron/seats/duet/whose").trim() == "there" })
+    assert until(10_000, { => h.whose("duet") == "there" })
     let (_, heard) = door_tool(port, key, 3, "turn", "{}")?
     assert heard.contains("a door for the cat")
     // The bot asks its crew, and the crew answers.
@@ -156,7 +156,7 @@ test "a turn that finds nothing waiting still answers with words" { provide { st
     assert until(15_000, { => door_try(port, key, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}").0 == 200 })
     // The chair has just said there is news, but by the time the bot calls turn nothing is waiting.
     for p in h.pids("toron chair") { slay(p) }
-    write("${h.repo}/.toron/seats/duet/whose", "there\n")?
+    write("${h.repo}/.toron/seats/duet/whose.${h.world()?.seats[1].epoch}", "there\n")?
     let (code, said) = door_tool(port, key, 2, "turn", "{}")?
     assert code == 200 && !said.contains("\"text\":\"\"") && said.contains("Nothing waits for you")
 } }
@@ -201,4 +201,42 @@ test "a bot that tries again when nobody answers gets through twenty restarts, a
     let _ = try std.sys.IoChild.wait(move child)
     if problem != "" { fail broken(problem) }
     assert until(15_000, { => door_try(port, key, "{\"jsonrpc\":\"2.0\",\"id\":999,\"method\":\"tools/list\"}").0 == 200 })
+} }
+
+test "a seat outside that starts anew with nothing waiting stands at rest" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    assert h.cmd(["captain", "duet", "outside"]).ok
+    let epoch = h.world()?.seats[1].epoch
+    let port = free_port()?
+    assert h.cmd(["door", "duet", "$port", "10"]).ok
+    let key = read("${h.repo}/.toron/seats/duet/door.key").trim()
+    // Wait for the settled door, once the seat stands at its new epoch.
+    assert until(15_000, { =>
+        let w = h.world() catch { _ => return false }
+        w.seats[1].epoch > epoch && h.pids("toron door").len() == 1
+        && door_try(port, key, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}").0 == 200
+    })
+    let changes = ""
+    let last = ""
+    let at_rest = 0i64
+    let settled = false
+    for _ in 0..260u64 {
+        let word = h.whose("duet")
+        if word != last { changes.push("\n${now()} $word"); last = word.clone() }
+        if word == "rests" {
+            if at_rest == 0 { at_rest = now() } else if now() - at_rest >= 3_000 { settled = true; break }
+        } else { at_rest = 0 }
+        rest(50)
+    }
+    if !settled {
+        let w = h.world() catch { _ => core.World.new() }
+        let seat = if w.seats.len() > 1 { w.seats[1].clone() } else { core.Seat { name: "none", role: .Crew, model: "" } }
+        let chair = read("${h.repo}/.toron/seats/duet/chair.${h.world()?.seats[1].epoch}")
+        let log = read("${h.top}/up")
+        let lines = log.lines()
+        let tail = ""
+        for j in 0..std.num.min(10u64, lines.len()) { tail.push("${lines[lines.len() - 1 - j]}\n") }
+        fail broken("whose: $changes\nchair: $chair\nTORON_RESTS: ${chair.contains("TORON_RESTS")}\nseat: at ${seat.at}, epoch ${seat.epoch}, away ${seat.away}, why ${seat.why}\nlog:\n$tail")
+    }
 } }
