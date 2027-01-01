@@ -181,6 +181,7 @@ test "a harness a machine can run is offered until you turn it off there" {
         let e = e0.clone()
         if e.attr("role") == .Some("switch") { on.push(e.attr("aria-checked") ?? "") }
     }
+    assert on.contains("true")
     let off_state = core.State { name: "attic", projects: [], machines: [], version: "1.9.0", marks: [core.Mark { key: core.set_key(0, "opencode/off"), value: "=yes" }] }
     assert m.feed("attic/0 ${std.json.encode(off_state)}")
     let off: Vec<str> = []

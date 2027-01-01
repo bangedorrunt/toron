@@ -550,7 +550,7 @@ test "an agent's memory is shortened or begun afresh from its thread, and only w
     assert m.says("Shorten its memory") && m.says("Begin afresh")
     m.out = []
     m.on(.Mind { room: "1", seat: 1, how: "less" })
-    assert m.out[0].path == "p/1/mind/1/less" && m.find is .None
+    assert m.out.any({ o => o.path == "p/1/mind/1/less" }) && m.find is .None
     m.reply(m.out[0].id, true, "")
     assert m.says("ada shortens its memory")
     // To let it go is asked first.
@@ -906,4 +906,50 @@ test "ANSI styles and ink match each escape, and plain words carry no style" {
     assert ansi_words("$esc[38;2;1;2mrgb") == "rgb"
     // A final byte at the low edge of a two-byte escape ends it and keeps the next word.
     assert ansi_words("$esc(0plain") == "plain"
+}
+
+test "a compaction divider says what was before and after, and why it failed when it did" {
+    let m = started("Do it")?
+    let _ = m.wakes(1)
+    m.on(.Go(ASKED))
+    let _ = m.wants()
+    m.hear("p/1/said/1", core.Said { at: 4000, id: "c1", name: "compact", kind: "use", read: 40000, wrote: 12000 })
+    m.readies()
+    assert m.says("Context compacted") && m.says("40k \u{2192} 12k tokens") && !m.says("would not fit")
+    m.hear("p/1/said/1", core.Said { at: 5000, id: "c2", name: "compact", kind: "use", read: 40000, wrote: 40000, bad: true, text: "would not fit" })
+    m.readies()
+    assert m.says("\u{00b7} would not fit")
+}
+
+test "a live Compacting label stands while the memory call is on its way, and goes when it is drained" {
+    let m = started("Do it")?
+    let _ = m.wakes(1)
+    m.on(.Go(ASKED))
+    m.on(.Mind { room: "1", seat: 1, how: "less" })
+    assert m.out.any({ o => o.path == "p/1/mind/1/less" })
+    assert m.says("Compacting...")
+    assert stands_there(view(m), { e => e.attr("role") == .Some("status".clone()) && e.attr("aria-live") == .Some("polite".clone()) && read_all(.El(e.clone())).contains("Compacting...") }) is .Some(_)
+    m.out = []
+    assert !m.says("Compacting...")
+}
+
+test "the collapsed side panel is inert, and the open one is not" {
+    let m = started("Say hello")?
+    m.on(.Go(.Thread { room: "1", ask: 0 }))
+    assert view(m).all_of("beside")[0].attr("inert") == .Some("")
+    m.on(.Panel)
+    assert view(m).all_of("beside")[0].attr("inert") is .None
+    m.on(.Panel)
+    assert view(m).all_of("beside")[0].attr("inert") == .Some("")
+}
+
+test "a compaction divider stands once in its own turn, not once on every turn" {
+    let m = some_said([("First thing", "First"), ("Second thing", "Second")])?
+    let _ = m.wants()
+    m.hear("p/1/said/1", core.Said { at: 5000, id: "for0", kind: "for", text: "0" })
+    m.hear("p/1/said/1", core.Said { at: 5500, id: "c1", kind: "use", name: "compact", text: "Context compacted", read: 40000, wrote: 12000 })
+    m.readies()
+    let word = "Context compacted"
+    let times = read_all(view(m))
+    assert (times.len() - times.replace(word, "").len()) / word.len() == 1
 }

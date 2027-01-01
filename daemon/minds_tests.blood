@@ -65,3 +65,34 @@ test "what is much is shortened by itself after a rest, when you want that, and 
         }
     }
 }
+
+test "OpenCode's own compaction events tell what it did, or why it failed" {
+    // Two lines recorded from OpenCode 2.6.7 against the script model.
+    let ended = "{\"type\":\"session.compaction.ended\",\"data\":{\"sessionID\":\"ses_d307e402cffeRTg0nfXtZjd3Ya\",\"reason\":\"manual\",\"model\":{\"id\":\"script\",\"providerID\":\"script\",\"variant\":\"default\"},\"text\":\"## Objective\",\"cost\":0,\"tokens\":{\"input\":1,\"output\":1,\"reasoning\":0,\"cache\":{\"read\":0,\"write\":0}}},\"created\":1798777718101}"
+    let failed = "{\"type\":\"session.compaction.failed\",\"data\":{\"sessionID\":\"ses_d307e402cffeRTg0nfXtZjd3Ya\",\"reason\":\"manual\",\"error\":{\"type\":\"compaction.unavailable\",\"message\":\"Nothing to compact yet\"}},\"created\":1798777707953}"
+    let e = std.json.decode<std.json.Value>(ended)?
+    let f = std.json.decode<std.json.Value>(failed)?
+    let .Some(kind) = (try e.get("type")).ok() else { assert false; return }
+    let .Some(data) = (try e.get("data")).ok() else { assert false; return }
+    let .Some(tokens) = (try data.get("tokens")).ok() else { assert false; return }
+    let .Some(fdata) = (try f.get("data")).ok() else { assert false; return }
+    let .Some(err) = (try fdata.get("error")).ok() else { assert false; return }
+    let .Some(why) = (try err.get("message")).ok() else { assert false; return }
+    assert kind.as_str() == .Some("session.compaction.ended") && (try tokens.get("input")).ok() is .Some(x) && x.encode() == "1"
+    assert why.as_str() == .Some("Nothing to compact yet")
+    assert PLUGIN.contains("\"session.compaction.ended\": (d, at) => show(`compact $${at}`, { at, kind: \"use\", name: \"compact\", text: d.reason ?? \"manual\", given: \"opencode\", read: d.tokens?.input ?? 0, wrote: d.tokens?.output ?? 0 })")
+    assert PLUGIN.contains("\"session.compaction.failed\": (d, at) => show(`compact $${at}`, { at, kind: \"use\", name: \"compact\", text: d.error?.message ?? \"compaction failed\", given: \"opencode\", bad: true })")
+}
+
+test "Pi's compaction entry tells what was before the summary and how much it wrote" {
+    // A compaction entry recorded from Pi 1.10.0 after ctx.compact on the script model.
+    let line = "{\"type\":\"compaction\",\"id\":\"e211295d\",\"parentId\":\"d0a30dd4\",\"timestamp\":\"2027-01-01T04:29:04.298Z\",\"summary\":\"Nothing left.\",\"firstKeptEntryId\":\"d0a30dd4\",\"tokensBefore\":2,\"details\":{\"readFiles\":[],\"modifiedFiles\":[]},\"usage\":{\"input\":2,\"output\":2,\"cacheRead\":0,\"cacheWrite\":0,\"reasoning\":0,\"totalTokens\":4}}"
+    let e = std.json.decode<std.json.Value>(line)?
+    let .Some(kind) = (try e.get("type")).ok() else { assert false; return }
+    let .Some(before) = (try e.get("tokensBefore")).ok() else { assert false; return }
+    let .Some(usage) = (try e.get("usage")).ok() else { assert false; return }
+    let .Some(wrote) = (try usage.get("output")).ok() else { assert false; return }
+    assert kind.as_str() == .Some("compaction") && before.encode() == "2" && wrote.encode() == "2"
+    assert EXTENSION.contains("onComplete: (r) => { show({ at: Date.now(), kind: \"use\", name: \"compact\", given: \"pi\", text: \"Context compacted\", read: r?.tokensBefore ?? 0, wrote: r?.usage?.output ?? 0 }); done(); }")
+    assert EXTENSION.contains("onError: (e) => { show({ at: Date.now(), kind: \"use\", name: \"compact\", given: \"pi\", text: e?.message ?? \"compaction failed\", bad: true }); done(); }")
+}
