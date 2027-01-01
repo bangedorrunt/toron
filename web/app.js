@@ -267,11 +267,13 @@ export function listen(root, app) {
     // A `/` alone asks what can be done from here.
     if (el.tagName === 'TEXTAREA' && ev.data === '/' && el.value === '/') app.event('slash', el)
     // A letter after `$` offers skills; money like `$5` stays words.
-    const dollar = el.tagName === 'TEXTAREA' && /^\p{L}$/u.test(ev.data ?? '') && /(^|\s)\$\p{L}$/u.test(before)
+    // Punctuation of CJK, full-width or Arabic writing stands against a name with no space, as a space would.
+    const opens = '(?:^|\\s|(?=[\\u3000-\\u303f\\uff00-\\uffef،؛؟۔])[\\p{P}\\p{S}])'
+    const dollar = el.tagName === 'TEXTAREA' && /^\p{L}$/u.test(ev.data ?? '') && new RegExp(opens + '\\$\\p{L}$', 'u').test(before)
     if (dollar) app.event('dollar', el, ev.data, caret)
     // Typing `:` and a letter asks for the skills, so `:name ` works even with no finder opened.
-    if (el.tagName === 'TEXTAREA' && /(?:^|\s):[\w-]$/u.test(before)) app.event('files', el, '')
-    const skill = el.tagName === 'TEXTAREA' && ev.data === ' ' && /(?:^|\s):([\w-]+)$/.exec(before.slice(0, -1))
+    if (el.tagName === 'TEXTAREA' && new RegExp(opens + ':[\\w-]$', 'u').test(before)) app.event('files', el, '')
+    const skill = el.tagName === 'TEXTAREA' && ev.data === ' ' && new RegExp(opens + ':([\\w-]+)$', 'u').exec(before.slice(0, -1))
     if (skill) app.event('skill', el, skill[1], caret - 1)
   })
   // A field of the settings counts once you leave it.

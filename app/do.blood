@@ -1247,7 +1247,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
                 let to_at = std.text.floor_char_boundary(draft, std.num.min(at, draft.len()))
                 if to_at < name.len() + 1 || !draft[..to_at].ends_with(":$name") { return }
                 let token = to_at - name.len() - 1
-                if token > 0 && draft.byte(token - 1) != ' ' && draft.byte(token - 1) != '\n' { return }
+                if token > 0 && !opens_name(draft[..token].clone()) { return }
                 let after = draft[to_at..].clone()
                 let words = if after.starts_with(" ") || after.starts_with("\n") { "Use the skill $name." } else { "Use the skill $name. " }
                 m.pending_skill = .None
@@ -1504,6 +1504,14 @@ priv fn Model.take(mut m: Model, f: Find, h: Hit) {
     let from = if f.at > 0 { std.text.rfind(text[..to_at], token) ?? to_at } else { std.text.rfind(text, token) ?? text.len() }
     let gap = if f.aim is .Skills(_) && (text[to_at..].starts_with(" ") || text[to_at..].starts_with("\n")) { "" } else { " " }
     m.set_draft(to, "${text[..from]}${h.called()}${gap}${if f.at > 0 { text[to_at..].clone() } else if from < text.len() { text[from + 1..].clone() } else { "" }}")
+}
+
+/// Whether a name may start right after `before`: after a space, or punctuation of CJK, full-width or Arabic writing.
+fn opens_name(before: str) -> bool {
+    let last: u32 = 0
+    for c in before[std.text.floor_char_boundary(before, before.len() - 1)..].chars() { let x: u32 = c; last = x }
+    let marks: Vec<(u32, u32)> = [(0x3001, 0x3004), (0x3008, 0x3020), (0xff01, 0xff0f), (0xff1a, 0xff20), (0xff3b, 0xff40), (0xff5b, 0xff65), (0xffe0, 0xffee), (0x60c, 0x60c), (0x61b, 0x61f), (0x6d4, 0x6d4)]
+    last == 32 || last == 10 || marks.any({ r => last >= r.0 && last <= r.1 })
 }
 
 // Keys
