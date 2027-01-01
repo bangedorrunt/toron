@@ -115,3 +115,12 @@ test "a held paragraph settles at the idle time, not before it" {
     m.readies()
     assert m.says("The second") && !m.waits_out(m.now)
 }
+
+test "a Markdown block offers to show how it reads only once the answer is whole" {
+    let m = busy()?
+    let all = "```markdown\n# A\n```\n\n"
+    m.writes_on("m1", all)
+    assert m.says("# A") && !m.streams[1].acts.any({ a => a.html.contains("data-do=\"preview\"") })
+    m.ends_with_all(all)
+    assert m.streams[1].acts.any({ a => a.html.contains("data-do=\"preview\"") })
+}
