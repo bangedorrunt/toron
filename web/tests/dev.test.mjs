@@ -23,6 +23,7 @@ test('nothing of the dev swap is served, kept offline, or in the Mac app', () =>
   }
   assert.equal(read('../../tools/dev.sh').includes('dev-swap.js'), true)
   assert.equal(read('../../tools/dev.sh').includes('mktemp -d'), true)
+  assert.equal(read('../../tools/dev.sh').includes('web/*.js'), true)
 })
 
 test('the join puts the few hooks into its own copy of app.js and fails loudly on a changed base', () => {

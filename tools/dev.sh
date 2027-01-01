@@ -13,6 +13,6 @@ export TORON_HOME="${TORON_HOME:-$DIR/home}"; "$DIR/toron" app --web "$DIR" --po
 for _ in 1 2 3 4 5 6 7 8 9 10; do [ -f "$TORON_HOME/door" ] && break; sleep 0.2; done; echo "toron: open http://localhost:7717/?key=$(awk '{print $2}' "$TORON_HOME/door" 2>/dev/null)"
 while sleep 1; do
   if find app core flow -type f -newer "$DIR/app.wasm" 2>/dev/null | grep -q .; then if page; then W=$((W+1)); join; else echo "toron: build failed; the open page stays as it was"; fi; fi
-  if [ web/app.js -nt "$DIR/app.js" ] || [ tools/dev-swap.js -nt "$DIR/app.js" ] || [ tools/dev.js -nt "$DIR/app.js" ]; then J=$((J+1)); join; fi
+  if [ -n "$(find web/*.js tools/dev*.js -newer "$DIR/app.js" 2>/dev/null | head -1)" ]; then J=$((J+1)); join; fi
   if ! cmp -s web/app.css "$DIR/app.css"; then cp web/app.css "$DIR/app.css"; C=$((C+1)); join; fi
 done
