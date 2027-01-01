@@ -40,3 +40,80 @@ test "an older Claude Code is not told of the moment that it does not know, and 
     }
     assert settings_for("{}", "1.0.0") == "{}"
 }
+
+/// The three bells of a resting seat, as Claude Code's hook and `toron turn` hear them.
+namespace toron
+
+priv layer Bell(status: std.sync.Shared<std.sync.Mutex<u16>>, body: std.sync.Shared<std.sync.Mutex<str>>): http.Exchange {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {}
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        let path = std.text.from_utf8_slice(req.path()) ?? ""
+        if path.contains("/work") { return .Reply(http.Response.text(200, "{}")) }
+        if path.contains("/turn/start") { return .Reply(http.Response.text(200, "there is work")) }
+        let code = status.with_mutex({ mut s => s })
+        let text = body.with_mutex({ mut b => b.clone() })
+        if path.contains("/wait") && code == 409 { return .Reply(http.Response.text(200, "no")) }
+        .Reply(http.Response.text(code, text))
+    }
+}
+
+priv fn serve_bell(info: std.sync.Shared<std.sync.Mutex<Option<(u16, http.ServerHandle)>>>, status: std.sync.Shared<std.sync.Mutex<u16>>, body: std.sync.Shared<std.sync.Mutex<str>>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks, http.Exchange, http.WorkerLane, http.SseHub, http.Ticker, http.PipeLane } fails { std.sys.IoError } {
+    let (server, handle) = http.BoundServer.bind(.{ port: 0u16 })?
+    defer handle.release()
+    let _ = info.with_mutex({ mut v =>
+        let was = std.mem.replace(mut v, .Some((server.port(), handle.share())))
+        match was { .Some((_, h)) => h.release(), Option.None => {} }
+    })
+    let _: Option<()> = try { server.run()? }
+}
+
+priv fn set_bell(status: std.sync.Shared<std.sync.Mutex<u16>>, body: std.sync.Shared<std.sync.Mutex<str>>, code: u16, text: str) {
+    let _ = status.with_mutex({ mut s => s = code })
+    let _ = body.with_mutex({ mut b => std.mem.replace(mut b, text.clone()) })
+}
+
+test "Claude Code's rest and wait wake on news and a taken seat, and turn_word says so" {
+    provide { std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let info = std.sync.Shared.new_mutex(Option<(u16, http.ServerHandle)>.None)
+        defer info.release_mutex_with({ move v => match v { .Some((_, h)) => h.release(), Option.None => {} } })
+        let status = std.sync.Shared.new_mutex(200u16)
+        defer status.release_mutex()
+        let body = std.sync.Shared.new_mutex("")
+        defer body.release_mutex()
+        scope {
+            provide { Bell(status, body), http.WorkerLane.None, http.SseHub.None, http.Ticker.None, http.PipeLane.None } {
+                let carrier = fork { let _: Option<()> = try { serve_bell(info, status, body)? } }
+                let port = 0u16
+                for _ in 0..100u64 {
+                    let got = info.with_mutex({ mut v => match v { .Some((p, _)) => p, Option.None => 0u16 } })
+                    if got != 0 { port = got; break }
+                    std.time.sleep(std.time.millis(20))
+                }
+                assert port != 0
+                let c = Caller { port, key: "seat-key" }
+                provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.Tty.Live, std.sys.Unix.Live, std.sys.Random.Live, std.sys.TlsRoots.Empty, std.sys.Dns.Memory } {
+                    // News: rest and wait end the hook with 2; turn_word says the words and ends with 0.
+                    set_bell(status, body, 200u16, "go")
+                    assert hook_claude(c.clone(), "wait") == 2
+                    assert turn_word(c.clone(), "rest", "") == 0
+                    set_bell(status, body, 200u16, "there is more")
+                    assert hook_claude(c.clone(), "rest") == 2
+                    // Another session took the seat: both hooks end with 2, turn_word with 1.
+                    set_bell(status, body, 401u16, "another session has taken this seat")
+                    assert hook_claude(c.clone(), "rest") == 2
+                    assert hook_claude(c.clone(), "wait") == 2
+                    assert turn_word(c.clone(), "rest", "") == 1
+                    // Gone: hooks sleep on (0), turn_word ends with 1.
+                    set_bell(status, body, 409u16, "")
+                    assert turn_word(c.clone(), "rest", "") == 1
+                    assert hook_claude(c.clone(), "rest") == 0
+                    assert turn_word(c.clone(), "rest", "") == 1
+                    set_bell(status, body, 200u16, "no")
+                    assert hook_claude(c.clone(), "wait") == 0
+                }
+                info.with_mutex({ mut v => match v { .Some((_, h)) => h.shutdown(), Option.None => {} } })
+                let _ = carrier.join()
+            }
+        }
+    }
+}

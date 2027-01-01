@@ -4,6 +4,15 @@ namespace toron
 /// What a session whose place another session has taken hears when it rests.
 pub const TAKEN: str = "your place was taken: another session has taken this seat"
 
+/// What sitting at rest hears: news to take up, the line being gone for good, or another session
+/// having taken the seat, with the words it said.
+@derive(Eq)
+pub enum Rest {
+    News { text: str }
+    Gone
+    Taken { why: str }
+}
+
 /// A word that toron must not miss: said again until it hears it, since it may just be starting again.
 pub fn Caller.insist(c: Caller, path: str, body: str) -> str needs { std.sys.Host } fails { WireError } {
     loop {
@@ -16,34 +25,36 @@ pub fn Caller.insist(c: Caller, path: str, body: str) -> str needs { std.sys.Hos
 }
 
 /// A turn ended: answers at once when something is left to do, and otherwise waits, for as long as
-/// it takes, until there is news. What it is comes with the turn that starts. `None`: a turn is
-/// already under way, or the seat is somebody else's now.
-pub fn Caller.rest(c: Caller) -> Option<str> needs { std.sys.Host } fails { WireError } {
+/// it takes, until there is news. What it is comes with the turn that starts. `Gone`: a turn is
+/// already under way, or the line is gone for good. `Taken`: another session has this seat.
+pub fn Caller.rest(c: Caller) -> Rest needs { std.sys.Host } fails { WireError } {
     // What it heard already, just before it went away, it refuses.
     let left = c.insist("/turn/end", "") catch {
         WireError.Status { code: 409, .. } => ""
-        WireError.Status { code: 401, text } => return .Some(if text.contains("another session") { TAKEN.clone() } else { text.clone() })
+        WireError.Status { code: 401, text } => return taken(text)
         _ => ?
     }
-    if left != "" { return .Some(left) }
+    if left != "" { return .News { text: left } }
     c.waits()?
 }
 
 /// Waits at rest until there is news.
-pub fn Caller.waits(c: Caller) -> Option<str> needs { std.sys.Host } fails { WireError } {
+pub fn Caller.waits(c: Caller) -> Rest needs { std.sys.Host } fails { WireError } {
     loop {
         // The daemon going away is no news: the line is made again.
         let rung = c.call("GET", "/wait", "") catch {
-            WireError.Status { code: 401, text } => return .Some(if text.contains("another session") { TAKEN.clone() } else { text.clone() })
+            WireError.Status { code: 401, text } => return taken(text)
             _ => ""
         }
-        if rung.ends_with("go") { return .Some("There is news.") }
-        if rung.ends_with("no") { return .None }
+        if rung.ends_with("go") { return .News { text: "There is news." } }
+        if rung.ends_with("no") { return .Gone }
         // With the seat's own process gone there is no session left to wake.
-        if unseated() { return .None }
+        if unseated() { return .Gone }
         std.time.sleep(std.time.seconds(1))
     }
 }
+
+priv fn taken(text: str) -> Rest { .Taken { why: if text.contains("another session") { TAKEN.clone() } else { text.clone() } } }
 
 /// The seat's own process, the one that watches this program; 0 where there is none.
 priv fn watcher() -> u64 needs { std.sys.Host } { std.text.parse_u64(std.sys.Env.var("TORON_PID") ?? "") ?? 0 }
@@ -74,12 +85,14 @@ pub struct Work {
 /// starts the next; `fail` says why in `text`.
 pub fn turn_word(c: Caller, word: str, text: str) -> u8 needs { std.sys.Host } {
     let text = try { if word == "rest" {
-        let news = c.rest()? ?? return 1
-        if news == TAKEN { say(news.clone()); return 1 }
-        c.start()?
+        match c.rest()? {
+            .News { .. } => c.start()?
+            .Gone => return 1
+            .Taken { why } => { say(why.clone()); return 1 }
+        }
     } else if word == "start" {
         // A program that was started with nothing to do begins when there is something.
-        if std.sys.Env.var("TORON_RESTS") is .Some(_) && c.waits()? is .None { return 1 }
+        if std.sys.Env.var("TORON_RESTS") is .Some(_) && c.waits()? is .Gone { return 1 }
         c.start()? } else { c.insist("/turn/$word", text)? } } catch {
         WireError.Status { text, .. } => return failed("toron: $text")
         _ => return failed("toron: no daemon on port ${c.port}")

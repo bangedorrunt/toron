@@ -67,9 +67,10 @@ pub fn hook_claude(c: Caller, word: str) -> u8 needs { std.sys.Host } {
             if news != "" { say("{\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUse\",\"additionalContext\":${std.json.encode(news)}}}") }
         }
         "rest" | "wait" => {
-            if (try { if word == "rest" { c.rest()? } else { c.waits()? } } catch { _ => return 0 }) is .Some(why) {
-                std.sys.Stdio.eprintln(why)
-                return 2
+            match (try { if word == "rest" { c.rest()? } else { c.waits()? } }).ok() ?? Rest.Gone {
+                .News { text } => { if text != "" { std.sys.Stdio.eprintln(text) }; return 2 }
+                .Taken { why } => { std.sys.Stdio.eprintln(why); return 2 }
+                .Gone => {}
             }
         }
         "fail" => { let _ = try c.insist("/turn/fail", "${input.error ?? ""} ${input.error_details ?? ""} ${input.last_assistant_message ?? ""}") }
