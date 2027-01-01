@@ -143,6 +143,7 @@ test('every icon the app asks for is in icons.js', () => {
       for (const [, name] of arg.startsWith('"') ? arg.matchAll(/"([^"]+)"/g) : arg.matchAll(/\{ "([^"]+)" \}/g)) asked.add(name)
     }
   }
-  assert.ok(asked.size >= 40)
+  for (const [, name] of fs.readFileSync(new URL('rows.blood', dir), 'utf8').matchAll(/fn row_icon\(.*; "([a-z-]+)" \}/g)) asked.add(name)
+  assert.ok(asked.has('grip-vertical') && asked.size >= 40)
   assert.deepEqual([...asked].filter(name => !new RegExp(`^\\s*'?${name}'?:\\s*'<`, 'm').test(icons)), [])
 })
