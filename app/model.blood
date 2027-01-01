@@ -194,6 +194,8 @@ pub struct Model {
     heard: Option<Heard> = .None
     /// The thread that was heard of last.
     heard_of: str = ""
+    /// When it was opened: its words arrive later, and what was said before then is not news.
+    heard_since: i64 = 0
     status_memory: Option<StatusMemory> = .None
     status_call: str = ""
     /// How many acts of each stream and which tail were seen when the reader last looked.
@@ -1120,7 +1122,7 @@ fn Model.announces(mut m: Model) {
                     let k = s.acts[j].said.kind
                     if k == "tool" || k == "text" || k == "more" { went_on = true; break }
                 }
-                msgs.push(Announced { id: "${s.room}/${s.seat}/${a.said.id}", text: a.said.text.clone(), author: author.clone(), finished: went_on, fresh: i >= seen })
+                msgs.push(Announced { id: "${s.room}/${s.seat}/${a.said.id}", text: a.said.text.clone(), author: author.clone(), finished: went_on, fresh: i >= seen && a.said.at >= m.heard_since })
             }
         }
         let step: Option<str> = .None
@@ -1144,7 +1146,7 @@ fn Model.announces(mut m: Model) {
         ("$room/${t[0]}", thread_status, Detail { author, activity: step, messages: msgs, tail: "" })
     }
     // Another thread is a first look again: nothing of it is read back.
-    if m.heard_of != of { m.heard = .None; m.status_memory = .None; m.heard_of = of }
+    if m.heard_of != of { m.heard = .None; m.status_memory = .None; m.heard_of = of; m.heard_since = m.now }
     let got_status = next_status(m.status_memory, thread_status)
     m.status_memory = .Some(got_status.memory)
     let status = match got_status.announcement { .Some(a) => a.clone(), .None => "" }

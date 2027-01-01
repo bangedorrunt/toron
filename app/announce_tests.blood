@@ -383,3 +383,26 @@ test "last words that land with a cap are read before Stopped" {
     m.now = 4300; m.readies()
     assert m.message_call == "bo: Last words. Stopped"
 }
+
+test "words from before the thread was opened that arrive after it are not read as new" {
+    let m = started("Say hello")?
+    let epoch = m.wakes(1)
+    m.log("1", 3500, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "Go on", after: [0] })
+    m.log("1", 3600, .Called(1))
+    m.on(.Go(ASKED))
+    m.on(.Put { spot: .Here, key: "announce", value: "everything" })
+    m.now = 4000
+    let _ = m.wants()
+    m.readies()
+    // What the thread already holds comes only now.
+    m.hear("p/1/said/1", core.Said { kind: "for", id: "0" })
+    m.hear("p/1/said/1", core.Said { at: 3700, id: "old", kind: "text", text: "Old words" })
+    m.hear("p/1/said/1", core.Said { at: 3800, id: "t1", kind: "tool", name: "bash", given: "ls" })
+    m.now = 4100; m.readies()
+    assert m.message_call == ""
+    m.hear("p/1/said/1", core.Said { at: 4200, id: "new", kind: "text", text: "New words" })
+    m.hear("p/1/said/1", core.Said { at: 4300, id: "t2", kind: "tool", name: "bash", given: "ls" })
+    m.now = 4400; m.readies()
+    assert m.message_call == "bo: New words" || m.message_call == "ada: New words"
+    let _ = epoch
+}
