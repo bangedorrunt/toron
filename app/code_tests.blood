@@ -647,3 +647,62 @@ test "a remark on lines that stand twice stays on its own" {
     m.refile()
     assert quote_range(m.kept.quotes[0]) == "L4"
 }
+
+fn file_find_of(m: Model) -> El { el("div", "", file_body(m, m.room_of("1"), "README.md", 0)).all_of("within")[0].clone() }
+fn arrows_dead(bar: El) -> u64 { let n = 0u64; for k in bar.kids { if k is .El(e) && e.tag == "button" && e.attr("disabled") is .Some(_) { n += 1 } }; n }
+
+test "the find in a file takes what is typed, may be empty, steps back by key and has dead arrows with nothing found" {
+    let m = some_said([("Do it", "Done")])?
+    m.at = .File { room: "1", path: "README.md", line: 0 }
+    m.body = .Some(("README.md", "word word"))
+    let open = el("div", "", file_body(m, m.room_of("1"), "README.md", 0)).all_of("sm")[0].on[0].1.clone()
+    m.on(open)
+    let bar = file_find_of(m)
+    let field: Vec<El> = [e.clone() for k in bar.kids if k is .El(e) && e.tag == "input"]
+    assert field[0].attr("value") == .Some("") && arrows_dead(bar) == 2
+    let typed = field[0].on[0].1.clone()
+    m.on(typed.clone().saying("word"))
+    assert read_all(.El(file_find_of(m))).contains("1/2") && arrows_dead(file_find_of(m)) == 0
+    let back = [x.1.clone() for x in field[0].on if x.0 == "shift+Enter"]
+    assert back.len() == 1
+    m.on(back[0].clone())
+    assert read_all(.El(file_find_of(m))).contains("2/2")
+    m.on(typed.clone().saying(""))
+    assert arrows_dead(file_find_of(m)) == 2
+    m.on(.Look { path: "other.md", line: 0 })
+    m.at = .File { room: "1", path: "README.md", line: 0 }
+    m.body = .Some(("README.md", "word word"))
+    assert el("div", "", file_body(m, m.room_of("1"), "README.md", 0)).all_of("within").is_empty()
+}
+
+test "a large file opened at a line shows the page that holds it and goes to the line" {
+    let m = some_said([("Do it", "Done")])?
+    m.on(.Look { path: "big.txt", line: 1203 })
+    m.reply(m.asked[m.asked.len() - 1].0, false, "", 413)
+    assert m.last().path == "p/1/code?from=1000"
+    m.reply(m.asked[m.asked.len() - 1].0, true, std.json.encode(FilePage { path: "big.txt", from: 1000, total: 1500, text: "one\ntwo\n", more: false }))
+    assert m.hand == "see line"
+}
+
+test "a bad pattern does not also say that the words are in no file, and a search that fails says so" {
+    let m = some_said([("Do", "Done")])?
+    m.on(.Seeks { text: "", how: "open" })
+    m.on(.Seeks { text: "[(", how: "" })
+    m.reply(m.out[m.out.len() - 1].id, true, std.json.encode(core.Passages { why: "That is not a pattern toron can read.", all: [] }))
+    assert !m.says("These words are in no file.")
+    m.on(.Seeks { text: "lamp", how: "" })
+    m.reply(m.out[m.out.len() - 1].id, true, std.json.encode(core.Passages { why: "", all: [core.Passage { path: "a.txt", line: 1, text: "lamp", at: [] }] }))
+    m.on(.Seeks { text: "lamps", how: "" })
+    m.reply(m.out[m.out.len() - 1].id, false, "", 500)
+    assert m.says("The search did not come through.") && view(m).all_of("hit-line").is_empty()
+}
+
+test "the arrows of the find in a thread are dead while nothing is found" {
+    let m = some_said([("Do it", "Done")])?
+    m.on(.Go(.Thread { room: "1", ask: 0 }))
+    m.on(.Hunt)
+    m.on(.Within("nowhere to be seen"))
+    assert arrows_dead(view(m).all_of("within")[0].clone()) == 2
+    m.on(.Within("Done"))
+    assert arrows_dead(view(m).all_of("within")[0].clone()) == 0
+}

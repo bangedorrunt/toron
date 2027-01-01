@@ -175,6 +175,14 @@ export function likes(root, app, tell) {
   // Up and down through what stands in a list, once you are in it.
   root.addEventListener('keydown', ev => {
     if (ev.key === 'Enter' && ev.target.matches?.('.found .hit-line')) { ev.target.click(); ev.preventDefault(); return }
+    // From the field itself: down and up go into what was found, and Enter opens the first of it.
+    if (ev.target.matches?.('.hunt input') && ['ArrowDown', 'ArrowUp', 'Enter'].includes(ev.key) && !ev.isComposing) {
+      const lines = [...root.querySelectorAll('.found .hit-line')].filter(b => b.offsetParent !== null)
+      const to = lines[ev.key === 'ArrowUp' ? lines.length - 1 : 0]
+      // While the words are still looked for, what stands there is for other words.
+      if (to && !(ev.key === 'Enter' && root.querySelector('h4 .spin'))) { ev.key === 'Enter' ? to.click() : to.focus(); ev.preventDefault() }
+      return
+    }
     const step = { ArrowDown: 1, ArrowUp: -1 }[ev.key]
     const inList = ev.target.matches?.('.side button, .setnav button, .tree button, .menu button, .found .hit-line')
     if (!step || ev.metaKey || ev.ctrlKey || ev.altKey || ev.shiftKey || !inList) return

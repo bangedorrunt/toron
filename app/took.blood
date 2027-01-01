@@ -149,10 +149,15 @@ fn Model.took_page(m: Model) -> Vec<Node> {
         let bad = on.any({ h => m.hub_status(h.clone()) == "Unavailable" })
         kids.push(el("div", "btns", [el("button", "tab", [text(label), if bad { icon("circle-alert", "bad") } else { icon("chevron-down", "faint") }]).with("aria-haspopup", "menu").when("click", .Menu(.Machines))]))
     }
+    if m.took_hubs().is_empty() { kids.push(words("p", "mute", "Select a machine to see usage.")); return kids }
     // Which harnesses count, where there is more than one.
     let kinds: Vec<str> = []
     for r in m.rooms { for t in r.took { if !kinds.contains(t.harness) { kinds.push(t.harness.clone()) } } }
-    if kinds.is_empty() { kids.push(words("p", "mute", "Nothing yet. What your agents take is counted from their first step on.")); return kids }
+    if kinds.is_empty() {
+        let coming = m.took_hubs().any({ h => m.hub_status(h.clone()) == "Scanning…" })
+        kids.push(words("p", "mute", if coming { "Counting what your agents took…" } else { "Nothing yet. What your agents take is counted from their first step on." }))
+        return kids
+    }
     if kinds.len() > 1 {
         let off = m.unseen()
         let chips: Vec<Node> = []
@@ -193,7 +198,9 @@ fn Model.took_page(m: Model) -> Vec<Node> {
             el("span", "ends", side)
         } else { text("") }
     ]))
-    if m.took_hubs().any({ h => m.hub_status(h.clone()) != "Ready" }) { kids.push(words("p", "warn", "Totals are partial while machines scan.")) }
+    let gone = [m.machine(h.clone()) for h in m.took_hubs() if m.hub_status(h.clone()) == "Unavailable"]
+    if !gone.is_empty() { kids.push(words("p", "warn", "Totals are partial: no answer from ${std.text.join(gone, ", ")}.")) }
+    if m.took_hubs().any({ h => m.hub_status(h.clone()) == "Scanning…" }) { kids.push(words("p", "warn", "Totals are partial while machines scan.")) }
     kids.push(m.columns(all, first, last, only, inks))
     if sum.calls > 0 {
         let read = sum.fresh + sum.kept + sum.put

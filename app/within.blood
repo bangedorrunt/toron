@@ -226,6 +226,12 @@ fn within_bar(m: Model) -> Node {
         icon("search", "mute"), .El(field)
         words("span", if s.text.trim() != "" && all == 0 { "num bad" } else { "num mute" }, if s.text.trim() == "" { "" } else if all == 0 { "0/0" } else { "${s.at + 1}/$all" }).with("role", "status")
         el("span", "ways", ways)
-        tool("chevron-up", "The one before", .Along(-1)), tool("chevron-down", "The next one", .Along(1)), tool("x", "Close", .Hunt)
+        find_step(all, "chevron-up", "The one before", .Along(-1)), find_step(all, "chevron-down", "The next one", .Along(1)), tool("x", "Close", .Hunt)
     ]).with("role", "search").keyed("within")
+}
+
+/// An arrow of a find bar: with nothing found there is nowhere to step.
+fn find_step(found: u64, name: str, what: str, move msg: Msg) -> Node {
+    let b = tool(name, what, move msg)
+    if found == 0 { b.with("disabled", "") } else { b }
 }

@@ -973,12 +973,13 @@ pub fn Model.reply(mut m: Model, id: u64, ok: bool, text: str, status: u64 = 0) 
         .Code { room, path } => if m.seen_file() is .Some((x, y, line)) && x == room && y == path {
             if ok { m.file_page = .None; m.body = .Some((path, text.clone())); if line > 0 { m.hands("see line") } }
             // 413 carries no words: a file too big to hold whole falls back to pages.
-            else if status == 413 { m.load_page(room, path, 0) }
+            else if status == 413 { m.load_page(room, path, if line == 0 { 0 } else { (line - 1) / LINES * LINES }) }
         }
-        .CodePage { room, path, from } => if ok && m.seen_file() is .Some((x, y, _)) && x == room && y == path {
+        .CodePage { room, path, from } => if ok && m.seen_file() is .Some((x, y, line)) && x == room && y == path {
             let p = std.json.decode<FilePage>(text) catch { std.json.Bad { .. } => return }
             m.file_page = .Some(p)
             m.body = .None
+            if line > from && line <= from + LINES { m.hands("see line") }
         }
         .Then(what) => if ok { m.texts.retain({ t => t.0 != what }); if m.texts.len() > 20 { let _ = try m.texts.remove(0) }; m.texts.push((what, text.clone())) } else { let path = if what.len() > 41 && what[40..].starts_with(":") { what[41..].clone() } else { what.clone() }; m.open.retain({ k => !(k.starts_with("gap ") && k.ends_with(" $path")) }) }
         .Hunted { room, q } => m.hunted(room, q, ok, text)
@@ -1185,6 +1186,8 @@ pub fn Model.halves(m: Model) -> bool { match m.pref("hours") { "12" => true, "2
 /// What a page has to know before it is drawn: which keys do what is on it, and what changed since the last time.
 pub fn Model.readies(mut m: Model) {
     m.settles()
+    // What you cannot see is not done to: a row that left the list is no longer chosen.
+    if !m.several.is_empty() { let seen = m.row_places(); m.several.retain({ p => seen.contains(p) }) }
     if m.at.clone() is .Thread { room, ask } && m.room(room) is .Some(i) { m.rooms[i].lays(ask) }
     m.hints = m.hinting()
     m.calls()

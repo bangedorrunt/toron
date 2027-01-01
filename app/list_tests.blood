@@ -735,3 +735,41 @@ test "jump numbers start at one and a shift press chooses the whole span" {
     m.on(shift ?? .Stay)
     assert m.several.len() == 3
 }
+
+test "a picked message match opens the find with words that the message has, without quotes" {
+    let m = some_threads(["One\n\nThe nightly job runs elsewhere now"])?
+    for (typed, found) in [("\"nightly job\"", "nightly job"), ("job elsewhere", "elsewhere"), ("nightly job", "nightly job")] {
+        m.on(.Find)
+        m.on(.Seek(typed.clone()))
+        let at = 0u64
+        if m.find is .Some(f) { for i in 0..f.hits.len() { if f.hits[i].seeks != "" { at = i; break } } }
+        if m.find is .Some(f) { for _ in 0..at { m.on(.Pick(1)) } }
+        m.on(.Take)
+        assert m.within is .Some(w) && w.text == found
+        m.on(.Hunt)
+    }
+}
+
+test "the shortcut goes to the last thread from elsewhere either way, and does nothing when there is only this one" {
+    let m = some_threads(["One", "Two", "Three"])?
+    for a in [0u64, 1, 2] { m.on(.Go(at(a))) }
+    m.on(.Go(.Settings { tab: "general" }))
+    m.on(.Recent(-1))
+    assert m.recent_at == .Some(at(2))
+    m.on(.RecentCancel)
+    let one = some_threads(["One"])?
+    one.on(.Go(at(0)))
+    one.on(.Recent(1))
+    assert one.recent_at is .None
+}
+
+test "a chosen thread that leaves the list is no longer chosen" {
+    let m = some_threads(["One", "Two"])?
+    for a in [0u64, 1] { m.on(.Choose { place: at(a), range: false }) }
+    m.readies()
+    assert m.several.len() == 2
+    m.on(.Put { spot: .Here, key: "order", value: "project" })
+    m.on(.Put { spot: .Here, key: "folded", value: "1" })
+    m.readies()
+    assert m.row_places().len() < 2 && m.several == m.row_places()
+}

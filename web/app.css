@@ -43,7 +43,7 @@ button{transition:scale .6s var(--bounce),background-color .2s,color .2s,opacity
 .view{position:absolute;inset:0;transition:opacity .35s,translate .55s var(--spring)}@starting-style{.view{opacity:0;translate:0 10px}}
 .brand{height:64px;display:flex;align-items:center;gap:9px;padding:0 16px;font-weight:680;font-size:calc(16px*var(--ui,100)/100);letter-spacing:-.02em;flex:none}
 .tool{display:grid;place-items:center;width:34px;height:34px;border-radius:50%;color:var(--fg);flex:none}
-.tool.on{background:var(--fill2)}
+.tool.on{background:var(--fill2)}.tool:disabled{opacity:.4;cursor:default}
 .find{display:flex;align-items:center;gap:2px;padding:0 10px 8px;flex:none}
 .find button:first-child{flex:1;display:flex;gap:9px;align-items:center;height:36px;padding:0 13px;border-radius:18px;background:var(--fill);color:var(--mute)}
 .list{width:100%;min-width:0;flex:1;overflow-y:auto;overscroll-behavior:contain;padding:0 10px 14px;scrollbar-width:none}.list::-webkit-scrollbar{display:none}.list.fade-top{-webkit-mask-image:linear-gradient(transparent,black 24px,black);mask-image:linear-gradient(transparent,black 24px,black)}.list.fade-bottom{-webkit-mask-image:linear-gradient(black,black calc(100% - 24px),transparent);mask-image:linear-gradient(black,black calc(100% - 24px),transparent)}.list.fade-top.fade-bottom{-webkit-mask-image:linear-gradient(transparent,black 24px,black calc(100% - 24px),transparent);mask-image:linear-gradient(transparent,black 24px,black calc(100% - 24px),transparent)}
