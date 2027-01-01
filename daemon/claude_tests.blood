@@ -125,3 +125,11 @@ test "Claude Code's compact boundary carries the tokens before and after the sum
     assert one.len() == 1 && one[0].kind == "use" && one[0].name == "compact" && one[0].given == "claude" && one[0].text == "Conversation compacted" && one[0].read == 2 && one[0].wrote == 2530
     assert one[0].at == (std.time.parse_rfc3339("2027-01-01T04:22:41.001Z") ?? return).ns / 1_000_000
 }
+
+test "a system line of another kind is not a compaction" {
+    let at = "\"timestamp\":\"2027-01-01T04:22:41.001Z\""
+    let one = said_in("{\"type\":\"system\",\"subtype\":\"task_notification\",$at,\"content\":\"A task ended\"}")?
+    assert one.is_empty()
+    let two = said_in("{\"type\":\"system\",\"subtype\":\"compact_boundary\",$at,\"content\":\"Conversation compacted\",\"compactMetadata\":{\"preTokens\":2,\"postTokens\":2530}}")?
+    assert two.len() == 1 && two[0].name == "compact"
+}
