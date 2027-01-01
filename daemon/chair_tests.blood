@@ -55,3 +55,43 @@ test "a chair told its place was taken does not write there over the new chair's
         }
     }
 }
+
+test "two chairs of one seat never write over one another, in any order" {
+    provide { std.sys.Host } {
+        let td = std.r#test.TempDir.with_prefix("toron-two-chairs")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let dir = std.r#test.TempDir.path(td)
+        let _ = try std.sys.Fs.make_dir_all("$dir/house/seats/duet")
+        let old = Works { repo: "$dir/repo", house: "$dir/house", name: "duet", epoch: 1 }
+        let new = Works { repo: "$dir/repo", house: "$dir/house", name: "duet", epoch: 2 }
+        let dead = "[\"TORON_KEY=1.1.dead\", \"TORON_EPOCH=1\"]"
+        let live = "[\"TORON_KEY=1.2.live\", \"TORON_EPOCH=2\"]"
+        for order in ["old late", "old early", "both at once"] {
+            let _ = try std.sys.Fs.remove(old.own("chair"))
+            let _ = try std.sys.Fs.remove(new.own("chair"))
+            let _ = try std.sys.Fs.remove(old.own("whose"))
+            let _ = try std.sys.Fs.remove(new.own("whose"))
+            if order == "old late" {
+                let _ = try std.sys.Fs.write_atomic(new.own("chair"), std.bytes.of_str(live))
+                new.stands("rests")
+                let _ = try std.sys.Fs.write_atomic(old.own("chair"), std.bytes.of_str(dead))
+                old.stands("there")
+            } else if order == "old early" {
+                let _ = try std.sys.Fs.write_atomic(old.own("chair"), std.bytes.of_str(dead))
+                old.stands("there")
+                let _ = try std.sys.Fs.write_atomic(new.own("chair"), std.bytes.of_str(live))
+                new.stands("rests")
+            } else {
+                let _ = try std.sys.Fs.write_atomic(old.own("chair"), std.bytes.of_str(dead))
+                let _ = try std.sys.Fs.write_atomic(new.own("chair"), std.bytes.of_str(live))
+                old.stands("there")
+                new.stands("rests")
+                let _ = try std.sys.Fs.write_atomic(old.own("chair"), std.bytes.of_str(dead))
+            }
+            assert (std.sys.Fs.read_text(new.own("chair")) ?? "") == live
+            assert new.stand() == "rests"
+            let (file, epoch) = newest_own("$dir/house", "duet", "chair")
+            assert epoch == 2 && (std.sys.Fs.read_text(file) ?? "") == live
+        }
+    }
+}

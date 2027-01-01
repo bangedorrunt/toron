@@ -68,8 +68,9 @@ pub fn hook_claude(c: Caller, word: str) -> u8 needs { std.sys.Host } {
         }
         "rest" | "wait" => {
             match (try { if word == "rest" { c.rest()? } else { c.waits()? } }).ok() ?? Rest.Gone {
-                .News { .. } | .Gone => {}
+                .News { text } => { if text != "" { std.sys.Stdio.eprintln(text) }; return 2 }
                 .Taken { why } => { std.sys.Stdio.eprintln(why); return 2 }
+                .Gone => {}
             }
         }
         "fail" => { let _ = try c.insist("/turn/fail", "${input.error ?? ""} ${input.error_details ?? ""} ${input.last_assistant_message ?? ""}") }

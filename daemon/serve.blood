@@ -584,6 +584,7 @@ priv layer Clockwork(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Pane
                     }
                     .Launch { seat, epoch } => {
                         let one = h.world.seats[seat]
+                        clear_older(h.dir, h.world.handle(seat), epoch)
                         let env: Vec<str> = ["TORON_KEY=${h.token(seat, epoch)}", "TORON_PORT=$port"]
                         notes(h.dir, now, "starts ${h.world.handle(seat)}, session $epoch")
                         // You just took it on, or toron is just up and opens your inbox there: then a terminal
