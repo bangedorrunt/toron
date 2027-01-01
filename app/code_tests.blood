@@ -683,3 +683,16 @@ test "a large file opened at a line shows the page that holds it and goes to the
     m.reply(m.asked[m.asked.len() - 1].0, true, std.json.encode(FilePage { path: "big.txt", from: 1000, total: 1500, text: "one\ntwo\n", more: false }))
     assert m.hand == "see line"
 }
+
+test "a bad pattern does not also say that the words are in no file, and a search that fails says so" {
+    let m = some_said([("Do", "Done")])?
+    m.on(.Seeks { text: "", how: "open" })
+    m.on(.Seeks { text: "[(", how: "" })
+    m.reply(m.out[m.out.len() - 1].id, true, std.json.encode(core.Passages { why: "That is not a pattern toron can read.", all: [] }))
+    assert !m.says("These words are in no file.")
+    m.on(.Seeks { text: "lamp", how: "" })
+    m.reply(m.out[m.out.len() - 1].id, true, std.json.encode(core.Passages { why: "", all: [core.Passage { path: "a.txt", line: 1, text: "lamp", at: [] }] }))
+    m.on(.Seeks { text: "lamps", how: "" })
+    m.reply(m.out[m.out.len() - 1].id, false, "", 500)
+    assert m.says("The search did not come through.") && view(m).all_of("hit-line").is_empty()
+}

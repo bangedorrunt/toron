@@ -95,3 +95,20 @@ test('focus that a redraw itself drops returns to the part it belongs to', () =>
   assert.equal(document.activeElement, again)
   assert.equal(on.isConnected, false)
 })
+
+test('from the field of the search in all files, arrows go into what was found and Enter opens the first', () => {
+  const w = world()
+  const did = []
+  const line = n => ({ offsetParent: {}, focus: () => did.push(`focus ${n}`), click: () => did.push(`click ${n}`) })
+  let lines = [line(1), line(2)], looking = false
+  w.root.querySelectorAll = s => s === '.found .hit-line' ? lines : []
+  w.root.querySelector = s => s === 'h4 .spin' && looking ? {} : null
+  const press = key => w.listeners.keydown.forEach(f => f({ key, target: w.node('.hunt input'), preventDefault() {}, stopPropagation() {} }))
+  press('ArrowDown'); press('ArrowUp'); press('Enter')
+  assert.deepEqual(did, ['focus 1', 'focus 2', 'click 1'])
+  looking = true
+  press('Enter')
+  lines = []
+  press('ArrowDown')
+  assert.equal(did.length, 3)
+})
