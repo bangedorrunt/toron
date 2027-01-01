@@ -215,3 +215,14 @@ test "a play that is killed takes its rex, programs and folder with it" { provid
         h.rex() == 0 && procs(h.top).is_empty() && !there(h.top)
     })
 } }
+
+test "cleaning a play leaves a stranger whose command only mentions its folder" { provide { std.sys.Host } {
+    let h = House.bare(toron()?)?
+    let cmd = std.sys.argv_command(["sh", "-c", "exec sleep 30 # ${h.top}"])
+    let child = std.sys.spawn_io(cmd, .{ stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true })?
+    let pid = std.sys.IoChild.pid(child).to_u64()
+    assert !procs(h.top).contains(pid)
+    clean(h.top)
+    assert (try std.sys.Process.kill(pid, 0)) is .Ok(_)
+    let _ = std.sys.IoChild.abort(move child)
+} }
