@@ -256,7 +256,7 @@ test "a bot elsewhere with a crew of its own has something built, once you let i
     let key = read("${h.repo}/.toron/seats/duet/door.key").trim()
     assert until(15_000, { => door_try(port, key, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}").0 == 200 })
     let _ = h.ask(.Some(1), "a door for the cat")?
-    assert until(10_000, { => read("${h.repo}/.toron/seats/duet/whose").trim() == "there" })
+    assert until(10_000, { => h.whose("duet") == "there" })
     let _ = door_tool(port, key, 2, "turn", "{}")?
     let wants = "{\"asks\":[{\"kind\":\"work\",\"text\":\"cut a hole\",\"check\":\"test -f hole\"}]}"
     // It is not run, you are asked, and once is enough.

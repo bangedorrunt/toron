@@ -17,4 +17,4 @@ jobs:
       - run: |
           bad=0; for n in $(seq 10); do echo "round $n"; blood test trials --release -k door --timeout 200 || bad=1; blood test trials --release -k "stands at rest" --timeout 200 || bad=1; done; exit $bad
         env: { TORON: /tmp/toron }
-# run 1
+# run epoch

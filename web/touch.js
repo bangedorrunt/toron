@@ -35,8 +35,11 @@ export function moves(root, app) {
   let field // Where you were typing before something was laid over it.
   let came = 0 // When this thread came up: what still loads then moves nothing, it just is there.
   let following = true // Whether the thread follows its live end; only a hand scrolling away lets go.
+  let chat_top = 0 // Where .chat stood at the last move or scroll, so the first hand move is seen.
+  const tops = new WeakMap() // The same for a running output's own box, without relying on its attributes.
   const at_end = n => Math.abs(n.scrollTop - (n.scrollHeight - n.clientHeight)) <= 8
   app.follow = () => { following = true }
+  app.paged = () => { const chat = $('.chat'); if (chat) chat_top = chat.scrollTop }
   let aim_el = null, aim_timer = 0, finger = false // A button inside the thread held by a resting hand.
   const aims = () => !!aim_el?.isConnected
   const loosen = () => {
@@ -48,17 +51,17 @@ export function moves(root, app) {
   }
   const hold = (el, chat) => {
     if (aim_el === el) return
-    if (el && chat) chat.scrollTo({ top: chat.scrollTop, behavior: 'instant' })
-    else if (!el) clearTimeout(aim_timer)
+    if (!el) { loosen(); return }
+    if (chat) chat.scrollTo({ top: chat.scrollTop, behavior: 'instant' })
     aim_el = el; aim_timer = 0
-    if (el && chat && !at_end(chat)) aim_timer = setTimeout(loosen, 1000)
+    if (chat && !at_end(chat)) aim_timer = setTimeout(loosen, 1000)
   }
   app.aim_before = () => aims() ? aim_el.getBoundingClientRect().top : null
   app.aim_after = top => {
     if (top === null || !aims()) return
     const d = aim_el.getBoundingClientRect().top - top
     const chat = $('.chat')
-    if (d && chat) chat.scrollTop += d
+    if (d && chat) { chat.scrollTop += d; chat_top = chat.scrollTop }
     if (chat && following && !at_end(chat) && !aim_timer) aim_timer = setTimeout(loosen, 1000)
   }
   app.before = () => {
@@ -72,13 +75,13 @@ export function moves(root, app) {
       if (comp?.width && box) { const r = box.getBoundingClientRect(), dy = comp.top - r.top; if (Math.abs(dy) > 60) glide(box, `translate(${comp.left - r.left}px,${dy}px)`, 560) }
       const now = $('.chat')
       if (now !== chat) { came = performance.now(); following = true }
-      if (now && now !== chat && app.back?.(now)) { following = at_end(now) }
-      else if (now && now !== chat && root.dataset.land === 'mine') { const say = [...now.querySelectorAll('.say')].pop(); if (say) now.scrollTop = say.offsetTop - 80 }
-      else if (now && now !== chat) now.scrollTop = now.scrollHeight
+      if (now && now !== chat && app.back?.(now)) { following = at_end(now); chat_top = now.scrollTop }
+      else if (now && now !== chat && root.dataset.land === 'mine') { const say = [...now.querySelectorAll('.say')].pop(); if (say) now.scrollTop = say.offsetTop - 80; chat_top = now.scrollTop }
+      else if (now && now !== chat) { now.scrollTop = now.scrollHeight; chat_top = now.scrollTop }
       // One who follows the end goes along with what comes. What lies under a resting hand
       // does not move: the shift after this draw cancels just the lines put above that button.
       else if (now && !aims() && following && now.scrollHeight !== high) {
-        now.scrollTo({ top: now.scrollHeight, behavior: performance.now() - came > 1500 && !move.calm() ? 'smooth' : 'auto' })
+        { now.scrollTo({ top: now.scrollHeight, behavior: performance.now() - came > 1500 && !move.calm() ? 'smooth' : 'auto' }); chat_top = now.scrollTop }
       }
       app.aim_after(aim_top)
       const over = $('.veil')
@@ -122,8 +125,8 @@ export function moves(root, app) {
       const end = pre.scrollHeight - pre.clientHeight, drawnEnd = +(pre.dataset.end ?? end)
       const atEnd = Math.abs(pre.scrollTop - end) <= 8 || Math.abs(pre.scrollTop - drawnEnd) <= 8
       pre.dataset.end = String(end)
-      if (pre.dataset.top === undefined) pre.dataset.top = String(pre.scrollTop)
-      if (pre.dataset.follow !== 'no' || atEnd) { pre.scrollTop = pre.scrollHeight; pre.dataset.top = String(pre.scrollTop); pre.dataset.follow = '' }
+      if (pre.dataset.follow !== 'no' || atEnd) { pre.scrollTop = pre.scrollHeight; pre.dataset.follow = '' }
+      tops.set(pre, pre.scrollTop)
     }
     for (const e of $$('.gave-edge')) { const most = Math.min(640, Math.floor(innerHeight * 0.6)); e.dataset.vmax = most; e.setAttribute('aria-valuemax', String(most)) }
   }
@@ -131,16 +134,16 @@ export function moves(root, app) {
   root.addEventListener('scroll', ev => {
     const p = ev.target
     if (p === $('.chat')) {
-      const now = p.scrollTop, was = +(p.dataset.top ?? now)
-      p.dataset.top = String(now)
+      const now = p.scrollTop, was = chat_top
+      chat_top = now
       if (at_end(p)) following = true
       else if (now < was - 1) following = false
       return
     }
     const gave = p.closest?.('.gave'); if (!gave) return
-    const now = gave.scrollTop, was = +(gave.dataset.top ?? now)
+    const now = gave.scrollTop, was = tops.get(gave) ?? now
+    tops.set(gave, now)
     const end = gave.scrollHeight - gave.clientHeight, drawnEnd = +(gave.dataset.end ?? end)
-    gave.dataset.top = String(now)
     if (at_end(gave) || Math.abs(now - drawnEnd) <= 8) gave.dataset.follow = ''
     else if (now < was - 1) gave.dataset.follow = 'no'
   }, true)

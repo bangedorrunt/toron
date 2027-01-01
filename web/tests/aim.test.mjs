@@ -5,13 +5,13 @@ import fs from 'node:fs'
 const src = fs.readFileSync(new URL('../touch.js', import.meta.url), 'utf8')
 
 function scene() {
-  let listeners = {}, globals = {}, above = 0, timers = new Map(), tid = 1, clock = 0
+  let listeners = {}, globals = {}, above = 0, timers = new Map(), tid = 1, clock = 0, slide = null
   const calls = []
   const chat = {
     _top: 880, clientHeight: 320, scrollHeight: 1200,
     get scrollTop() { return this._top },
-    set scrollTop(v) { this._top = Math.min(Math.max(0, v), Math.max(0, this.scrollHeight - this.clientHeight)) },
-    scrollTo(o) { calls.push(o); if (o.behavior !== 'smooth') this.scrollTop = o.top },
+    set scrollTop(v) { slide = null; this._top = Math.min(Math.max(0, v), Math.max(0, this.scrollHeight - this.clientHeight)) },
+    scrollTo(o) { calls.push(o); if (o.behavior === 'smooth') slide = { from: this._top, to: o.top }; else this.scrollTop = o.top },
     dataset: {},
     closest: sel => sel.includes('.chat') || sel.includes('.gave') ? chat : null,
   }
@@ -48,7 +48,16 @@ function scene() {
   const down = (target, pointerType = 'touch') => { for (const fn of listeners.pointerdown ?? []) fn({ target, pointerType }) }
   const send_ = (type, target = chat) => { for (const fn of listeners[type] ?? []) fn({ target }) }
   const global = type => { for (const fn of globals[type] ?? []) fn({}) }
-  const frame = (change = () => {}) => { const after = app.before(); change(); app.drawn(); after() }
+  const frame = (change = () => {}) => {
+    const after = app.before(); change(); app.drawn(); after()
+    // A browser sends a scroll event for each frame of a smooth slide, with the places in between.
+    if (slide) {
+      const next = Math.min(chat._top + 20, slide.to, Math.max(0, chat.scrollHeight - chat.clientHeight))
+      chat._top = next
+      for (const fn of listeners.scroll ?? []) fn({ target: chat })
+      if (chat._top >= slide.to - 1 || chat._top >= chat.scrollHeight - chat.clientHeight - 1) slide = null
+    }
+  }
   const end = () => chat.scrollHeight - chat.clientHeight
   const grow = n => { chat.scrollHeight += n; above += n }
   const grow_below = n => { chat.scrollHeight += n }
@@ -64,10 +73,10 @@ test('a mouse on Send outside the thread does not stop following', () => {
     globalThis.performance = { now: () => 20_000 }
     s.move(s.send)
     assert.equal(s.app.aim_before?.(), null, 'Send is not held')
-    s.frame(() => { s.grow(93) })
+    s.frame(() => { s.grow(500) })
     assert.ok(s.calls.some(c => c.behavior === 'smooth'), 'the line is followed')
-    s.frame(() => { s.grow(93) })
-    assert.ok(s.calls.some(c => c.behavior === 'smooth' && c.top === 1386), 'the next line is followed too')
+    s.frame(() => { s.grow(500) })
+    assert.ok(s.calls.some(c => c.behavior === 'smooth' && c.top === s.chat.scrollHeight), 'the next line is followed too')
   } finally { s.done() }
 })
 
@@ -134,8 +143,8 @@ test('a hand scrolling up during a slide stops following until it reaches the en
     s.frame()
     globalThis.performance = { now: () => 20_000 }
     s.frame(() => { s.grow(93) })
-    s.chat.dataset.top = String(s.end())
-    s.chat.scrollTop = s.end() - 20
+    s.chat.dataset.top = String(s.chat.scrollTop)
+    s.chat.scrollTop -= 20
     s.fire('scroll')
     const calls = s.calls.length, held = s.chat.scrollTop
     s.frame(() => { s.grow(93) })
@@ -163,4 +172,88 @@ test('typing or wheeling outside the thread during a slide does not stop followi
       assert.ok(s.calls.length > calls, 'the next line is still followed after $kind')
     } finally { s.done() }
   }
+})
+
+test('sliding off a held middle button before the second still follows to the end', () => {
+  const s = scene()
+  try {
+    s.frame()
+    s.set_above(-680)
+    const held_top = s.in_chat.getBoundingClientRect().top
+    s.move(s.in_chat)
+    assert.equal(s.app.aim_before?.(), held_top)
+    s.frame(() => { s.grow_below(93) })
+    assert.equal(s.chat.scrollTop, 880, 'still behind the end while holding')
+    s.move({ closest: () => null })
+    assert.equal(s.app.aim_before?.(), null, 'the hold is let go')
+    assert.ok(s.calls.some(c => c.behavior === 'smooth' && c.top === s.chat.scrollHeight), 'the thread goes to the end smoothly')
+    s.global('pointerup')
+  } finally { s.done() }
+})
+
+test('the very first scroll up after opening or a draw is seen, without any dataset on .chat', () => {
+  for (const after_draw of [false, true]) {
+    const s = scene()
+    try {
+      s.chat.scrollHeight = 5000
+      s.chat.scrollTop = 4680
+      s.app.paged()
+      s.frame()
+      if (after_draw) s.frame()
+      assert.equal(s.chat.dataset.top, undefined, '.chat keeps no dataset.top')
+      // First scroll event: a hand goes from the end up to 4680 -> 4000.
+      s.chat.scrollTop = 4000
+      s.fire('scroll')
+      const calls = s.calls.length, held = s.chat.scrollTop
+      s.frame(() => { s.grow(93) })
+      assert.equal(JSON.stringify(s.calls.slice(calls)), '[]', 'the next line does not pull after draw=' + after_draw + ' top=' + s.chat.scrollTop + ' calls=' + JSON.stringify(s.calls))
+      assert.equal(s.chat.scrollTop, held)
+      // Reaching the end by hand follows again.
+      s.chat.scrollTop = s.end()
+      s.fire('scroll')
+      s.frame(() => { s.grow(93) })
+      assert.ok(s.calls.length > calls, 'follows again at the end')
+    } finally { s.done() }
+  }
+})
+
+test('a running output box keeps its last place across a draw without dataset.top', () => {
+  const src2 = src
+  let listeners = {}, timers = new Map(), tid = 1, clock = 0
+  const gave = {
+    _top: 400, clientHeight: 200, scrollHeight: 600,
+    get scrollTop() { return this._top },
+    set scrollTop(v) { this._top = Math.min(Math.max(0, v), Math.max(0, this.scrollHeight - this.clientHeight)) },
+    dataset: {},
+    closest: sel => sel.includes('.gave') ? gave : null,
+  }
+  const root = {
+    dataset: {}, style: {}, children: [],
+    querySelector: () => null,
+    querySelectorAll: sel => sel.includes('.gave-edge') ? [] : sel.includes('.gave') ? [gave] : [],
+    addEventListener(type, fn) { (listeners[type] ??= []).push(fn) },
+  }
+  const prev = {}
+  for (const k of ['addEventListener', 'document', 'matchMedia', 'innerWidth', 'innerHeight', 'setTimeout', 'clearTimeout', 'getComputedStyle', 'ResizeObserver', 'performance']) prev[k] = globalThis[k]
+  globalThis.addEventListener = () => {}
+  globalThis.document = { documentElement: { dataset: {}, style: { setProperty() {} } }, body: { style: { setProperty() {} }, classList: { add() {}, remove() {} }, append() {} }, activeElement: null, addEventListener() {} }
+  globalThis.matchMedia = () => ({ matches: false })
+  globalThis.innerWidth = 1280; globalThis.innerHeight = 800
+  globalThis.setTimeout = (fn, ms) => { const id = tid++; timers.set(id, { at: clock + ms, fn }); return id }
+  globalThis.clearTimeout = id => timers.delete(id)
+  globalThis.getComputedStyle = () => ({ getPropertyValue: () => '' })
+  globalThis.ResizeObserver = undefined
+  globalThis.performance = { now: () => 10_000 }
+  const app = {}
+  eval(src2.replace(/export /g, '') + '; moves')(root, app)
+  try {
+    app.before()(); app.drawn()
+    gave.dataset.top = undefined // a draw renews its attributes
+    gave.scrollTop = 100
+    for (const fn of listeners.scroll ?? []) fn({ target: gave })
+    assert.equal(gave.dataset.follow, 'no', 'the first hand scroll up after a draw is seen')
+    gave.scrollHeight += 93
+    app.drawn()
+    assert.equal(gave.scrollTop, 100, 'new output does not pull the reader back')
+  } finally { for (const k in prev) globalThis[k] = prev[k] }
 })
