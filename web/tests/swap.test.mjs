@@ -13,7 +13,7 @@ const fragment = fs.readFileSync('tools/dev-swap.js', 'utf8')
 const wasm = fs.readFileSync(new URL('../app.wasm', import.meta.url))
 const { open, swap, set: setLive, record, give, put, places, watch, realAsk, get: getLive, reset } = new Function(
   source.split('// ---- together')[0].replace(/^import .*$/gm, '').replace(/^export /gm, '')
-  + '\nlet root = null, build = "", there = () => {}, gone = () => {}, says_so = () => {}'
+  + '\nlet build = "", there = () => {}, gone = () => {}, says_so = () => {}'
   + '\nconst tell = why => { const at = document.querySelector(".off-line"); if (at) at.textContent = why }, broke = () => {}'
   + '\n' + fragment.replace('if (typeof document !== \'undefined\' && app) {', 'if (false) {')
   + '\nreturn { open, swap, set: (a, r) => { app = a; root = r }, get: () => app, record: swap_record, give: swap_give, put: swap_put, places: swap_places, watch: swap_watch, realAsk: ask, reset: () => { swap_tail.length = 0 } }'

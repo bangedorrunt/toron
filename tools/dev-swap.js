@@ -31,7 +31,7 @@ async function swap(bytes) {
   if (swap_busy) return; swap_busy = true; const old = app, state = swap_places(), into = document.createElement('div'); root.after(into)
   let next = null
   try {
-    next = await open(bytes, into, swap_send, broke)
+    next = await open(bytes, into, swap_send, broken)
     next.kept(localStorage.getItem('toron') ?? '[]'); next.made(build)
     if (!/^(localhost|127(\.\d+){3}|\[::1\]|.+\.localhost)$/.test(location.hostname)) next.from(location.hostname.replace(/^\[|\]$/g, ''))
     if (!next.recall(old.saved())) throw new Error('it refused the old state')

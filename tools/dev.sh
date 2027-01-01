@@ -6,7 +6,7 @@ DIR=$(mktemp -d "${TMPDIR:-/tmp}/toron-dev-XXXXXX")
 trap 'kill ${APP:-} 2>/dev/null || true; rm -rf "$DIR"' EXIT INT TERM
 CC=${BLOOD_CC:-clang-20}; LD=${BLOOD_WASM_LD:-wasm-ld-20}; W=0; J=0; C=0
 join() { node tools/dev.js web/app.js tools/dev-swap.js "$DIR/app.js" "$DIR/app.webmanifest" "$W $J $C"; }
-page() { BLOOD_CC="$CC" BLOOD_WASM_LD="$LD" blood build app --dev --cdylib --target wasm32-unknown-unknown -o "$DIR/app.wasm"; }
+page() { BLOOD_CC="$CC" BLOOD_WASM_LD="$LD" blood build app --opt 0 --cdylib --target wasm32-unknown-unknown -o "$DIR/app.wasm"; }
 for f in web/*; do case "$(basename "$f")" in app.js|app.webmanifest|app.wasm|app.css) ;; *) ln -s "$PWD/$f" "$DIR/$(basename "$f")" ;; esac; done; cp web/app.css "$DIR/app.css"
 BLOOD_CC="$CC" BLOOD_WASM_LD="$LD" blood build daemon -o "$DIR/toron" && page && join
 export TORON_HOME="${TORON_HOME:-$DIR/home}"; "$DIR/toron" app --web "$DIR" --port 7717 & APP=$!

@@ -3,8 +3,9 @@ import fs from 'node:fs'
 const [src, fragment, out, manifest, stamp] = process.argv.slice(2)
 let text = fs.readFileSync(src, 'utf8')
 const patches = [
+  ['  const draw = () => {\n    due = false', '  const draw = () => {\n    due = false; if (ended) return'],
   ['  const page = {\n    draw,', "  const page = {\n    close() { if (ended) return false; const gone = !!e.page_close(app); ended = 'swapped'; return gone }, // dev swap frees the old wasm\n    draw,"],
-  ['async function follow(app, tell, there, gone) {', '// Dev swap: one feed and one stream follower stay with the live wasm.\nlet app = null\nasync function follow(tell, there, gone) {'],
+  ['async function follow(app, tell, there, gone) {', '// Dev swap: one feed and one stream follower stay with the live wasm.\nlet app = null, root = null\nasync function follow(tell, there, gone) {'],
   ['function follows(app) {', 'function follows() {'], ['  let app\n  addEventListener(\'error\'', '  addEventListener(\'error\''],
   ['  const root = document.body.appendChild(document.createElement(\'div\'))', '  root = document.body.appendChild(document.createElement(\'div\'))'],
   ['  app.streams = follows(app)', '  app.streams = follows()'], ['  follow(app, tell, () => keeps', '  follow(tell, () => keeps'],
