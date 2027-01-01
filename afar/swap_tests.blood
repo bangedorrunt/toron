@@ -1,0 +1,32 @@
+/// The development-only hot swap over a real toron and its real feed.
+namespace afar
+
+test "a new build of the page takes over without losing your place or the feed" { provide { std.sys.Host } {
+    let s = scene()?
+    defer s.end()
+    let key = s.h.now_at().seat("ada").key()
+    let _ = s.h.now_at().call("/said", .Some(std.json.encode(core.Said { at: trials.now(), id: "m0", kind: "text", text: "Before the swap" })), key)?
+    s.b.waits("document.querySelector('.chat')?.innerText.includes('Before the swap')")?
+    let chat = "document.querySelector('.chat')"
+    let _ = s.b.js("$chat.scrollTop = 40")?
+    let field = "document.querySelector('.comp textarea')"
+    s.b.press(field)?
+    s.b.types("hello world")?
+    let _ = s.b.js("$field.setSelectionRange(5, 5)")?
+    s.b.press(seen.named("Search"))?
+    s.b.waits("document.querySelector('.veil input')")?
+    s.b.types("lim")?
+    s.b.waits("document.querySelector('.veil input').value === 'lim'")?
+    let _ = s.b.js("$field.focus({ preventScroll: true }); $field.setSelectionRange(5, 5); return true")?
+    // The agent says something while the swap is being made.
+    let _ = s.h.now_at().call("/said", .Some(std.json.encode(core.Said { at: trials.now(), id: "m1", kind: "text", text: "During the swap" })), key)?
+    let _ = s.b.js("return window.toronSwap(await (await fetch('app.wasm', { cache: 'no-store' })).arrayBuffer())")?
+    s.b.waits("$field.value === 'hello world' && document.activeElement === $field && $field.selectionStart === 5 && $field.selectionEnd === 5 && document.querySelector('.veil input')?.value === 'lim' && $chat.scrollTop === 40")?
+    s.b.waits("document.querySelector('.chat')?.innerText.includes('During the swap')")?
+    // The same feed goes on after the swap.
+    let _ = s.h.now_at().call("/said", .Some(std.json.encode(core.Said { at: trials.now(), id: "m2", kind: "text", text: "After the swap" })), key)?
+    s.b.waits("document.querySelector('.chat')?.innerText.includes('After the swap')")?
+    s.b.types(" there")?
+    s.b.waits("$field.value === 'hello there world'")?
+    s.b.picture("after-swap")?
+} }
