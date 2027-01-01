@@ -68,14 +68,14 @@ export function painter(veil, pic, app, onDone = () => {}, opts = {}) {
     groups.append(b)
   }
   button('undo', 'Undo', undo)
-  button('save', 'Save', save)
+  button('save', 'Save', () => { keep_words(); save() })
   const deliver = () => canvas.toBlob(blob => {
     if (!blob) return
     if (opts.waiting) opts.replace?.(blob)
     else app.add?.([new File([blob], opts.name || 'painted.png', { type: 'image/png' })])
   })
-  button('add', 'Add to chat', () => { deliver(); shut() })
-  const done = () => { const waiting = opts.waiting; shut(); opts.done?.(); if (waiting) deliver() }
+  button('add', 'Add to chat', () => { keep_words(); deliver(); shut() })
+  const done = () => { const waiting = opts.waiting; keep_words(); shut(); opts.done?.(); if (waiting) deliver() }
   button('done', 'Done', done)
 
   function mark(m, c = ctx) {
@@ -140,15 +140,21 @@ export function painter(veil, pic, app, onDone = () => {}, opts = {}) {
     const r = canvas.getBoundingClientRect()
     return [Math.round((ev.clientX - r.left) * width / (r.width || 1)), Math.round((ev.clientY - r.top) * height / (r.height || 1))]
   }
+  // Words still being typed go onto the picture when you go on to anything else.
+  function keep_words() {
+    if (!input) return
+    if (input.value.trim()) { past.push([...marks]); marks.push({ kind: 'text', color, x0: input.at[0], y0: input.at[1], text: input.value.trim() }); redraw() }
+    input.remove(); input = null
+  }
   function label(at) {
     input = Object.assign(document.createElement('input'), { className: 'paint-label', placeholder: 'Words on the picture' })
     const r = canvas.getBoundingClientRect(), v = veil.getBoundingClientRect?.() ?? { left: 0, top: 0 }
     input.style.left = `${r.left - v.left + (at[0] / width) * (r.width || width)}px`
     input.style.top = `${r.top - v.top + (at[1] / height) * (r.height || height)}px`
+    input.at = at
     input.addEventListener('keydown', ev => {
       if (ev.key === 'Enter') {
-        if (input.value.trim()) { past.push([...marks]); marks.push({ kind: 'text', color, x0: at[0], y0: at[1], text: input.value.trim() }); redraw() }
-        input.remove(); input = null; ev.preventDefault(); ev.stopPropagation()
+        keep_words(); ev.preventDefault(); ev.stopPropagation()
       } else if (ev.key === 'Escape') { input.remove(); input = null; ev.preventDefault(); ev.stopPropagation() }
     })
     veil.append(input)
@@ -157,6 +163,7 @@ export function painter(veil, pic, app, onDone = () => {}, opts = {}) {
   canvas.addEventListener('pointerdown', ev => {
     ev.stopPropagation()
     if (live) return
+    keep_words()
     const [x, y] = point(ev)
     if (tool === 'erase') return erase(x, y)
     if (tool === 'text') return label([x, y])
