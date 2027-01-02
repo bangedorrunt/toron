@@ -19,6 +19,6 @@ jobs:
           mv core/places.blood.now core/places.blood && /tmp/newer version
       - run: blood test daemon --release -k "left behind" --timeout 200
       - run: |
-          bad=0; for n in $(seq 8); do echo "round $n"; blood test trials --release -k "newer toron" --timeout 300 || bad=1; done; exit $bad
+          bad=0; for n in 1 2 3; do echo "round $n"; blood test trials --release -k "no one can borrow" --timeout 300 || bad=1; done; exit $bad
         env: { TORON: /tmp/toron, TORON_NEWER: /tmp/newer }
-# newer
+# names

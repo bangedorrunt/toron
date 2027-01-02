@@ -71,6 +71,6 @@ test "a guest answers, you ask, the log holds both devices, and no one can borro
     // After a restart the log and who reads it still know.
     let _ = h.app()?
     assert h.said_on("Yes, ship") == "iPhone" && h.said_on("From the page") == "the app on this machine"
-    let log = h.run(["timeout", "5", "toron", "log"]).said
+    let log = h.run(["sh", "-c", "toron log & p=$$!; sleep 5; kill $$p"]).said
     assert log.contains("Yes, ship  (from iPhone)") && log.contains("From a shell  (from the terminal)")
 } }
