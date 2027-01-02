@@ -95,8 +95,8 @@ export function likes(root, app, tell) {
       to.focus({ preventScroll: true })
     },
     'see row chip'() {
-      const row = document.querySelector('.chip.lifted, .chip.on')
-      const to = row?.querySelector('[data-row-chip]')
+      const row = document.querySelector('.chip.lifted [data-row-chip]') ?? document.querySelector('.chip.on [data-row-chip]')
+      const to = row
       if (!to) return
       to.scrollIntoView({ block: 'nearest' })
       to.focus({ preventScroll: true })
@@ -169,7 +169,12 @@ export function likes(root, app, tell) {
     const now = root.dataset.hand ?? ''
     if (now === did) return
     did = now
-    const [, what, rest] = now.match(/^\d+ (\S+) ?(.*)$/s) ?? []
+    const words = now.split(' ').slice(1)
+    let what = words[0] ?? '', rest = words.slice(1).join(' ')
+    for (let n = Math.min(4, words.length); n > 1; n--) {
+      const key = words.slice(0, n).join(' ')
+      if (key in does) { what = key; rest = words.slice(n).join(' '); break }
+    }
     does[what]?.(what === 'part' ? Number(rest) : rest)
   }
   // Up and down through what stands in a list, once you are in it.

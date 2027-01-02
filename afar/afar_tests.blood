@@ -393,3 +393,33 @@ test "a row layout is still there after a reload" { provide { std.sys.Host } {
     s.b.waits("document.querySelector('.row-edit')")?
     assert s.b.measured("return [...document.querySelectorAll('[data-row-lane=middle] [data-row-chip]')].some(e => e.innerText.includes('Project')) ? 'yes' : 'no'")? == "yes"
 } }
+
+/// What stands in the box, and around it.
+priv const BOX: str = "[document.querySelector('.comp textarea').value, document.querySelector('.comp').innerText].join(' ')"
+
+test "a second device shows the sentence of the first, and when both write both sentences are there" { provide { std.sys.Host } {
+    let h = trials.House.new()?
+    defer { let _ = h.cmd(["app", "down"]); h.end() }
+    let _ = trials.runs(".", [], ["cp", "-r", "web", "${h.top}/bin/web"])
+    let _ = trials.runs("/", [], ["mkdir", "-p", "${h.top}/home/.toron"])
+    trials.write("${h.top}/home/.toron/door", "${trials.free_port()?} -")?
+    let app = h.app()?
+    let _ = h.now_at().join("ada", .Captain)?
+    let at = address(app, true)
+    let one = seen.Browser.at(at, 1280, 800, false)?
+    defer one.close()
+    one.waits("document.querySelector('.comp textarea')")?
+    one.press("document.querySelector('.comp textarea')")?
+    one.types("ship the queue")?
+    let two = seen.Browser.at(at, 390, 844, true)?
+    defer two.close()
+    // On a phone the list is shown first; the plus in the dock opens the composer.
+    two.waits("document.querySelector('.dock [aria-label=\"New thread\"]')")?
+    two.press("document.querySelector('.dock [aria-label=\"New thread\"]')")?
+    two.waits("document.querySelector('.comp textarea')?.value === 'ship the queue'")?
+    one.press("document.querySelector('.comp textarea')")?
+    two.press("document.querySelector('.comp textarea')")?
+    one.types(" tonight")?
+    two.types(" tomorrow")?
+    for b in [one.clone(), two.clone()] { b.waits("(s => s.includes('ship the queue tonight') && s.includes('ship the queue tomorrow'))($BOX)")? }
+} }

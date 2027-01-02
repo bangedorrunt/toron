@@ -74,6 +74,45 @@ function flow(el) {
   if (!move.calm()) walk(el)
 }
 
+/// This window's id, kept by this window alone across a reload.
+export const screen_id = tab => {
+  const had = tab(s => s.getItem('toron screen'))
+  if (had) return had
+  const made = [...crypto.getRandomValues(new Uint32Array(3))].join('-')
+  tab(s => s.setItem('toron screen', made))
+  return made
+}
+
+/// What holds the focus before a drawing changes the nodes.
+export function focus_held(root, at) {
+  if (!at || !root.contains(at)) return null
+  if (at.matches?.('textarea, input')) {
+    let start = null, end = null
+    try { start = at.selectionStart; end = at.selectionEnd } catch {}
+    return { at, value: at.value, start, end, dir: at.selectionDirection ?? 'none', label: at.getAttribute('aria-label') }
+  }
+  if (at.matches?.('[data-row-chip]')) return { at, chip: at.getAttribute('data-row-chip') }
+  return null
+}
+
+/// Brings the focus to the same field or row part after the nodes were changed.
+export function focus_restored(root, held) {
+  if (!held) return
+  if (held.chip != null) {
+    const now = root.querySelector(`[data-row-chip="${held.chip}"]`)
+    // A node that stayed in the tree may now stand for another part.
+    if (now && now !== held.at && (!held.at.isConnected || held.at.getAttribute('data-row-chip') !== held.chip)) now.focus({ preventScroll: true })
+    return
+  }
+  const now = held.at.isConnected ? held.at : [...root.querySelectorAll('textarea, input')].find(n => n.getAttribute('aria-label') === held.label)
+  const replaced = now !== held.at
+  if (now && (!document.activeElement || document.activeElement === document.body)) now.focus({ preventScroll: true })
+  if (now && held.start != null && (replaced || now.value !== held.value)) {
+    const [start, end, dir] = caret(held.value, now.value, held.start, held.end ?? held.start, held.dir)
+    try { now.setSelectionRange(start, end, dir) } catch {}
+  }
+}
+
 export function apply(root, changes) {
   for (const [op, place, a, b] of changes) {
     const at = place.reduce((n, i) => n.childNodes[i], root)
@@ -137,30 +176,14 @@ export async function open(wasm, root, out, broke) {
     // What stands there for a moment only is looked at again when that is over.
     for (const n of root.querySelectorAll('[data-until]')) if (n.until !== n.dataset.until) { n.until = n.dataset.until; setTimeout(soon, 5100) }
     // A drawing never takes the focus, the cursor or a letter from the field you are in. When a
-    // field has to be put in another one's place, the focus and the cursor go there in this step.
-    let held = null
-    if (changes.length) {
-      const at = document.activeElement
-      if (at?.matches?.('textarea, input') && root.contains(at)) {
-        let start = null, end = null
-        try { start = at.selectionStart; end = at.selectionEnd } catch {}
-        held = { at, value: at.value, start, end, dir: at.selectionDirection ?? 'none', label: at.getAttribute('aria-label') }
-      }
-    }
+    // field or a row part has to be put in another one's place, the focus and the cursor go there in this step.
+    const held = changes.length ? focus_held(root, document.activeElement) : null
     if (changes.length) { const after = page.before?.(); apply(root, changes); after?.() }
     // On a phone the settings menu is an overlay over the page; choosing a tab must bring its words back to the top.
     const menu = !!root.querySelector('.sets.menu-of')
     if (set_menu && !menu) root.querySelector('.sets .scroll')?.scrollTo?.(0, 0)
     set_menu = menu
-    if (held) {
-      const now = held.at.isConnected ? held.at : [...root.querySelectorAll('textarea, input')].find(n => n.getAttribute('aria-label') === held.label)
-      const replaced = now !== held.at
-      if (now && (!document.activeElement || document.activeElement === document.body)) now.focus({ preventScroll: true })
-      if (now && held.start != null && (replaced || now.value !== held.value)) {
-        const [start, end, dir] = caret(held.value, now.value, held.start, held.end ?? held.start, held.dir)
-        try { now.setSelectionRange(start, end, dir) } catch {}
-      }
-    }
+    focus_restored(root, held)
     flush()
     page.drawn?.()
     page.streams?.(read(e.page_streams(app)).split('\n').filter(Boolean))
@@ -430,7 +453,7 @@ async function follow(app, tell, there, gone) {
       if (tries || fresh) { tries = 0; tell(''); anew(); app.event('sends', null) }
       if (fresh) { fresh = false; there() }
       // A line this page cannot follow is of another build: then there is another page too.
-      if (!app.feed(said)) lost ??= setTimeout(give_way, 1500)
+      if (!app.feed(afresh_line(said))) lost ??= setTimeout(give_way, 1500)
     }).catch(() => 0)
     line = null; app.up = false
     // Let in anew it is a device anew, also for whoever rings it.
@@ -486,7 +509,7 @@ export async function ask(app, { id, path, body, once }) {
     if (k) await pause(250 * k)
     const stop = new AbortController(), late = once && setTimeout(() => stop.abort(), 8000)
     if (once) under.add(stop)
-    res = await fetch(url, { signal: stop.signal, ...body === null ? {} : { method: 'POST', body } }).catch(() => null)
+    res = await fetch(url, { signal: stop.signal, ...body === null ? {} : { method: 'POST', body, keepalive: path === 'draft' && body.length < 60_000 } }).catch(() => null)
     clearTimeout(late); under.delete(stop)
   }
   const away = once && (!res || res.status === 503 || res.status === 401)
@@ -510,16 +533,41 @@ function broken(why, ends) {
   const twice = Date.now() - (store(() => sessionStorage.broke) ?? 0) < 60000
   store(() => sessionStorage.broke = Date.now())
   const at = document.body.appendChild(make(['div', { class: 'veil lock broke' }, [['div', { class: 'dlg g thick', role: 'alertdialog', 'aria-label': 'This page broke' }, [
-    ['div', { class: 'bd mid' }, [['b', {}, ['This page broke']], ['p', { class: 'mute' }, ['Your agents work on without it, and what you wrote is kept.' + (twice ? ' It broke twice now. If it does so again, open it without the words that you did not send.' : '')]],
+    ['div', { class: 'bd mid' }, [['b', {}, ['This page broke']], ['p', { class: 'mute' }, ['Your agents work on without it, and what you wrote is kept.' + (twice ? ' It broke twice now. If it does so again, open it without the words you did not send on any of your screens.' : '')]],
       ['details', {}, [['summary', { class: 'faint' }, ['What went wrong']], ['pre', { class: 'pane' }, [String(why?.stack ?? why)]]]]]],
     ['div', { class: 'ft' }, [...twice ? [['button', { class: 'btn', 'data-afresh': '' }, ['Open without my words']]] : [], ['button', { class: 'btn main' }, ['Open it again']]]]]]]]))
   at.addEventListener('click', ev => {
     const b = ev.target.closest('button')
     if (!b) return
-    if ('afresh' in b.dataset) store(() => pieces(localStorage).forEach(p => localStorage.removeItem(MINE + p.name)))
+    if ('afresh' in b.dataset) {
+      store(() => pieces(localStorage).forEach(p => localStorage.removeItem(MINE + p.name)))
+      // A new screen id, and a mark for the first state line: what broke the page must not come back from the hub.
+      store(() => sessionStorage.removeItem('toron screen'))
+      store(() => sessionStorage.setItem('toron afresh', 'yes'))
+    }
     location.reload()
   })
   at.querySelector('.main').focus()
+}
+
+// On the first state after opening afresh, tell the hub to drop its drafts and take none of them back.
+export function afresh_line(said) {
+  const store = use => { try { return use(sessionStorage) } catch { return null } }
+  if (!store(s => s.getItem('toron afresh'))) return said
+  if (said.includes('\n')) return said
+  const at = said.indexOf('0 ')
+  if (at < 0) return said
+  let state
+  try { state = JSON.parse(said.slice(at + 2)) } catch { return said }
+  if (!state || !Array.isArray(state.drafts)) return said
+  const screen = store(s => s.getItem('toron screen')) ?? ''
+  for (const d of state.drafts) {
+    fetch('draft', { method: 'POST', keepalive: true, body: JSON.stringify({ to: d.to, screen, seq: Date.now(), gone: d.words }) }).catch(() => {})
+  }
+  store(s => s.removeItem('toron afresh'))
+  state.drafts = []
+  state.last = null
+  return said.slice(0, at + 2) + JSON.stringify(state)
 }
 
 // ---- together -----------------------------------------------------------------------------------
@@ -535,7 +583,11 @@ if (typeof document !== 'undefined' && document.body?.dataset.toron !== 'off') {
   app = await open(await (await fetch('app.wasm')).arrayBuffer(), root, x => ask(app, x), broken).catch(why => { broken(why, true); throw why })
   // Drafts and how you like it stay in this browser, if it lets them.
   const store = use => { try { return use(localStorage) } catch { return null } }
-  app.kept(store(s => s.getItem('toron') ?? JSON.stringify(pieces(s))) ?? '[]')
+  // Each window is one screen of yours, also when this one is opened again; a window's own id is not shared here.
+  const tab = use => { try { return use(sessionStorage) } catch { return null } }
+  const screen = screen_id(tab)
+  app.kept(store(s => s.getItem('toron') ?? JSON.stringify(pieces(s).filter(p => p.name !== 'screen').concat({ name: 'screen', value: screen }))) ?? '[]')
+  app.event('screen', null, screen)
   // It opens with what it had, unless that is of another build.
   const build = document.body.dataset.build ?? '', before = build && await had.get()
   app.made(build)
@@ -547,6 +599,9 @@ if (typeof document !== 'undefined' && document.body?.dataset.toron !== 'off') {
   document.addEventListener('visibilitychange', () => { if (document.hidden) save() })
   addEventListener('pagehide', save)
   app.keep = all => { for (const p of all) store(s => p.value == null ? s.removeItem(MINE + p.name) : s.setItem(MINE + p.name, p.value)); store(s => s.removeItem('toron')) }
+  // Words of a draft go to your other screens a moment after you pause.
+  let typed
+  root.addEventListener('input', () => { clearTimeout(typed); typed = setTimeout(() => app.event('sends', null), 1600) })
   app.copy = text => navigator.clipboard?.writeText(text[0] === '#' ? location.origin + location.pathname + text : text).catch(() => {})
   // An address of this app can lead to one of its threads, or bring words along for a new one.
   const lead = () => {

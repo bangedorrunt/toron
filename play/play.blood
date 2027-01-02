@@ -81,6 +81,8 @@ priv fn Play.at(mut p: Play, i: u64, path: str, body: str) -> Said {
         "pair" => { p.knock = p.now + 6000; return fine(std.json.encode(core.Invited { code: "TRY2PLAY", until: p.now + 300_000 })) }
         "reach" => { p.reach(parts[1]); return fine() }
         "steer" => { let s = std.json.decode<core.Steered>(body) ?? return no("do what?"); p.steer(s); return fine() }
+        // One page in this example: drafts and whereabouts stay on that page, and never come back as another's.
+        "draft" | "here" => return fine()
         // Where each project is, by its name.
         "rooms" => {
             let all: Vec<str> = []

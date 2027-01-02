@@ -60,6 +60,17 @@ test "a stand-in goes on for a crew that is at its limit, and nobody is stuck" {
     assert !p.w().open(0) && !p.w().seats.any({ s => s.stood })
 }
 
+test "the played hub takes a draft and a where without offering a go-on card" {
+    let p = begun(ADA)
+    assert p.ask("draft", std.json.encode(core.Word { to: "\"New\"", words: core.Sentence { text: "Half a thought" } })).ok
+    assert p.ask("here", std.json.encode(core.Last { screen: "first", at: "" })).ok
+    assert p.ask("here", std.json.encode(core.Last { screen: "second", at: "" })).ok
+    let feed = p.feed()
+    let line = feed.split("\n")[0]
+    let raw = line[2..]
+    assert raw.contains("\"drafts\":[]") && raw.contains("\"last\":null") && !raw.contains("Half a thought")
+}
+
 test "another machine is there once it is reached, and its projects are its own" {
     let p = Play {}
     assert !p.ask("m/studio/wish", "\"Have\"").ok

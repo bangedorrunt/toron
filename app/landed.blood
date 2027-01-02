@@ -70,6 +70,23 @@ priv fn one_landing(m: Model, r: Room, id: str) -> Vec<Node> {
         let out: Vec<str> = [f.path.clone() for f in files if tests.has(f.path)]
         if patch.trim() == "" { kids.push(words("p", "mute", "It changes more than can be shown, or nothing.")) }
         if files.len() > 1 { kids.push(listed_files(m, [Sum { path: f.path.clone(), plus: f.plus, minus: f.minus, tries: out.contains(f.path) } for f in files])) }
+        // What held this work up before it came here, and what its check said on the code before.
+        if r.brought(id) is .Some(a) {
+            let check = match r.world.asks[a].kind { .Work { check, .. } => check, _ => "" }
+            let weak = r.world.weak_of(a)
+            if check != "" || weak is .Some(w) && (w.check != "" || w.before != "" || !w.free.is_empty()) {
+                let lines: Vec<Node> = [words("b", "", "How it was checked")]
+                if check != "" { lines.push(words("p", "mono small", check)) }
+                if weak is .Some(w) {
+                    if w.before != "" { lines.push(words("p", "small", w.before)) }
+                    if !w.free.is_empty() {
+                        let places: Vec<str> = ["${p.file}:${p.line}" for p in w.free]
+                        lines.push(words("p", "small warn", "Its check also passes without ${w.free.len()} of the ${w.tried} places tried: ${std.text.join(places, ", ")}"))
+                    } else if w.tried > 0 { lines.push(words("p", "small", "Its check held all ${w.tried} places tried.")) }
+                }
+                kids.push(el("div", "box", lines).keyed("receipt"))
+            }
+        }
         for n in move patch_rows(m, r, Diff { key: short.clone(), patch, at: "$id:", tests: out }) { kids.push(n) }
     } else { kids.push(words("p", "mute", "Looking at it.")) }
     paper(top(m, [icon("git-commit-horizontal"), words("span", "cut", title)], [tool("list-tree", "All that landed", .Go(.Landed { room: r.who.clone(), id: "" }))]), kids, "file")

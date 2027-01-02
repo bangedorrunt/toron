@@ -54,5 +54,5 @@ test "a check that keeps a cache names no place" { provide { std.sys.Host } {
     assert until(30_000, { => h.paid(a) ?? false })
     assert until(20_000, { => (h.world() ?? core.World.new()).decisions.weak.len() == 1 })
     let weak = h.world()?.decisions.weak[0]
-    assert std.json.encode(weak) == "{\"ask\":$a,\"tried\":0,\"free\":[]}"
+    assert weak.ask == a && weak.tried == 0 && weak.free.is_empty() && weak.before == ""
 } }

@@ -15,6 +15,62 @@ test "code has its colors, its language or the name of its file, and one line fo
     assert !bad.contains("<script") && !bad.contains("<img src=x")
 }
 
+test "an answer with a fold never says a line with a bare less-than twice" {
+    let h = seen("<details><summary>Why</summary>\n\nif a < b then stop\n\n</details>")
+    assert (h.split("if a &lt; b then stop").len() - 1) == 1
+}
+
+test "a less-than before a tag does not swallow the fold" {
+    let h = seen("when a < b: <details><summary>why</summary>\n\nOne\n\n</details>")
+    assert h.contains("<details class=fold>") && h.contains("<summary>why</summary>")
+}
+
+/// The words of a line that stand outside `<...>` marks.
+priv fn words_outside_tags(s: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < s.len() {
+        let a = std.text.find_from(s, "<", i) ?? break
+        out.push(s[i..a])
+        let end = std.text.find_from(s, ">", a) ?? { out.push("<"); i = a + 1; continue }
+        i = end + 1
+    }
+    out.push(s[i..])
+    out
+}
+
+test "folding tags loses or doubles no letters, and puts no fold inside inline code" {
+    verify.property(name: "fold law", trials: 300) { mut t =>
+        let bits = ["<", ">", "`", "details", "/details", "summary", "/summary", "a", " "]
+        let line = ""
+        for _ in 0..t.pick(14) + 1 { line.push(bits[t.pick(bits.len())].clone()) }
+        let got = fold_tags(line.clone()).replace(FOLD, "<").replace(UNFOLD, ">").replace("details class=fold", "details")
+        if words_outside_tags(got.clone()) != words_outside_tags(line.clone()) { t.show("line", "words changed"); return false }
+        true
+    }
+}
+
+test "a tag inside inline code stays words, not a fold" {
+    let h = seen("Use `<details onclick=\"x\">` here")
+    assert !h.contains("<details class=fold>")
+    assert h.contains("&lt;details")
+}
+
+test "a details fold without a summary still folds" {
+    let h = seen("<details>plain words</details>")
+    assert h.contains("<details class=fold>")
+    assert !h.contains("<details>")
+}
+
+test "a details fold from an answer is safe and starts closed" {
+    let h = seen("<details onclick=\"globalThis.__t3Xss = 1\"><summary>Build logs</summary>\n\n```js\nlet a = 1\n```\n\n</details>")
+    assert h.contains("<details class=fold>") && h.contains("<summary>Build logs</summary>") && !h.contains("onclick") && !h.contains("data-do=\"run\"")
+    // Two folds stay apart, and a tag written inside a code block stays words.
+    let two = seen("<details><summary>First</summary>\n\nOne\n\n</details>\n\n<details><summary>Second</summary>\n\nTwo\n\n</details>\n\n```html\n<details><summary>Code</summary>\n```")
+    assert two.contains("<summary>First</summary>") && two.contains("<summary>Second</summary>")
+    assert two.contains("&lt;details&gt;") && two.contains("&lt;summary&gt;Code&lt;/summary&gt;")
+}
+
 test "a file of the project that an answer names opens at its line, and other words stay words" {
     for (text, at) in [("See `src/a.rs:12`.", "src/a.rs:12"), ("See `src/a.rs`.", "src/a.rs"), ("See [here](src/a.rs#L7).", "src/a.rs:7"), ("`/home/me/x/src/a.rs:3:9`", "src/a.rs:3"), ("`deep/b.rs`", "src/deep/b.rs"), ("[css](<web/a b.css>)", "web/a b.css"), ("`./README.md`", "README.md")] {
         assert "$text ${seen(text).contains("data-file=\"$at\"")}" == "$text true"

@@ -1,0 +1,55 @@
+namespace trials
+
+priv fn App.writes(a: App, screen: str, text: str) -> (u64, str) needs { std.sys.Net, std.sys.Fs } {
+    a.says("/draft", .Some(std.json.encode(core.Word { to: "\"New\"", screen: screen.clone(), seq: 1, words: core.Sentence { text: text.clone() } })))
+}
+
+test "a draft from one device is there for the other, also after toron was ended, and for no terminal" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    let a = h.app()?
+    let phone = App { key: a.lets_in("iPhone")?, ..a.clone() }
+    let pad = App { key: a.lets_in("iPad")?, ..a.clone() }
+    assert phone.writes("p", "ship the").0 == 200
+    assert phone.says("/here", .Some(std.json.encode(core.Last { screen: "p", at: "x" }))).0 == 200
+    // The terminal's key, which is also what a toron that reaches here shows, writes no draft and hears of none.
+    assert a.writes("t", "nothing").0 == 403
+    let (heard, _) = a.feed()?
+    assert heard.drafts.is_empty() && heard.last is .None
+    let _ = h.cmd(["down"])
+    assert h.cmd(["up"]).ok
+    let a = h.hall()?
+    let pad = App { house: a.house.clone(), ..pad }
+    let (state, _) = pad.feed()?
+    assert state.drafts.len() == 1 && state.drafts[0].words.text == "ship the" && state.drafts[0].from == "iPhone"
+    assert state.last is .Some(l) && l.from == "iPhone"
+    let (code, said) = pad.writes("i", "not that")
+    let held = std.json.decode<core.Held>(said) ?? core.Held { to: "" }
+    assert code == 200 && held.words.text == "ship the" && held.others.len() == 1 && held.others[0].words.text == "not that"
+} }
+
+test "no draft goes into a project's log or an agent's tools" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    let bo = h.join("bo", .Captain)?
+    let _ = h.ask(.Some(1), "Look at the repo")?
+    let brief = bo.start()?
+    let a = h.app()?
+    let phone = App { key: a.lets_in("iPhone")?, ..a.clone() }
+    assert phone.writes("p", "ship the queue at midnight").0 == 200
+    assert !read("${h.repo}/.toron/log").contains("ship the queue")
+    assert !brief.contains("ship the queue")
+    assert !bo.tool("look", "{\"what\":[\"ship the queue\"]}").contains("ship the queue at midnight")
+} }
+
+test "a draft goes to no terminal and no other machine" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    let a = h.app()?
+    let phone = App { key: a.lets_in("iPhone")?, ..a.clone() }
+    assert phone.writes("p", "only for my screens").0 == 200
+    // The terminal's key is also what a toron that reaches here shows.
+    assert a.writes("t", "nothing").0 == 403
+    let (heard, _) = a.feed()?
+    assert heard.drafts.is_empty() && heard.last is .None
+} }

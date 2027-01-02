@@ -1,0 +1,126 @@
+/// What the hub keeps of your drafts and where you were, and what it tells your screens.
+namespace toron
+
+/// A hub of its own, with the host's key and one guest called iPhone.
+fn draft_hub(dir: str) -> Hub needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dir.clone())?
+    Hub { home: dir.clone(), me: "", key: "host-key", name: "studio", port: 7716, shelf: Shelf { guests: [Kin { id: 1, name: "iPhone", seal: seal_of("phone-key"), since: now_ms(), used: now_ms() }] }, projects: [], machines: [] }
+}
+
+fn draft_word(screen: str, seq: u64, n: u64, text: str) -> str {
+    std.json.encode(core.Word { to: "\"New\"", screen: screen.clone(), seq, n, words: core.Sentence { text: text.clone() } })
+}
+
+fn draft_here(screen: str, at: str) -> str {
+    std.json.encode(core.Last { screen: screen.clone(), at: at.clone() })
+}
+
+fn says_draft(key: str, body: str) -> (u16, str) needs { std.sys.Host, http.Exchange } {
+    let res = http.call_exchange(http.TestReq.post("/draft").bearer(key.clone()).body_text(body.clone()))
+    (res.status, res.body_text() ?? "")
+}
+
+fn says_here(key: str, body: str) -> u16 needs { std.sys.Host, http.Exchange } {
+    http.call_exchange(http.TestReq.post("/here").bearer(key.clone()).body_text(body.clone())).status
+}
+
+fn draft_state(pump: bool, h: Hub) -> core.State needs { std.sys.Net } {
+    let out = std.bytes.Bytes.new()
+    let told = 0u64
+    let beat = 0i64
+    let lines: Vec<Line> = []
+    let _ = Hub.pump(h, pump, mut told, mut beat, mut lines, 1_000, mut out)
+    let first = std.text.from_utf8_lossy(out.view_of()).split("\n")[0]
+    std.json.decode<core.State>(first[2..]) ?? core.State { name: "", projects: [], machines: [] }
+}
+
+test "a draft word said twice, and an old word after a new one, change nothing more" { provide { std.sys.Host } {
+    let h = std.sync.Shared.new_mutex<Hub>(draft_hub("/tmp/toron-draft-twice")?)
+    defer h.release_mutex_with({ move h => { let _ = h } })
+    provide { Hall(h, "web"), http.WorkerLane.None, http.SseHub.None, Care(h), http.LiteralLookup } {
+        let first = draft_word("p", 1, 0, "ship")
+        let one = says_draft("phone-key", first.clone())
+        let two = says_draft("phone-key", first.clone())
+        assert one.0 == 200 && two.0 == 200 && one.1 == two.1
+        let held = std.json.decode<core.Held>(one.1) ?? core.Held { to: "" }
+        assert held.words.text == "ship" && held.from == "iPhone" && held.v == 1
+        let next = says_draft("phone-key", draft_word("p", 2, 1, "ship it"))
+        assert next.0 == 200
+        assert says_draft("phone-key", first.clone()).1 == next.1
+        let held = std.json.decode<core.Held>(next.1) ?? core.Held { to: "" }
+        assert held.words.text == "ship it" && held.v == 2
+        assert h.with_mutex({ mut h => h.shelf.drafts.len() }) == 1
+    }
+} }
+
+test "a guest that was put out sends no more draft, and what it wrote stays for the screens that remain" { provide { std.sys.Host } {
+    let h = std.sync.Shared.new_mutex<Hub>(draft_hub("/tmp/toron-draft-guest")?)
+    defer h.release_mutex_with({ move h => { let _ = h } })
+    provide { Hall(h, "web"), http.WorkerLane.None, http.SseHub.None, Care(h), http.LiteralLookup } {
+        assert says_draft("phone-key", draft_word("p", 1, 0, "ship the")).0 == 200
+        let gone = http.call_exchange(http.TestReq.post("/gone").bearer("host-key").body_text(std.json.encode(core.Part.Guest { id: 1 })))
+        assert gone.status == 200
+        assert says_draft("phone-key", draft_word("p", 2, 1, "ship the queue")).0 == 401
+        assert says_here("phone-key", draft_here("p", "\"New\"")) == 401
+        let kept = h.with_mutex({ mut h => (h.shelf.drafts.len(), h.shelf.drafts[0].words.text.clone()) })
+        assert kept == (1u64, "ship the")
+    }
+} }
+
+test "a hub started again between keeps the drafts and where you were" { provide { std.sys.Host } {
+    let dir = "/tmp/toron-draft-restart"
+    let first = draft_hub(dir.clone())?
+    let word = std.json.decode<core.Word>(draft_word("p", 1, 0, "ship the")) ?? core.Word { to: "" }
+    let _ = try Hub.drafts(mut first, word, "iPhone")
+    let again = std.json.decode<Shelf>(std.sys.Fs.read_text("$dir/projects") ?? "") ?? Shelf {}
+    assert again.drafts.len() == 1 && again.drafts[0].words.text == "ship the"
+    let restarted = Hub { shelf: again.clone(), ..draft_hub(dir.clone())? }
+    let _ = try Hub.here(mut restarted, core.Last { screen: "p", from: "iPhone", at: "\"New\"" })
+    let again = std.json.decode<Shelf>(std.sys.Fs.read_text("$dir/projects") ?? "") ?? Shelf {}
+    assert again.drafts.len() == 1 && again.drafts[0].n == 1
+    assert again.last is .Some(l) && l.screen == "p" && l.from == "iPhone"
+} }
+
+test "two hundred drafts stay apart, and one more does not move the others" { provide { std.sys.Host } {
+    let h = std.sync.Shared.new_mutex<Hub>(draft_hub("/tmp/toron-draft-many")?)
+    defer h.release_mutex_with({ move h => { let _ = h } })
+    provide { Hall(h, "web"), http.WorkerLane.None, http.SseHub.None, Care(h), http.LiteralLookup } {
+        for i in 0..200 {
+            let body = std.json.encode(core.Word { to: "{\"Thread\":{\"room\":\"1\",\"ask\":$i}}", screen: "p", seq: i + 1, n: 0, words: core.Sentence { text: "word $i" } })
+            assert says_draft("phone-key", body).0 == 200
+        }
+        let kept = h.with_mutex({ mut h => (h.shelf.drafts.len(), h.shelf.drafts[0].words.text.clone(), h.shelf.drafts[199].words.text.clone()) })
+        assert kept == (200u64, "word 0", "word 199")
+        let again = std.json.decode<Shelf>(std.sys.Fs.read_text("/tmp/toron-draft-many/projects") ?? "") ?? Shelf {}
+        assert again.drafts.len() == 200 && again.drafts[199].words.text == "word 199"
+    }
+} }
+
+test "a draft of 1 MB is refused with the word the page shows, and nothing is kept" { provide { std.sys.Host } {
+    let h = std.sync.Shared.new_mutex<Hub>(draft_hub("/tmp/toron-draft-big")?)
+    defer h.release_mutex_with({ move h => { let _ = h } })
+    provide { Hall(h, "web"), http.WorkerLane.None, http.SseHub.None, Care(h), http.LiteralLookup } {
+        let (code, said) = says_draft("phone-key", draft_word("p", 1, 0, "x".repeat(1_000_000)))
+        assert code == 413 && said == core.TOO_LONG
+        assert h.with_mutex({ mut h => h.shelf.drafts.is_empty() })
+        assert says_draft("phone-key", draft_word("p", 2, 0, "small")).0 == 200
+    }
+} }
+
+test "a terminal or another machine hears no drafts and cannot send one" { provide { std.sys.Host } {
+    let h = std.sync.Shared.new_mutex<Hub>(draft_hub("/tmp/toron-draft-tool")?)
+    defer h.release_mutex_with({ move h => { let _ = h } })
+    provide { Hall(h, "web"), http.WorkerLane.None, http.SseHub.None, Care(h), http.LiteralLookup } {
+        assert says_draft("phone-key", draft_word("p", 1, 0, "ship the")).0 == 200
+        assert says_here("phone-key", draft_here("p", "\"New\"")) == 200
+        // The host's key is what a terminal shows, and what a toron that reaches here shows.
+        assert says_draft("host-key", draft_word("t", 1, 0, "nothing")).0 == 403
+        assert says_here("host-key", draft_here("t", "\"New\"")) == 403
+        let now = h.with_mutex({ mut h => h.clone() })
+        let tool = draft_state(true, now.clone())
+        assert tool.drafts.is_empty() && tool.last is .None
+        let screen = draft_state(false, now.clone())
+        assert screen.drafts.len() == 1 && screen.drafts[0].words.text == "ship the"
+        assert screen.last is .Some(l) && l.screen == "p" && l.from == "iPhone"
+    }
+} }

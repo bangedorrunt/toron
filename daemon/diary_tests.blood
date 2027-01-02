@@ -19,6 +19,32 @@ test "what toron writes down about itself has a line each, and never takes more 
     }
 }
 
+test "a page's end is written down even after a small word just before, and a stream of small words never drops a later end" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/h")?
+        let b = Breaks {}
+        let b = b.hears("/h", 1_000, "it goes on. Error: a small one")
+        let b = b.hears("/h", 1_010, "it ended. Error: bang")
+        let lines = last_notes("/h", 10)
+        assert lines.any({ l => l.contains("it goes on. Error: a small one") })
+        assert lines.any({ l => l.contains("it ended. Error: bang") })
+        // Small words every half second for a minute hold no stretch open: both ends stand there.
+        std.sys.Fs.write_atomic("/h/diary", [])?
+        let b = Breaks {}
+        let b = b.hears("/h", 2_000, "it ended. first")
+        let i: u64 = 0
+        while i < 120 {
+            let b = b.hears("/h", 2_000 + i.to_i64() * 500, "it goes on. small")
+            i += 1
+        }
+        let b = b.hears("/h", 32_000, "it ended. half a minute later")
+        let lines = last_notes("/h", 100)
+        assert lines.any({ l => l.contains("it ended. first") })
+        assert lines.any({ l => l.contains("it ended. half a minute later") })
+        assert lines.len() <= 62
+    }
+}
+
 test "what a program says to nobody is cut to its end once it is long" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/h")?

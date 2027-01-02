@@ -12,3 +12,45 @@ test "a call that is told again counts once, as told last, for what you asked at
         assert took(h.world, "/t", 10).is_empty()
     }
 }
+
+/// What the log of one seat holds, counted straight from its lines: each `use` once, as told last.
+priv fn log_uses(house: str, handle: str) -> Vec<core.Said> needs { std.sys.Fs } {
+    let out: Vec<core.Said> = []
+    let about: Option<u64> = .None
+    for l in (std.sys.Fs.read_text("$house/seats/$handle/said") ?? "").split("\n") {
+        if !l.contains("\"kind\":\"for\"") && !l.contains("\"kind\":\"use\"") { continue }
+        let one = std.json.decode<core.Said>(l) catch { std.json.Bad { .. } => continue }
+        if one.kind == "for" { about = { let a: Option<u64> = try std.text.parse_u64(one.id); a } }
+        if one.kind != "use" || about is .None { continue }
+        let n = out.len()
+        if n > 0 && one.id != "" && out[n - 1].id == one.id { out[n - 1] = one } else { out.push(one) }
+    }
+    out
+}
+
+test "a sum of what models took is counted a second way from the log" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.SystemEnv } {
+        let h = House.open("/t", "/repo", "x", 1)?
+        defer House.close(move h)
+        rested(mut h, "claude:opus")?
+        h.tell(2, .Join { name: "cy", role: .Crew, model: "pi:cheap" })?
+        assert (try h.tell(3, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .None, kind: .Work { check: "", review: false }, text: "work", after: [] })) is .Ok(_)
+        assert (try h.tell(4, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .None, kind: .Work { check: "", review: false }, text: "more", after: [] })) is .Ok(_)
+        let _ = h.look(5)?
+        let opus = [core.Said { kind: "for", id: "0" }, core.Said { at: 5, id: "a", kind: "use", read: 100, wrote: 10 }, core.Said { at: 6, id: "a", kind: "use", read: 100, wrote: 50 }, core.Said { at: 7, id: "b", kind: "use", read: 200, wrote: 20 }, core.Said { kind: "for", id: "1" }, core.Said { at: 8, id: "c", kind: "use", read: 500, wrote: 5 }]
+        let cheap = [core.Said { kind: "for", id: "1" }, core.Said { at: 9, id: "d", kind: "use", read: 40, wrote: 2 }]
+        h.show(1, std.bytes.of_str(std.text.join([std.json.encode(s) for s in opus], "\n")).view_of())
+        h.show(2, std.bytes.of_str(std.text.join([std.json.encode(s) for s in cheap], "\n")).view_of())
+        let all = took(h.world, "/t", 10_000)
+        // Count a second way, from the log lines on disk, by hand.
+        let (calls, read, wrote) = (0u64, 0u64, 0u64)
+        for s in 1..h.world.seats.len() {
+            for one in log_uses("/t", h.world.handle(s)) { calls += 1; read += one.read; wrote += one.wrote }
+        }
+        let (got_calls, got_read, got_wrote) = (0u64, 0u64, 0u64)
+        for t in all { got_calls += t.calls; got_read += t.fresh + t.kept + t.put; got_wrote += t.wrote }
+        assert (got_calls, got_read, got_wrote) == (calls, read, wrote)
+        assert (got_calls, got_read, got_wrote) == (4u64, 840u64, 77u64)
+        assert all.any({ t => t.model == "cheap" && t.calls == 1 && t.fresh == 40 && t.wrote == 2 })
+    }
+}

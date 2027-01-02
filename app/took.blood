@@ -36,7 +36,7 @@ fn Model.stretch_name(m: Model, slot: i64, hours: bool, whole: bool) -> str {
 }
 
 /// A row of a list: what it is for, and what it took.
-priv struct Share { name: str, harness: str = "", sum: core.Took }
+priv struct Share { name: str, harness: str = "", sum: core.Took, landed: u64 = 0, back: u64 = 0 }
 priv fn none() -> core.Took { core.Took { at: 0, ask: 0, harness: "", model: "" } }
 
 /// Whether a machine still has a `/took` answer on its way.
@@ -107,6 +107,27 @@ priv fn gather(mut all: Vec<Share>, name: str, harness: str, t: core.Took) {
     let sum = none()
     sum.adds(t)
     all.push(Share { name: name.clone(), harness: harness.clone(), sum })
+}
+/// Landed work and work that came back in the stretch shown, for the model that wrote each program.
+fn Model.work_counts(m: Model, move models: Vec<Share>, first: i64, last: i64, hours: bool, only: Option<i64>) -> Vec<Share> {
+    for r in m.rooms {
+        for p in r.world.programs {
+            if p.asks.is_empty() { continue }
+            let a = p.asks[0]
+            if a >= r.times.ended.len() { continue }
+            let at = r.times.ended[a]
+            let slot = m.stretch(if at == 0 { m.now } else { at }, hours)
+            if slot < first || slot > last || only is .Some(c) && slot != c { continue }
+            let ran = core.runs_of(p.by.clone())
+            let i = 0
+            while i < models.len() && (models[i].name != ran.model || models[i].harness != ran.harness) { i += 1 }
+            if i < models.len() {
+                if p.stage is .Landed { models[i].landed += p.asks.len() }
+                else if p.stage is .Back { models[i].back += p.asks.len() }
+            }
+        }
+    }
+    models
 }
 priv fn ink(inks: Vec<str>, model: str) -> u64 { for i in 0..std.num.min(inks.len(), INKED) { if inks[i] == model { return i + 1 } }; 0 }
 
@@ -185,6 +206,7 @@ fn Model.took_page(m: Model) -> Vec<Node> {
         let r = m.rooms[i]
         gather(mut threads, if t.ask < r.world.asks.len() { "$i ${r.world.root(t.ask)}" } else { "$i" }, "", t)
     }
+    let models = m.work_counts(move models, first, last, hours, only)
     let when = if only is .Some(c) { m.stretch_name(c, hours, true) } else { "The last ${if hours { "24 hours" } else { "$count days" }}" }
     let without = [p.name.clone() for p in models if p.sum.blank > 0]
     kids.push(el("div", "took-sum", [
@@ -304,7 +326,7 @@ priv fn Model.took_row(m: Model, p: Share, by: str, sum: core.Took, inks: Vec<st
     let key = "took ${p.harness} ${p.name}"
     let shown = m.open.any({ k => k == key })
     let name = m.model_words("", "${p.harness}:${p.name}")
-    let out: Vec<Node> = [el("div", "set took-row", [el("i", "pip ink${ink(inks, p.name)}", []), mark_of(p.harness), el("button", "grow", [el("span", "named", [text(name), icon("chevron-down", if shown { "turned faint" } else { "faint" })]), words("small", "", steps), line]).with("aria-expanded", if shown { "true" } else { "false" }).when("click", .Fold(key.clone())), value]).keyed(key)]
+    let out: Vec<Node> = [el("div", "set took-row", [el("i", "pip ink${ink(inks, p.name)}", []), mark_of(p.harness), el("button", "grow", [el("span", "named", [text(name), icon("chevron-down", if shown { "turned faint" } else { "faint" })]), words("small", "", steps), words("small", "mute", "${p.landed} landed, ${p.back} came back"), line]).with("aria-expanded", if shown { "true" } else { "false" }).when("click", .Fold(key.clone())), value]).keyed(key)]
     if !shown { return out }
     let read = t.fresh + t.kept + t.put
     let known = t.tokens() - t.blank

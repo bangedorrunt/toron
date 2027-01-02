@@ -13,6 +13,9 @@ fn Kept.pieces(k: Kept) -> Vec<Piece> {
     for s in k.set { out.push(("set ${s.key}", s.value.clone())) }
     for a in k.aside { if secret_in(a.text) is .None { out.push((a.name(), std.json.encode(a))) } }
     for s in k.out { if secret_in(s.text) is .None { out.push((s.name(), std.json.encode(s))) } }
+    if k.screen != "" { out.push(("screen", k.screen.clone())) }
+    // Nothing is kept of it where the field holds a key, or its old words would be taken for taken out.
+    for x in k.minds { if !k.drafts.any({ d => std.json.encode(d.to) == x.to && secret_in(d.text) is .Some(_) }) { out.push(("mind ${x.to}", std.json.encode(x))) } }
     // What you quote for one place is one piece.
     let named: Vec<To> = []
     for q in k.quotes {
@@ -43,6 +46,11 @@ fn Kept.takes(mut k: Kept, p: Piece) {
         if k.drafts.any({ d => d.to == to && secret_in(d.text) is .Some(_) }) { return }
         k.drafts.retain({ d => d.to != to })
         if (try std.json.decode<Draft>(text)) is .Ok(d) { k.drafts.push(d) }
+    } else if name == "screen" {
+        k.screen = text.clone()
+    } else if name.starts_with("mind ") {
+        k.minds.retain({ x => x.to != name["mind ".len()..] })
+        if (try std.json.decode<core.Mind>(text)) is .Ok(x) { k.minds.push(x) }
     } else if name.starts_with("quotes ") {
         let to = std.json.decode<To>(name["quotes ".len()..]) ?? return
         if k.quotes.any({ q => q.to == to && (secret_in(q.text) is .Some(_) || secret_in(q.remark) is .Some(_)) }) { return }
@@ -92,7 +100,8 @@ pub fn Model.keeps(mut m: Model) -> Vec<Piece> {
 
 /// Another window here changed a piece. Where you are, and whom a new thread is for, is each window's own.
 pub fn Model.beside(mut m: Model, p: Piece) {
-    if p.name == "last" { return }
+    // Where you are, and which screen you are, are each window's own.
+    if p.name == "last" || p.name == "screen" { return }
     m.stored.retain({ x => x.name != p.name })
     if p.value is .Some(_) { m.stored.push(p.clone()) }
     m.kept.takes(p)
