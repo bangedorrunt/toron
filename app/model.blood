@@ -1486,7 +1486,10 @@ fn Model.is_away(m: Model, r: Room, t: Vec<u64>, how: How) -> bool {
     let mark = m.mark(r, t)
     if mark == "away" { return true }
     let days = std.text.parse_i64(m.ours(r, "tidy")) ?? 0
-    days > 0 && mark != "kept" && m.now - r.moved(t) > days * 86_400_000 && !m.notes(r, t[0]).pin
+    let note = m.notes(r, t[0])
+    // A snooze that has woken starts the inactivity span again.
+    let since = if note.later > 0 && note.later <= m.now { std.num.max(r.moved(t), note.later) } else { r.moved(t) }
+    days > 0 && mark != "kept" && m.now - since > days * 86_400_000 && !note.pin && note.later <= m.now
 }
 
 /// When a thread that you put off is back: at its time, or as soon as something new in it needs you. What was
