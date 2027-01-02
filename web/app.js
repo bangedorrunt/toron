@@ -83,6 +83,34 @@ export const screen_id = tab => {
   return made
 }
 
+/// What holds the focus before a drawing changes the nodes.
+export function focus_held(root, at) {
+  if (!at || !root.contains(at)) return null
+  if (at.matches?.('textarea, input')) {
+    let start = null, end = null
+    try { start = at.selectionStart; end = at.selectionEnd } catch {}
+    return { at, value: at.value, start, end, dir: at.selectionDirection ?? 'none', label: at.getAttribute('aria-label') }
+  }
+  if (at.matches?.('[data-row-chip]')) return { at, chip: at.getAttribute('data-row-chip') }
+  return null
+}
+
+/// Brings the focus to the same field or row part after the nodes were changed.
+export function focus_restored(root, held) {
+  if (!held) return
+  if (held.chip != null) {
+    if (!held.at.isConnected) root.querySelector(`[data-row-chip="${held.chip}"]`)?.focus({ preventScroll: true })
+    return
+  }
+  const now = held.at.isConnected ? held.at : [...root.querySelectorAll('textarea, input')].find(n => n.getAttribute('aria-label') === held.label)
+  const replaced = now !== held.at
+  if (now && (!document.activeElement || document.activeElement === document.body)) now.focus({ preventScroll: true })
+  if (now && held.start != null && (replaced || now.value !== held.value)) {
+    const [start, end, dir] = caret(held.value, now.value, held.start, held.end ?? held.start, held.dir)
+    try { now.setSelectionRange(start, end, dir) } catch {}
+  }
+}
+
 export function apply(root, changes) {
   for (const [op, place, a, b] of changes) {
     const at = place.reduce((n, i) => n.childNodes[i], root)
@@ -146,30 +174,14 @@ export async function open(wasm, root, out, broke) {
     // What stands there for a moment only is looked at again when that is over.
     for (const n of root.querySelectorAll('[data-until]')) if (n.until !== n.dataset.until) { n.until = n.dataset.until; setTimeout(soon, 5100) }
     // A drawing never takes the focus, the cursor or a letter from the field you are in. When a
-    // field has to be put in another one's place, the focus and the cursor go there in this step.
-    let held = null
-    if (changes.length) {
-      const at = document.activeElement
-      if (at?.matches?.('textarea, input') && root.contains(at)) {
-        let start = null, end = null
-        try { start = at.selectionStart; end = at.selectionEnd } catch {}
-        held = { at, value: at.value, start, end, dir: at.selectionDirection ?? 'none', label: at.getAttribute('aria-label') }
-      }
-    }
+    // field or a row part has to be put in another one's place, the focus and the cursor go there in this step.
+    const held = changes.length ? focus_held(root, document.activeElement) : null
     if (changes.length) { const after = page.before?.(); apply(root, changes); after?.() }
     // On a phone the settings menu is an overlay over the page; choosing a tab must bring its words back to the top.
     const menu = !!root.querySelector('.sets.menu-of')
     if (set_menu && !menu) root.querySelector('.sets .scroll')?.scrollTo?.(0, 0)
     set_menu = menu
-    if (held) {
-      const now = held.at.isConnected ? held.at : [...root.querySelectorAll('textarea, input')].find(n => n.getAttribute('aria-label') === held.label)
-      const replaced = now !== held.at
-      if (now && (!document.activeElement || document.activeElement === document.body)) now.focus({ preventScroll: true })
-      if (now && held.start != null && (replaced || now.value !== held.value)) {
-        const [start, end, dir] = caret(held.value, now.value, held.start, held.end ?? held.start, held.dir)
-        try { now.setSelectionRange(start, end, dir) } catch {}
-      }
-    }
+    focus_restored(root, held)
     flush()
     page.drawn?.()
     page.streams?.(read(e.page_streams(app)).split('\n').filter(Boolean))
