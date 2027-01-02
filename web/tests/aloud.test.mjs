@@ -60,8 +60,10 @@ function scene() {
       setStartBefore(n) { this.from = [n.order - 1, n.parentElement.childNodes[0].data.length] },
       setEndAfter(n) { this.to = [n.order, n.data.length] },
       getBoundingClientRect: () => ({ top: 100, bottom: 200, left: 100, width: 200 }),
-      // As in DOM Range: START_TO_END compares this.start with other.end; END_TO_START this.end with other.start.
-      compareBoundaryPoints(how, other) { return cmp(how === Range.START_TO_END ? this.from : this.to, how === Range.START_TO_END ? other.to : other.from) },
+      // DOM Range: "START_TO_END: compare the end boundary-point of this Range to the start boundary-point
+      // of sourceRange"; "END_TO_START: compare the start boundary-point of this Range to the end
+      // boundary-point of sourceRange".
+      compareBoundaryPoints(how, other) { return cmp(how === Range.START_TO_END ? this.to : this.from, how === Range.START_TO_END ? other.from : other.to) },
     }),
   }
   globalThis.SpeechSynthesisUtterance = class { constructor(text) { this.text = text } }
