@@ -221,6 +221,8 @@ pub struct Model {
     hand: str = ""
     hand_at: u64 = 0
     pub kept: Kept = Kept {}
+    /// Words other screens left unsaid, on their way to the hub under those screens' own names.
+    pub left: Vec<core.Word> = []
     /// What you took back, for when it had got there after all.
     back: Vec<Sent> = []
     /// The same as this browser has it, piece by piece.
@@ -380,6 +382,8 @@ priv enum About {
     Files { room: str }
     /// A word about the draft for the field of this name.
     Drafted(str)
+    /// Words another screen left unsaid, answered by the hub.
+    Left { screen: str, to: str, seq: u64 }
     Code { room: str, path: str }
     CodePage { room: str, path: str, from: u64 }
     /// A file as it was, for the lines between two changes.
@@ -1015,6 +1019,11 @@ pub fn Model.reply(mut m: Model, id: u64, ok: bool, text: str, status: u64 = 0) 
         .Keys(room) => if ok && m.room(room) is .Some(i) {
             m.rooms[i].keys = []
             for l in text.split("\n") { if l != "" { m.rooms[i].keys.push(l.clone()) } }
+        }
+        .Left { screen, seq, .. } => if ok {
+            // The hub took the word of the closed screen; only then does it leave this list, and the next goes.
+            m.left.retain({ (w) -> bool => !(w.screen == screen && w.seq == seq) })
+            m.drafted(text)
         }
         .Drafted(key) => if ok { m.drafted(text) } else if status == 413 {
             // The hub refused it: let what is in the box go another time, once it changes.

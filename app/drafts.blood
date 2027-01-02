@@ -54,6 +54,15 @@ fn Model.drafts_go(mut m: Model) {
         let w = m.kept.minds[i].next() ?? continue
         if !m.asked.any({ x => x.1 is .Drafted(k) && k == key }) { m.send("draft", .Some(std.json.encode(w)), .Drafted(key.clone())) }
     }
+    // Words of screens that closed go one at a time for each place, in order, and wait after a failed post.
+    let sent: Vec<str> = []
+    for w in m.left.clone() {
+        if sent.contains(w.to.clone()) { continue }
+        sent.push(w.to.clone())
+        let on_way = false
+        for x in m.asked { if x.1 is .Left { to, .. } && to == w.to { on_way = true } }
+        if !on_way { m.send("draft", .Some(std.json.encode(w.clone())), .Left { screen: w.screen.clone(), to: w.to.clone(), seq: w.seq }) }
+    }
 }
 
 /// What the hub has, settled with each field.
