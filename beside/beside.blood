@@ -638,13 +638,16 @@ fn theirs(root: str, what: str, cases: Vec<Vec<str>>) -> Vec<str> needs { std.sy
     defer { let _ = try std.sys.Fs.remove(file) }
     let rows: Vec<Vec<str>> = [if what == "rings" || what == "settled" { c[1..].to_vec() } else { c.clone() } for c in cases]
     std.sys.Fs.write(file, std.bytes.of_str(std.text.join([std.json.encode(c) for c in rows], "\n"))) catch { e => fail Broken { why: "$file: $e" } }
-    let exe = if what == "settled" { "/opt/node24/bin/node" } else { "node" }
+    let exe = (try std.os.env("NODE")).ok() ?? "node"
     let cmd = std.sys.argv_command(["sh", "-c", "$exe --no-warnings beside/beside.mjs \"$$1\" \"$$2\" < \"$$3\"", "sh", root.clone(), what.clone(), file.clone()])
     cmd.stdout = .Capture
-    let o = std.sys.Process.run_status(cmd) catch { e => fail Broken { why: "node: $e" } }
+    let o = std.sys.Process.run_status(cmd) catch { e => fail Broken { why: "$exe: $e" } }
     let out: Vec<str> = []
     for l in o.stdout.split("\n") { if l != "" { out.push(std.json.decode<str>(l) ?? "nonsense") } }
-    if out.len() != cases.len() { fail Broken { why: "t3code answered ${out.len()} of ${cases.len()}: ${o.stderr}" } }
+    if out.len() != cases.len() {
+        let hint = if what == "settled" { " (settled needs NODE supporting 'await using', Node 24 or newer)" } else { "" }
+        fail Broken { why: "t3code answered ${out.len()} of ${cases.len()}: ${o.stderr}$hint" }
+    }
     out
 }
 struct Broken { why: str }
