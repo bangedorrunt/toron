@@ -600,7 +600,8 @@ priv fn came_out(m: Model, r: Room, a: u64, name: str) -> Vec<Node> {
         for p in w.free {
             places.push(el("button", "file", [icon("file-text"), words("span", "grow cut mono", "${p.file}:${p.line}")]).when("click", .Look { path: p.file.clone(), line: p.line }).keyed("weak ${p.file}:${p.line}"))
         }
-        out.push(el("div", "set choice", [words("div", "", "Its check also passes without ${w.free.len()} of the ${w.tried} places tried"), el("div", "box", places)]).keyed("weak$a"))
+        let lead = if w.before == "" { "Its check also passes without ${w.free.len()} of the ${w.tried} places tried" } else { "${w.before} Its check also passes without ${w.free.len()} of the ${w.tried} places tried" }
+        out.push(el("div", "set choice", [words("div", "", lead), el("div", "box", places)]).keyed("weak$a"))
     }
     out
 }

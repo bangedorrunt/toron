@@ -63,7 +63,7 @@ pub struct Hole { pub file: str, pub line: u64 }
 /// `free` of them passed both checks twice. `tried` is 0 when the checks did not pass with nothing
 /// taken out or passed with all triable places taken out in a kept folder, so no place was judged.
 @derive(Eq, Hash, std.Json)
-pub struct Weak { pub ask: u64, pub tried: u64, pub free: Vec<Hole> = [] }
+pub struct Weak { pub ask: u64, pub tried: u64, pub free: Vec<Hole> = [], pub check: str = "", pub before: str = "" }
 
 /// The most of a day, of one change, and of what you have seen and said nothing against or called fine
 /// that is kept.
