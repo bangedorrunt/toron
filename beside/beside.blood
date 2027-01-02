@@ -8,7 +8,7 @@
 namespace beside
 
 /// Each part, and what it is.
-priv const PIECES: [(str, str); 22] = [
+priv const PIECES: [(str, str); 23] = [
     ("written", "how much of an answer shows while it is still being written")
     ("words", "every place of some words inside a thread")
     ("messages", "how well a message has what you look for")
@@ -31,6 +31,7 @@ priv const PIECES: [(str, str); 22] = [
     ("found", "what you look for inside a change")
     ("spoken", "what a formula says in words")
     ("rings", "what rings when a thread starts, needs you, ends or fails")
+    ("settled", "when a thread puts itself away by itself")
 ]
 /// Parts whose made-up cases look like real secrets to GitHub's guard, so no kept file is written for them.
 /// They stay with t3code where t3code lies (`beside`), and here as made-up cases when the test runs (SHAPES).
@@ -99,7 +100,7 @@ fn Dice.tex(mut d: Dice) -> str {
     } else { tex }
 }
 
-fn Dice.case(mut d: Dice, what: str, zones: Vec<(str, flow.Zone)>) -> Vec<str> {
+fn Dice.case(mut d: Dice, what: str, zones: Vec<(str, flow.Zone)>) -> Vec<str> fails { Broken } {
     let (place, zone) = zones[d.to(zones.len())]
     let now = d.moment(zone)
     match what {
@@ -218,13 +219,30 @@ fn Dice.case(mut d: Dice, what: str, zones: Vec<(str, flow.Zone)>) -> Vec<str> {
         "copied" => [d.block(2) for _ in 0..1 + d.to(3)]
         "tables" => { let n = 1 + d.to(3); let row = { let s = ""; s }; let out = row; for k in 0..1 + d.to(3) { let tag = if k == 0 { "th" } else { "td" }; out.push("<tr>"); for _ in 0..n { out.push("<$tag${if k == 0 { d.of(["", "", " align=\"right\"", " align=\"center\"", " align=\"left\""]) } else { "" }}>${d.words(1, true)}</$tag>") }; out.push("</tr>") }; [d.of(["markdown", "csv", "chat"]), "<table>$out</table>"] }
         "wait" => ["${now + (match d.to(4) { 0 => d.to(200).to_i64() * 1000 - 60_000, 1 => d.to(3000).to_i64() * flow.MINUTE, 2 => d.to(90).to_i64() * flow.MINUTE, _ => d.to(40).to_i64() * 24 * flow.HOUR })}", "$now"]
+        "settled" => {
+            let steps: Vec<str> = []
+            let ask_open = false
+            for _ in 0..1 + d.to(6) {
+                let can: Vec<str> = ["wait", "bringback", "pin", "tidy", "later"]
+                if !ask_open { can.push("ask") } else { can.push("answer") }
+                let step = d.of(can)
+                if step == "ask" { ask_open = true } else if step == "answer" { ask_open = false }
+                steps.push(step)
+            }
+            let (m, days, pinned, brought, status, snoozed, activity) = settled_replay(steps.clone())?
+            [std.json.encode(steps), "${m.now}", activity, days, pinned, brought, status, snoozed]
+        }
         "rings" => {
-            let steps = d.rings_story()
             let m = rings_begin()
             let t = core.Tidings {}
+            let steps: Vec<str> = []
             let shells: Vec<str> = []
-            for i in 0..steps.len() {
-                let (_, shell) = rings_step(mut m, mut t, steps[i].clone(), 4000 + i.to_i64() * 1000)
+            for _ in 0..3 + d.to(6) {
+                let can = rings_can(m)
+                if can.is_empty() { break }
+                let step = d.of(can)
+                let (_, shell) = rings_step(mut m, mut t, step.clone(), 4000 + steps.len().to_i64() * 1000)?
+                steps.push(step)
                 shells.push(shell)
             }
             let out: Vec<str> = [std.json.encode(steps)]
@@ -307,73 +325,212 @@ fn rings_begin() -> app.Model {
     m
 }
 
-/// One step of a story, sent as toron's own inputs. Returns what the page and daemon said, and
-/// the shell t3code would have after it.
-fn rings_step(mut m: app.Model, mut t: core.Tidings, step: str, at: i64) -> (str, str) {
+/// Feed one input to the page. The world has to be another one after it, or the step did not take.
+fn rings_feed(mut m: app.Model, mut t: core.Tidings, at: i64, x: core.In, step: str) fails { Broken } {
+    // Every line of a feed has a time of its own, or what was heard in the same moment is passed over.
+    let at = std.num.max(at, m.rooms[0].news + 1)
+    let before = core.World.seal(m.rooms[0].world.clone())
+    if !feed_in(mut m, "1", at, x.clone()) || core.World.seal(m.rooms[0].world.clone()) == before {
+        fail Broken { why: "step $step did not take: ${std.json.encode(x.clone())} asks=${std.json.encode(m.rooms[0].world.asks)}" }
+    }
+    t.hear(x)
+}
+
+/// Have the captain take a turn on what it owes, and follow what it is for.
+fn rings_wake(mut m: app.Model, mut t: core.Tidings, at: i64, step: str) -> u64 fails { Broken } {
+    let epoch = m.rooms[0].world.seats[1].epoch
     let w = m.rooms[0].world.clone()
-    let epoch = w.seats[1].epoch
+    let untold = false
+    for a in w.duties(1) { if !w.asks[a].told { untold = true } }
+    if w.seats[1].at is .Busy {
+        if untold { rings_feed(mut m, mut t, at, .ToolEnd { seat: 1, epoch }, step)? }
+    } else {
+        rings_feed(mut m, mut t, at, .Called(1), step)?
+        let epoch = m.rooms[0].world.seats[1].epoch
+        rings_feed(mut m, mut t, at, .TurnStart { seat: 1, epoch }, step)?
+    }
+    let _ = m.wants()
+    m.hear("p/1/said/1", core.Said { kind: "for", id: "0" })
+    m.rooms[0].world.seats[1].epoch
+}
+
+/// Which steps can happen to this one thread right now.
+fn rings_can(m: app.Model) -> Vec<str> {
+    let w = m.rooms[0].world.clone()
+    let out: Vec<str> = []
     let captain = 0u64
+    let ready = 0u64
     let yours = 0u64
     for a in 0..w.asks.len() {
         if !w.open(a) || w.asks[a].kind is .Note { continue }
         if captain == 0 && w.asks[a].to == .Some(1) { captain = a + 1 }
+        if ready == 0 && w.ready(a) && w.asks[a].to == .Some(1) { ready = a + 1 }
         if yours == 0 && w.asks[a].to == .Some(core.YOU) { yours = a + 1 }
     }
-    let asked = if captain > 0 { captain - 1 } else if yours > 0 { yours - 1 } else { 0 }
-    let fed: Vec<core.In> = []
-    match step {
-        "begin" => if captain == 0 { fed.push(.Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "Do it", after: [] }) }
-        "question" => if captain > 0 { fed.push(.Ask { by: 1, epoch, parent: .Some(captain - 1), to: .Some(core.YOU), kind: .Reply { choices: [] }, text: "Which one?", after: [] }) }
-        "answer" => if yours > 0 { fed.push(.Answer { by: core.YOU, epoch: 0, ask: yours - 1, ok: true, text: "Yes" }) }
-        "done" => if captain > 0 { fed.push(.Answer { by: 1, epoch, ask: captain - 1, ok: true, text: "It is done" }) }
-        "fail" => if captain > 0 { fed.push(.Answer { by: 1, epoch, ask: captain - 1, ok: false, text: "It broke" }) }
-        "drop" => if asked > 0 { fed.push(.Drop { by: core.YOU, epoch: 0, ask: asked, why: "given up" }) }
-        "stop" => {
-            fed.push(.Cap { seat: 1, epoch, until: core.HELD, why: "you stopped it" })
-            if asked > 0 { fed.push(.Drop { by: core.YOU, epoch: 0, ask: asked, why: "you stopped it" }) }
-        }
-        "away" => if !w.asks.is_empty() { m.on(.Away { room: "1", ask: w.asks[0].parent ?? 0, on: true }) }
-        "quiet" => if !w.routines.any({ r => r.name == "Look" }) {
-            fed.push(.Routine(.Set { id: .None, set: core.Routine { name: "Look", words: "See what broke", when: "every 1", to: 1, next: at + 1000, same: false } }))
-            fed.push(.Routine(.Due { id: 0, slot: at + 1000, next: at + 61_000, missed: 0, late: false }))
-            let a = w.asks.len()
-            if a < m.rooms[0].world.asks.len() { fed.push(.Answer { by: 1, epoch: m.rooms[0].world.seats[1].epoch, ask: a, ok: true, text: "" }) }
-        }
-        _ => {}
+    let capped = w.seats[1].at is .Capped { .. }
+    if captain == 0 && !capped { out.push("begin") }
+    if captain > 0 && !capped {
+        out.push("drop")
+        out.push("stop")
     }
-    for x in fed { if !feed_in(mut m, "1", at, x.clone()) { return ("!", "!") }; t.hear(x) }
+    if ready > 0 && !capped {
+        out.push("question")
+        out.push("done")
+        out.push("fail")
+    }
+    if yours > 0 { out.push("answer") }
+    if !w.routines.any({ r => r.name == "Look" }) && !capped { out.push("quiet") }
+    let thread = m.rooms[0].threads()
+    if !thread.is_empty() {
+        let how = m.rooms[0].stands(thread[0].clone(), m.rooms[0].waits())
+        if how is .Done && !m.is_away(m.rooms[0].clone(), thread[0].clone(), how.clone()) { out.push("away") }
+    }
+    out
+}
+
+/// One step of a story, sent as toron's own inputs. Returns what the page and daemon said, and
+/// the shell t3code would have after it. Stops with the step's name if an input does not take.
+fn rings_step(mut m: app.Model, mut t: core.Tidings, step: str, at: i64) -> (str, str) fails { Broken } {
+    if !rings_can(m).contains(step.clone()) { fail Broken { why: "step $step is not possible now" } }
+    let w = m.rooms[0].world.clone()
+    let captain = 0u64
+    let ready = 0u64
+    let yours = 0u64
+    for a in 0..w.asks.len() {
+        if !w.open(a) || w.asks[a].kind is .Note { continue }
+        if captain == 0 && w.asks[a].to == .Some(1) { captain = a + 1 }
+        if ready == 0 && w.ready(a) && w.asks[a].to == .Some(1) { ready = a + 1 }
+        if yours == 0 && w.asks[a].to == .Some(core.YOU) { yours = a + 1 }
+    }
+    if step == "away" {
+        let thread = m.rooms[0].threads()
+        assert !thread.is_empty()
+        let ask = thread[0][0].clone()
+        let was = m.is_away(m.rooms[0].clone(), thread[0].clone(), app.How.Done)
+        m.on(.Away { room: "1", ask, on: true })
+        if was || !m.is_away(m.rooms[0].clone(), thread[0].clone(), app.How.Done) {
+            fail Broken { why: "step $step did not take" }
+        }
+    } else {
+        match step {
+            "begin" => {
+                rings_feed(mut m, mut t, at, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "Do it", after: [] }, step)?
+                let _ = rings_wake(mut m, mut t, at, step.clone())?
+            }
+            "question" => {
+                let epoch = rings_wake(mut m, mut t, at, step.clone())?
+                rings_feed(mut m, mut t, at, .Ask { by: 1, epoch, parent: .Some(ready - 1), to: .Some(core.YOU), kind: .Reply { choices: [] }, text: "Which one?", after: [] }, step)?
+            }
+            "answer" => rings_feed(mut m, mut t, at, .Answer { by: core.YOU, epoch: 0, ask: yours - 1, ok: true, text: "Yes" }, step)?
+            "done" | "fail" => {
+                let epoch = rings_wake(mut m, mut t, at, step.clone())?
+                rings_feed(mut m, mut t, at, .Answer { by: 1, epoch, ask: ready - 1, ok: step == "done", text: if step == "done" { "It is done" } else { "It broke" } }, step)?
+            }
+            "drop" => rings_feed(mut m, mut t, at, .Drop { by: core.YOU, epoch: 0, ask: captain - 1, why: "given up" }, step)?
+            "stop" => {
+                let epoch = m.rooms[0].world.seats[1].epoch
+                rings_feed(mut m, mut t, at, .Cap { seat: 1, epoch, until: core.HELD, why: "you stopped it" }, step)?
+                rings_feed(mut m, mut t, at, .Drop { by: core.YOU, epoch: 0, ask: captain - 1, why: "you stopped it" }, step)?
+            }
+            "quiet" => {
+                rings_feed(mut m, mut t, at, .Routine(.Set { id: .None, set: core.Routine { name: "Look", words: "See what broke", when: "every 1", to: 1, next: at + 1000, same: false } }), step)?
+                rings_feed(mut m, mut t, at, .Routine(.Due { id: 0, slot: at + 1000, next: at + 61_000, missed: 0, late: false }), step)?
+                let a = m.rooms[0].world.asks.len() - 1
+                let epoch = rings_wake(mut m, mut t, at, step.clone())?
+                rings_feed(mut m, mut t, at, .Answer { by: 1, epoch, ask: a, ok: true, text: "" }, step)?
+            }
+            _ => fail Broken { why: "step $step is not one to play" }
+        }
+    }
     m.now = at + 20
+    m.call = ""
+    m.ring = ""
     m.on(.Go(.Home { room: "1", seat: 1 }))
     m.readies()
     let news = t.over(m.rooms[0].world.clone())
     let call = m.call.clone()
     let token = if call.starts_with("Given up") || call.starts_with("It could not be done") { "need" }
-        else if call.starts_with("Work began") { "run" }
+        else if call.starts_with("Work began") || call.starts_with("It goes on") { "run" }
         else if call.starts_with("Needs you") { "need" }
         else if call.starts_with("Done:") { "done" }
         else if m.ring.contains("needs") { "need" }
         else if m.ring.contains("done") { "done" }
-        else if !news.is_empty() { if news[0].1 is .Done { "done" } else { "need" } }
         else { "" }
     let now = m.rooms[0].world.clone()
-    let thread = m.rooms[0].threads()
-    let how = if thread.is_empty() { app.How.Done } else { m.rooms[0].stands(thread[0].clone(), m.rooms[0].waits()) }
-    let last = if thread.is_empty() || thread[0].is_empty() { 0 } else { thread[0][thread[0].len() - 1] }
-    let state = if now.asks.is_empty() { "idle" } else if how is .Work { "work" } else if how is .Ask { "ask" } else { "done" }
-    let away = !thread.is_empty() && m.is_away(m.rooms[0].clone(), thread[0].clone(), how.clone())
-    let quiet = last < now.asks.len() && now.quiet(last, .None)
-    let stopped = now.seats[1].at is .Capped { .. }
+    let threads = m.rooms[0].threads()
+    let thread = if captain > 0 { m.rooms[0].thread(captain - 1) ?? [] } else if !threads.is_empty() { threads[threads.len() - 1].clone() } else { [] }
+    let how = if thread.is_empty() { app.How.Done } else { m.rooms[0].stands(thread.clone(), m.rooms[0].waits()) }
+    let last = if thread.is_empty() { 0 } else { thread[thread.len() - 1] }
+    // t3code's status stands for what happened here, not for what the page called it.
+    let failed = news.any({ (x) -> bool => x.1 is .Vain })
+    let ended = news.any({ (x) -> bool => x.1 is .Done })
     let asking = false
-    for a in 0..now.asks.len() { if now.open(a) && now.asks[a].to == .Some(core.YOU) { asking = true } }
+    let working = false
+    for a in 0..now.asks.len() {
+        if !now.open(a) { continue }
+        if now.asks[a].to == .Some(core.YOU) { asking = true }
+        if now.asks[a].to == .Some(1) { working = true }
+    }
+    let state = if asking { "ask" } else if failed { "failed" } else if working { "work" } else if ended { "done" } else { "idle" }
+    let away = !thread.is_empty() && m.is_away(m.rooms[0].clone(), thread.clone(), how.clone())
+    let quiet = last < now.asks.len() && now.quiet(last, .None)
+    let stopped = (now.seats[1].at is .Capped { .. } || step == "drop") && !working && !asking
     let shell_words: Vec<str> = [state, if away { "yes" } else { "" }, if stopped { "yes" } else { "" }, if quiet { "yes" } else { "" }, if asking { "user_input" } else { "" }, "", ""]
     let shell = std.json.encode(shell_words)
     (token.clone(), shell)
 }
 
-/// A story of three to eight steps that really happen in toron.
-fn Dice.rings_story(mut d: Dice) -> Vec<str> {
-    let all = ["begin", "begin", "question", "answer", "done", "fail", "drop", "stop", "away", "quiet"]
-    [d.of(all) for _ in 0..3 + d.to(6)]
+/// Replays page actions and real inputs; returns the page and the facts t3code would see in its thread shell.
+fn settled_replay(steps: Vec<str>) -> (app.Model, str, str, str, str, str, str) fails { Broken } {
+    let m = rings_begin()
+    m.now = 1000
+    let days = "0"
+    let pinned = ""
+    let brought = ""
+    let snoozed = ""
+    let ask_open = false
+    let target = 0u64
+    let marks: Vec<core.Mark> = []
+    for step in steps {
+        m.now += 86_400_000
+        match step {
+            "ask" if !ask_open => {
+                rings_feed(mut m, mut core.Tidings {}, m.now, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "Do it", after: [] }, step.clone())?
+                let _ = rings_wake(mut m, mut core.Tidings {}, m.now + 1, step.clone())?
+                target = m.rooms[0].world.asks.len() - 1
+                ask_open = true
+            }
+            "answer" if ask_open => {
+                let at = m.now + 1
+                let ep = rings_wake(mut m, mut core.Tidings {}, at, step.clone())?
+                rings_feed(mut m, mut core.Tidings {}, at + 1, .Answer { by: 1, epoch: ep, ask: target, ok: true, text: "Done" }, step.clone())?
+                ask_open = false
+            }
+            "away" => { m.on(.Away { room: "1", ask: target, on: true }); brought = "away" }
+            "bringback" => { m.on(.Away { room: "1", ask: target, on: false }); if !m.rooms[0].world.asks.is_empty() { brought = "yes" } }
+            "pin" => { pinned = if pinned == "yes" { "" } else { "yes" }; m.on(.Note { room: "1", ask: target, key: "pin", value: pinned.clone() }) }
+            "tidy" => { days = "1"; m.on(.Put { spot: .Every, key: "tidy", value: days.clone() }) }
+            "later" => { snoozed = "${m.now + 86_400_000}"; m.on(.Note { room: "1", ask: target, key: "later", value: snoozed.clone() }) }
+            _ => {}
+        }
+        // What the page said to the hub's marks comes back in the state, as in a real browser.
+        let out = m.out.clone()
+        m.out = []
+        for o in out {
+            if o.path == "mark" || o.path.ends_with("/mark") {
+                let mark = std.json.decode<core.Mark>(o.body ?? "") ?? continue
+                marks.retain({ x => x.key != mark.key })
+                if mark.value != "" { marks.push(mark) }
+            } else { m.out.push(o.clone()) }
+        }
+        if !marks.is_empty() { assert m.feed("0 ${std.json.encode(core.State { name: "studio", projects: [core.Project { id: 1, path: "/src/lantern", name: "lantern", stand: .Up }], machines: [], marks: marks.clone() })}") }
+    }
+    m.now += 86_400_000
+    let how = if m.rooms[0].world.asks.is_empty() { app.How.Done } else { m.rooms[0].stands([target], m.rooms[0].waits()) }
+    let status = if m.rooms[0].world.asks.is_empty() { "idle" } else if how is .Work { "work" } else if how is .Ask { "ask" } else { "done" }
+    let activity = if target >= m.rooms[0].times.raised.len() { m.now } else { std.num.max(m.rooms[0].times.raised[target], m.rooms[0].times.ended[target]) }
+    let auto = if days == "0" { "" } else { days.clone() }
+    (m, auto, pinned, brought, status, snoozed, "$activity")
 }
 
 /// What toron makes of it.
@@ -448,16 +605,23 @@ fn ours(what: str, c: Vec<str>, f: app.Finder, tests: flow.Tests, zones: Vec<(st
             std.text.join(out, "|")
         }
         "wait" => flow.wait_label(std.text.parse_i64(c[0]) ?? 0, now)
+        "settled" => {
+            let steps: Vec<str> = std.json.decode<Vec<str>>(c[0]) ?? return "!"
+            let (m, _, _, _, _, _, _) = settled_replay(steps) catch { Broken { .. } => return "!" }
+            let target = if m.rooms[0].world.asks.is_empty() { 0 } else { m.rooms[0].world.root(m.rooms[0].world.asks.len() - 1) }
+            let how = if m.rooms[0].world.asks.is_empty() { app.How.Done } else { m.rooms[0].stands([target], m.rooms[0].waits()) }
+            if !m.rooms[0].world.asks.is_empty() && m.is_away(m.rooms[0].clone(), [target], how) { "yes" } else { "-" }
+        }
         "rings" => {
             let steps: Vec<str> = std.json.decode<Vec<str>>(c[0]) ?? return "!"
             let m = rings_begin()
             let t = core.Tidings {}
-            let out = ""
+            let tokens: Vec<str> = []
             for i in 0..steps.len() {
-                let (token, _) = rings_step(mut m, mut t, steps[i].clone(), 4000 + i.to_i64() * 1000)
-                out.push(if out == "" { token.clone() } else { "|$token" })
+                let (token, _) = rings_step(mut m, mut t, steps[i].clone(), 4000 + i.to_i64() * 1000) catch { Broken { .. } => return "!" }
+                tokens.push(token)
             }
-            out
+            std.text.join(tokens, "|")
         }
         _ => {
             if c[3] != "" { let w = flow.When.of("every ${c[3]}") ?? return "no time"; let (_, _, next) = w.due(zone, std.text.parse_i64(c[2]) ?? 0, now); return "$next" }
@@ -472,14 +636,18 @@ fn ours(what: str, c: Vec<str>, f: app.Finder, tests: flow.Tests, zones: Vec<(st
 fn theirs(root: str, what: str, cases: Vec<Vec<str>>) -> Vec<str> needs { std.sys.Host } fails { Broken } {
     let file = "/tmp/beside-${std.sys.Process.pid()}"
     defer { let _ = try std.sys.Fs.remove(file) }
-    let rows: Vec<Vec<str>> = [if what == "rings" { c[1..].to_vec() } else { c.clone() } for c in cases]
+    let rows: Vec<Vec<str>> = [if what == "rings" || what == "settled" { c[1..].to_vec() } else { c.clone() } for c in cases]
     std.sys.Fs.write(file, std.bytes.of_str(std.text.join([std.json.encode(c) for c in rows], "\n"))) catch { e => fail Broken { why: "$file: $e" } }
-    let cmd = std.sys.argv_command(["sh", "-c", "node --no-warnings beside/beside.mjs \"$$1\" \"$$2\" < \"$$3\"", "sh", root.clone(), what.clone(), file.clone()])
+    let exe = (try std.os.env("NODE")).ok() ?? "node"
+    let cmd = std.sys.argv_command(["sh", "-c", "$exe --no-warnings beside/beside.mjs \"$$1\" \"$$2\" < \"$$3\"", "sh", root.clone(), what.clone(), file.clone()])
     cmd.stdout = .Capture
-    let o = std.sys.Process.run_status(cmd) catch { e => fail Broken { why: "node: $e" } }
+    let o = std.sys.Process.run_status(cmd) catch { e => fail Broken { why: "$exe: $e" } }
     let out: Vec<str> = []
     for l in o.stdout.split("\n") { if l != "" { out.push(std.json.decode<str>(l) ?? "nonsense") } }
-    if out.len() != cases.len() { fail Broken { why: "t3code answered ${out.len()} of ${cases.len()}: ${o.stderr}" } }
+    if out.len() != cases.len() {
+        let hint = if what == "settled" { " (settled needs NODE supporting 'await using', Node 24 or newer)" } else { "" }
+        fail Broken { why: "t3code answered ${out.len()} of ${cases.len()}: ${o.stderr}$hint" }
+    }
     out
 }
 struct Broken { why: str }
@@ -489,6 +657,26 @@ fn smaller(what: str, c: Vec<str>) -> Vec<Vec<str>> {
     let out: Vec<Vec<str>> = []
     if what == "spoken" {
         for (from, to) in SPOKEN_SWAPS { out.push([c[0].clone().replace(from, to)]) }
+        return out
+    }
+    if what == "settled" {
+        let steps: Vec<str> = std.json.decode<Vec<str>>(c[0]) ?? return out
+        if steps.len() > 1 {
+            let shorter: Vec<str> = steps[..steps.len() - 1].to_vec()
+            let (m, days, pinned, brought, status, snoozed, activity) = settled_replay(shorter.clone()) catch { _ => return out }
+            let now = "${m.now}"
+            out.push([std.json.encode(shorter), now, activity, days, pinned, brought, status, snoozed])
+        }
+        return out
+    }
+    if what == "rings" {
+        let steps: Vec<str> = std.json.decode<Vec<str>>(c[0]) ?? return out
+        if steps.len() > 1 {
+            let less = c.clone()
+            let shorter: Vec<str> = steps[..steps.len() - 1].to_vec()
+            less[0] = std.json.encode(shorter)
+            out.push(less[..less.len() - 1].to_vec())
+        }
         return out
     }
     if !["words", "messages", "keys", "lists", "linked", "history", "titled", "way", "copied", "tables", "tests", "found"].any({ x => x == what }) { return out }
@@ -556,8 +744,8 @@ priv const BETTER: [(str, str, str); 8] = [
 ]
 
 fn on_purpose(what: str, c: Vec<str>, ours: str, theirs: str, zones: Vec<(str, flow.Zone)>) -> bool {
-    // Toron calls and rings for each thread's beginning and says "could not be done" as needs;
-    // t3code's phone rings on a change of phase and calls that failed.
+    // The only two differences: t3code's "The agent run failed." is "It could not be done" and rings as needs
+    // here; and where the page says "It goes on" for work that resumed, t3code's phase is still running.
     if what == "rings" {
         let mine = ours.split("|")
         let want = theirs.split("|")
@@ -566,8 +754,8 @@ fn on_purpose(what: str, c: Vec<str>, ours: str, theirs: str, zones: Vec<(str, f
             if mine[i] == want[i] { continue }
             let prev = ""
             for k in 0..i { if want[k] != "" { prev = want[k].clone() } }
+            if want[i] == "fail" && mine[i] == "need" { continue }
             if mine[i] == "run" && want[i] == "" && prev == "run" { continue }
-            if want[i] == "fail" && (mine[i] == "need" || mine[i] == "") { continue }
             return false
         }
         return true
@@ -599,11 +787,36 @@ fn hold(root: str, what: str, count: u64, seed: u64) -> bool needs { std.sys.Hos
     for p in PLACES { let b = std.sys.Fs.read("/usr/share/zoneinfo/$p") catch { _ => continue }; if flow.Zone.of(b.view_of()) is .Some(z) { zones.push((p.clone(), z.clone())) } }
     let d = Dice { r: std.rand.seeded(seed) }
     let (f, tests) = (app.Finder.new(), flow.Tests.new())
-    let cases = [d.case(what, zones) for _ in 0..count]
+    let cases: Vec<Vec<str>> = []
+    for _ in 0..count { cases.push(d.case(what, zones)?) }
     let said = theirs(root, what, cases)?
     let wrong: Vec<u64> = []
     let meant: u64 = 0
-    for i in 0..cases.len() { let mine = ours(what, cases[i], f, tests, zones); let theirs = if what == "found" { said[i].split("|")[0].clone() } else { said[i].clone() }; if mine != theirs { if on_purpose(what, cases[i], mine, said[i], zones) { meant += 1 } else { wrong.push(i) } } }
+    let played = if what == "settled" { ["ask", "answer", "wait", "bringback", "pin", "tidy", "later"] } else { ["run", "need", "done", "fail", "stop", "quiet", "away"] }
+    let seen: Vec<u64> = [0u64 for _ in played]
+    for i in 0..cases.len() {
+        let mine = ours(what, cases[i], f, tests, zones)
+        let theirs = if what == "found" { said[i].split("|")[0].clone() } else { said[i].clone() }
+        if what == "rings" || what == "settled" {
+            let steps: Vec<str> = std.json.decode<Vec<str>>(cases[i][0]) ?? []
+            if what == "rings" { for word in mine.split("|") { for k in 0..played.len() { if word == played[k] { seen[k] += 1; break } } } }
+            for step in steps { for k in 0..played.len() { if step == played[k] { seen[k] += 1; break } } }
+        }
+        if mine != theirs { if on_purpose(what, cases[i], mine, said[i], zones) { meant += 1 } else { wrong.push(i) } }
+    }
+    let few = count / 20
+    let short = [i for i in 0..played.len() if seen[i] < few]
+    if (what == "rings" || what == "settled") && count >= 1000 {
+        let list = ""
+        for i in 0..played.len() { list.push(" ${played[i]}=${seen[i]}") }
+        say("$what played:$list")
+        if !short.is_empty() {
+            let lack = ""
+            for i in short { lack.push(" ${played[i]} ${seen[i]}") }
+            say("$what: too few stories of:$lack")
+            return false
+        }
+    }
     say("$what: $count tried, ${wrong.len()} differ${if meant > 0 { ", $meant more on purpose" } else { "" }}")
     for i in wrong[..std.num.min(wrong.len(), 3)] {
         let small = cases[i].clone()

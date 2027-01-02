@@ -1020,10 +1020,24 @@ pub fn Model.reply(mut m: Model, id: u64, ok: bool, text: str, status: u64 = 0) 
             m.rooms[i].keys = []
             for l in text.split("\n") { if l != "" { m.rooms[i].keys.push(l.clone()) } }
         }
-        .Left { screen, seq, .. } => if ok {
-            // The hub took the word of the closed screen; only then does it leave this list, and the next goes.
-            m.left.retain({ (w) -> bool => !(w.screen == screen && w.seq == seq) })
-            m.drafted(text)
+        .Left { screen, seq, .. } => {
+            if ok {
+                m.left.retain({ (w) -> bool => !(w.screen == screen && w.seq == seq) })
+                m.drafted(text)
+            } else if status == 413 {
+                // The hub will never take it: put it by here, so it is found again and does not block the place.
+                let refused = core.Sentence {}
+                for w in m.left { if w.screen == screen && w.seq == seq { refused = w.words.clone() } }
+                m.left.retain({ (w) -> bool => !(w.screen == screen && w.seq == seq) })
+                let at = 0u64
+                while at < m.out.len() && m.out[at].id != id { at += 1 }
+                if at < m.out.len() { let _ = try m.out.remove(at) }
+                if refused.text.trim() != "" || !refused.files.is_empty() {
+                    let _ = try m.kept.aside.insert(0, Aside { at: m.now, text: refused.text, files: refused.files })
+                    while m.kept.aside.len() > ASIDES { let _ = try m.kept.aside.pop() }
+                }
+                m.drafts_go()
+            }
         }
         .Drafted(key) => if ok { m.drafted(text) } else if status == 413 {
             // The hub refused it: let what is in the box go another time, once it changes.
@@ -1472,7 +1486,10 @@ fn Model.is_away(m: Model, r: Room, t: Vec<u64>, how: How) -> bool {
     let mark = m.mark(r, t)
     if mark == "away" { return true }
     let days = std.text.parse_i64(m.ours(r, "tidy")) ?? 0
-    days > 0 && mark != "kept" && m.now - r.moved(t) > days * 86_400_000 && !m.notes(r, t[0]).pin
+    let note = m.notes(r, t[0])
+    // A snooze that has woken starts the inactivity span again.
+    let since = if note.later > 0 && note.later <= m.now { std.num.max(r.moved(t), note.later) } else { r.moved(t) }
+    days > 0 && mark != "kept" && m.now - since > days * 86_400_000 && !note.pin && note.later <= m.now
 }
 
 /// When a thread that you put off is back: at its time, or as soon as something new in it needs you. What was

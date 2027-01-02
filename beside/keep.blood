@@ -87,7 +87,8 @@ pub fn keep(root: str, count: u64, only: str, extra: str) -> u8 needs { std.sys.
         if UNKEPT.any({ x => x == name.clone() }) || only != "" && only != name { continue }
         let d = Dice { r: std.rand.seeded(1) }
         let share = (budget - used) / left
-        let cases = [d.case(name.clone(), zones.clone()) for _ in 0..count]
+        let cases: Vec<Vec<str>> = []
+        for _ in 0..count { cases.push(d.case(name.clone(), zones.clone())?) }
         if extra != "" && only == name { let one: Vec<str> = std.json.decode<Vec<str>>(extra) ?? []; cases.push(one) }
         let said = theirs(root.clone(), name.clone(), cases.clone())?
         let lines = keep_lines(name.clone(), cases, said, zones.clone(), share)

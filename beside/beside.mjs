@@ -143,7 +143,7 @@ const pieces = {
         lineage: { relationshipToParent: 'root', sideChat: false, workflowStep: false },
         pullRequests: [], linkedPullRequest: null, branchPullRequest: null,
         createdAt: at, updatedAt: at, archivedAt: null,
-        settledOverride: broughtBack === 'yes' ? 'active' : null,
+        settledOverride: broughtBack === 'away' ? 'settled' : broughtBack === 'yes' ? 'active' : null,
         pinnedAt: pinned === 'yes' ? at : null, autoSettleDisabledAt: null,
         snoozedUntil: ms(snoozedUntil), snoozedAt: snoozedUntil === '' ? null : at,
         latestRunId: status === 'work' ? 'r' : null,

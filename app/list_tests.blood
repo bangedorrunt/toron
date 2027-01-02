@@ -586,6 +586,23 @@ test "a note that toron did not take does not show as if it were there" {
     assert !m.is_away(r, r.thread(0) ?? [], .Done) && m.word != ""
 }
 
+test "a snoozed thread does not put itself away by itself before its time" {
+    let m = started("Build a log")?
+    let e = m.wakes(1)
+    m.log("1", 4000, .Answer { by: 1, epoch: e, ask: 0, ok: true, text: "It is there" })
+    let s = state(["lantern"])
+    s.marks = [core.Mark { key: core.set_key(0, "tidy"), value: "=7" }]
+    assert m.feed("0 ${std.json.encode(s)}")
+    m.on(.Note { room: "1", ask: 0, key: "later", value: "300000000" })
+    let r = m.rooms[0].clone()
+    m.now = 200_000_000
+    assert !m.is_away(r, r.thread(0) ?? [], .Done)
+    m.now = 700_000_000
+    assert !m.is_away(r, r.thread(0) ?? [], .Done)
+    m.now = 1_000_000_000
+    assert m.is_away(r, r.thread(0) ?? [], .Done)
+}
+
 test "a thread is seen when somebody can see it, and once each time you come to it" {
     let m = started("Build a log")?
     let e = m.wakes(1)

@@ -319,6 +319,7 @@ fn duo_case_two() -> str fails { std.json.Bad } {
     let m = Model { now: d.now }
     m.again(std.json.encode(all))
     d.win[0] = Window { m }
+    d.win[0].m.sends()
     d.collects(0)
     if !d.win[0].up.is_empty() {
         let (id, _) = d.win[0].up.remove(0) ?? return "no post"
@@ -331,6 +332,22 @@ fn duo_case_two() -> str fails { std.json.Bad } {
     for h in d.hub.all { if h.to == "\"New\"" { held = h.words.text.clone() } }
     if held != token { return "leftovers were lost when a post failed" }
     ""
+}
+
+test "a leftover the hub refuses for good is put by, and what waits behind it goes" {
+    let m = started("One")?
+    m.kept.screen = "c2"
+    m.left.push(core.Word { to: "\"New\"", screen: "a", seq: 1, n: 0, words: core.Sentence { text: "too long" } })
+    m.left.push(core.Word { to: "\"New\"", screen: "a", seq: 2, n: 0, words: core.Sentence { text: "the next one" } })
+    m.out = []
+    m.drafts_go()
+    assert m.out.len() == 1 && m.out[0].path == "draft"
+    let id = m.out[0].id
+    m.out = []
+    m.reply(id, false, core.TOO_LONG, 413)
+    assert m.left.len() == 1 && m.left[0].words.text == "the next one"
+    assert m.kept.aside.len() == 1 && m.kept.aside[0].text == "too long"
+    assert m.out.len() == 1 && (m.out[0].body ?? "").contains("the next one")
 }
 
 test "two windows with one store and one hub never bring sent words back into a field" {
