@@ -404,6 +404,7 @@ test "a second device shows the sentence of the first, and when both write both 
     let _ = trials.runs("/", [], ["mkdir", "-p", "${h.top}/home/.toron"])
     trials.write("${h.top}/home/.toron/door", "${trials.free_port()?} -")?
     let app = h.app()?
+    let _ = h.now_at().join("ada", .Captain)?
     let at = address(app, true)
     let one = seen.Browser.at(at, 1280, 800, false)?
     defer one.close()

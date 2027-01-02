@@ -10,7 +10,7 @@ const { apply, focus_held, focus_restored } = new Function(...names,
 
 function node(tag = 'DIV') {
   const n = {
-    tagName: tag.toUpperCase(), childNodes: [], parentNode: null, attrs: {}, dataset: {},
+    tagName: tag.toUpperCase(), childNodes: [], parentNode: null, attrs: {}, dataset: {}, value: '',
     className: '', classList: { contains: () => false, add() {}, remove() {} },
     setAttribute(k, v) { this.attrs[k] = String(v); if (k.startsWith('data-')) this.dataset[k.slice(5)] = String(v) },
     getAttribute(k) { return this.attrs[k] ?? null },
@@ -21,7 +21,14 @@ function node(tag = 'DIV') {
     remove() { if (this.parentNode) this.parentNode.childNodes.splice(this.parentNode.childNodes.indexOf(this), 1); this.parentNode = null; if (document.activeElement === this) document.activeElement = document.body },
     contains(x) { return x === this || this.childNodes.some(k => k.contains(x)) },
     focus() { document.activeElement = this },
-    querySelectorAll() { return [] },
+    setSelectionRange(start, end, dir) { this.selectionStart = start; this.selectionEnd = end; this.selectionDirection = dir },
+    querySelectorAll(sel) {
+      const tags = sel.split(',').map(x => x.trim().toUpperCase())
+      const out = []
+      const walk = el => { if (tags.includes(el.tagName)) out.push(el); for (const k of el.childNodes ?? []) walk(k) }
+      walk(this)
+      return out
+    },
     querySelector(s) {
       const m = s.match(/^\[data-row-chip="([^"]+)"\]$/)
       const walk = el => {
@@ -38,7 +45,7 @@ function node(tag = 'DIV') {
 globalThis.document = {
   body: node('body'),
   createElement: tag => node(tag),
-  createTextNode: t => ({ nodeType: 3, data: t, parentNode: null, replaceWith() {} }),
+  createTextNode: t => ({ nodeType: 3, tagName: '#TEXT', data: t, childNodes: [], parentNode: null, replaceWith() {} }),
 }
 const root = node('div')
 const edit = node('div'), top = node('div'), bottom = node('div')
@@ -65,4 +72,26 @@ test('focus follows a lifted chip that is made anew in another lane', () => {
   focus_restored(root, held)
   assert.equal(document.activeElement.getAttribute('data-row-chip'), 'title')
   assert.equal(document.activeElement.parentNode, bottom)
+})
+
+test('focus and caret come back to a field that the drawing replaced', () => {
+  const field_root = node('div')
+  const before = node('textarea')
+  before.setAttribute('aria-label', 'Describe the result you want')
+  before.value = 'ship it'
+  before.selectionStart = 5
+  before.selectionEnd = 5
+  before.selectionDirection = 'none'
+  field_root.append(before)
+  document.activeElement = before
+  const held = focus_held(field_root, before)
+  apply(field_root, [
+    ['k', [], [['textarea', { 'aria-label': 'Describe the result you want', value: 'ship it tomorrow' }, []]]],
+  ])
+  assert.equal(before.parentNode, null)
+  assert.equal(document.activeElement, document.body)
+  focus_restored(field_root, held)
+  assert.equal(document.activeElement.getAttribute('aria-label'), 'Describe the result you want')
+  assert.equal(document.activeElement.value, 'ship it tomorrow')
+  assert.equal(document.activeElement.selectionStart, 5)
 })
