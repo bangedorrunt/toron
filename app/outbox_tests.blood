@@ -14,6 +14,50 @@ priv fn away() -> (Model, To) fails { std.json.Bad } {
 priv fn Model.in_vain(mut m: Model) { let out = m.out.clone(); m.out = []; for o in out { m.reply(o.id, false, "") } }
 priv fn Model.out_now(m: Model) -> Vec<Out> { [o.clone() for o in m.out if o.path.ends_with("/tell")] }
 
+/// Cuts some of the lines on their way at random; the rest reach the log under their own `once`.
+priv fn cut_some(mut m: Model, mut r: std.rand.Rng, seen: Vec<str>) -> Vec<str> {
+    let names = seen.clone()
+    let sent = m.out.clone()
+    m.out = []
+    for o in sent {
+        // The same word keeps the same once across every cut and retry.
+        let body = o.body ?? ""
+        let at = std.text.find(body, "Word ") ?? continue
+        let end = std.text.find_from(body, "\"", at + 5) ?? body.len()
+        let n = std.text.parse_u64(body[at + 5..end].clone()) ?? continue
+        if n >= names.len() {
+            while names.len() <= n { names.push("") }
+            names[n] = o.once.clone()
+        } else { assert o.once == names[n] }
+        let ok = r.below(3) != 0
+        m.reply(o.id, ok, "")
+        // The daemon wrote the line under the same `once` and the page heard it back.
+        if ok { m.log_as("1", m.now, std.json.decode<core.In>(body) ?? continue, o.once.clone()) }
+    }
+    names
+}
+
+test "a line cut at random keeps every word once and in order" {
+    for round in 0..20u64 {
+        let r = std.rand.seeded(70 + round)
+        let (m, thread) = away()?
+        for n in 0..12 { m.types(thread, "Word $n") }
+        let once = cut_some(mut m, mut r, [])
+        let done = false
+        for _ in 0..400 {
+            let said = [a.text.clone() for a in m.w().asks if a.text.starts_with("Word ")]
+            if said.len() == 12 && m.kept.out.is_empty() && m.out.is_empty() { done = true; break }
+            m.now += 1_000
+            m.on(.Sends)
+            for _ in 0..20 { if m.out.is_empty() { break }; once = cut_some(mut m, mut r, once) }
+        }
+        assert done || "kept=${m.kept.out.len()} said=${[a.text.clone() for a in m.w().asks if a.text.starts_with("Word ")].len()} asked=${m.asked.len()} out=${m.out.len()} once=${once.len()} round=$round" == ""
+        let said = [a.text.clone() for a in m.w().asks if a.text.starts_with("Word ")]
+        assert std.text.join(said, ",") == "Word 0,Word 1,Word 2,Word 3,Word 4,Word 5,Word 6,Word 7,Word 8,Word 9,Word 10,Word 11" || "kept=${m.kept.out.len()} once=${once.len()} asked=${m.asked.len()} out=${m.out.len()} round=$round" == ""
+        assert once.len() == 12 && once.all({ x => x != "" }) && m.kept.out.is_empty() && view(m).all_of("unheard").is_empty()
+    }
+}
+
 test "what you say while toron is away stays in sight, and goes by itself in the order you said it" {
     let (m, thread) = away()?
     m.types(thread, "First")

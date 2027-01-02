@@ -34,3 +34,23 @@ test "the log says the device by what you said once there are two, and by nothin
 
 priv fn line(x: core.In, who: str) -> str { std.json.encode(core.Entry { at: 0, x: x.clone(), who: who.clone() }) }
 priv fn asks_for(text: str) -> core.In { .Ask { by: core.YOU, epoch: 0, parent: .None, to: .None, kind: .Work { check: "", review: false }, text: text.clone(), after: [] } }
+
+/// The first pull of what one seat said, after `n` lines of a thread.
+priv fn first_said(n: u64) -> u64 needs { std.sys.Fs, std.sys.Random } fails { HouseError } {
+    let h = House.open("/hush/$n", "/repo", "x", 1)?
+    defer House.close(move h)
+    h.tell(1, .Join { name: "bo", role: .Crew, model: "x:" })?
+    let one = std.bytes.of_str("${std.json.encode(core.Said { at: 1, id: "t", kind: "tool", name: "Bash", given: "{\"command\":\"make\"}", text: "one line of what it said" })}\n")
+    for _ in 0..n { h.show(1, one) }
+    let out = std.bytes.Bytes.new()
+    h.shown(1, 0, mut out)
+}
+
+test "a thread of 10,000 messages sends no more at first than one of 100 and one chunk" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        let few = match (try first_said(100)) { .Ok(x) => x, .Err(e) => { std.test.fail_msg("few: $e"); return } }
+        let many = match (try first_said(10_000)) { .Ok(x) => x, .Err(e) => { std.test.fail_msg("many: $e"); return } }
+        assert few > 0 && many > 0
+        assert many <= few + CHUNK && many <= 300_000
+    }
+}
