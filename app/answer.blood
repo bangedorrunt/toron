@@ -12,16 +12,42 @@ fn html_of(markdown: str, base: str = "", files: Vec<str> = [], shown: str = "",
 /// A formula waits between these two until the Markdown is through; no keyboard has them.
 priv const HOLDS: str = "\u{E0F1}"
 priv const LETS_GO: str = "\u{E0F2}"
+priv const FOLD: str = "\u{E0F3}"
+priv const UNFOLD: str = "\u{E0F4}"
+
+/// Only `<details>` and `<summary>` become folds; every attribute an answer put on them is left out.
+priv fn fold_tags(text: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < text.len() {
+        let a = std.text.find_from(text, "<", i) ?? break
+        out.push(text[i..a])
+        let next = (try std.text.find_from(text, ">", a)).ok()
+        if next is .None { out.push(text[a..]); break }
+        let end = next ?? 0
+        let tag = text[a + 1..end].trim().clone()
+        let parts = std.text.split_whitespace(tag)
+        let name = if parts.is_empty() { "" } else { parts[0].clone() }
+        let bare = if name.starts_with("/") { name[1..].clone() } else { name.clone() }
+        if ["details", "summary"].any({ x => x == bare }) {
+            out.push(if name.starts_with("/") { "$FOLD/$bare$UNFOLD" } else if bare == "details" { "${FOLD}details class=fold$UNFOLD" } else { "$FOLD$bare$UNFOLD" })
+        } else { out.push(text[a..end + 1]) }
+        i = end + 1
+    }
+    out.push(text[i..])
+    out
+}
 
 /// The title of a piece of code goes along with its language, and formulas are not read as Markdown.
 priv fn noted(markdown: str) -> str {
-    let sums = markdown.contains("$") || markdown.contains("\\(") || markdown.contains("\\[")
-    if !sums && !markdown.contains("```") && !markdown.contains("~~~") { return markdown.clone() }
+    let text = markdown.replace(FOLD, "").replace(UNFOLD, "")
+    let sums = text.contains("$") || text.contains("\\(") || text.contains("\\[")
+    if !sums && !text.contains("```") && !text.contains("~~~") && !text.contains("<details") && !text.contains("<summary") { return text }
     let out: Vec<str> = []
     let words: Vec<str> = []
     // What closes the piece of code we are in.
     let wall = ""
-    for line in markdown.split("\n") {
+    for line in text.split("\n") {
         let bare = line.trim()
         if wall != "" {
             out.push(line.clone())
@@ -30,7 +56,7 @@ priv fn noted(markdown: str) -> str {
         }
         let n = runs(bare, "`")
         if n < 3 || bare[n..].contains("`") { n = runs(bare, "~") }
-        if n < 3 { words.push(line.clone()); continue }
+        if n < 3 { words.push(if text.contains("<details") || text.contains("<summary") { fold_tags(line.clone()) } else { line.clone() }); continue }
         if !words.is_empty() { out.push(formulas_in(std.text.join(words, "\n"), sums)); words = [] }
         wall = bare[..n].clone()
         let info = bare[n..].trim()
@@ -100,7 +126,8 @@ priv fn closed_at(text: str, close: str, from: u64) -> Option<u64> {
 
 /// What was held, as the formula that it is, beside the letters it was written in: which of them shows is your choice.
 priv fn let_go(html: str) -> str {
-    if !html.contains(HOLDS) { return html.clone() }
+    let html = html.replace(FOLD, "<").replace(UNFOLD, ">")
+    if !html.contains(HOLDS) { return html }
     let out = ""
     let first = true
     for part in html.split(HOLDS) {
