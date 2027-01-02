@@ -15,6 +15,15 @@ test "code has its colors, its language or the name of its file, and one line fo
     assert !bad.contains("<script") && !bad.contains("<img src=x")
 }
 
+test "a details fold from an answer is safe and starts closed" {
+    let h = seen("<details onclick=\"globalThis.__t3Xss = 1\"><summary>Build logs</summary>\n\n```js\nlet a = 1\n```\n\n</details>")
+    assert h.contains("<details class=fold>") && h.contains("<summary>Build logs</summary>") && !h.contains("onclick") && !h.contains("data-do=\"run\"")
+    // Two folds stay apart, and a tag written inside a code block stays words.
+    let two = seen("<details><summary>First</summary>\n\nOne\n\n</details>\n\n<details><summary>Second</summary>\n\nTwo\n\n</details>\n\n```html\n<details><summary>Code</summary>\n```")
+    assert two.contains("<summary>First</summary>") && two.contains("<summary>Second</summary>")
+    assert two.contains("&lt;details&gt;") && two.contains("&lt;summary&gt;Code&lt;/summary&gt;")
+}
+
 test "a file of the project that an answer names opens at its line, and other words stay words" {
     for (text, at) in [("See `src/a.rs:12`.", "src/a.rs:12"), ("See `src/a.rs`.", "src/a.rs"), ("See [here](src/a.rs#L7).", "src/a.rs:7"), ("`/home/me/x/src/a.rs:3:9`", "src/a.rs:3"), ("`deep/b.rs`", "src/deep/b.rs"), ("[css](<web/a b.css>)", "web/a b.css"), ("`./README.md`", "README.md")] {
         assert "$text ${seen(text).contains("data-file=\"$at\"")}" == "$text true"
