@@ -533,7 +533,7 @@ function broken(why, ends) {
   const twice = Date.now() - (store(() => sessionStorage.broke) ?? 0) < 60000
   store(() => sessionStorage.broke = Date.now())
   const at = document.body.appendChild(make(['div', { class: 'veil lock broke' }, [['div', { class: 'dlg g thick', role: 'alertdialog', 'aria-label': 'This page broke' }, [
-    ['div', { class: 'bd mid' }, [['b', {}, ['This page broke']], ['p', { class: 'mute' }, ['Your agents work on without it, and what you wrote is kept.' + (twice ? ' It broke twice now. If it does so again, open it without the words that you did not send.' : '')]],
+    ['div', { class: 'bd mid' }, [['b', {}, ['This page broke']], ['p', { class: 'mute' }, ['Your agents work on without it, and what you wrote is kept.' + (twice ? ' It broke twice now. If it does so again, open it without the words you did not send on any of your screens.' : '')]],
       ['details', {}, [['summary', { class: 'faint' }, ['What went wrong']], ['pre', { class: 'pane' }, [String(why?.stack ?? why)]]]]]],
     ['div', { class: 'ft' }, [...twice ? [['button', { class: 'btn', 'data-afresh': '' }, ['Open without my words']]] : [], ['button', { class: 'btn main' }, ['Open it again']]]]]]]]))
   at.addEventListener('click', ev => {
@@ -554,15 +554,17 @@ function broken(why, ends) {
 export function afresh_line(said) {
   const store = use => { try { return use(sessionStorage) } catch { return null } }
   if (!store(s => s.getItem('toron afresh'))) return said
-  store(s => s.removeItem('toron afresh'))
+  if (said.includes('\n')) return said
   const at = said.indexOf('0 ')
   if (at < 0) return said
   let state
   try { state = JSON.parse(said.slice(at + 2)) } catch { return said }
+  if (!state || !Array.isArray(state.drafts)) return said
   const screen = store(s => s.getItem('toron screen')) ?? ''
-  for (const d of state.drafts ?? []) {
+  for (const d of state.drafts) {
     fetch('draft', { method: 'POST', keepalive: true, body: JSON.stringify({ to: d.to, screen, seq: Date.now(), gone: d.words }) }).catch(() => {})
   }
+  store(s => s.removeItem('toron afresh'))
   state.drafts = []
   state.last = null
   return said.slice(0, at + 2) + JSON.stringify(state)
