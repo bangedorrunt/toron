@@ -195,7 +195,11 @@ pub fn House.tell(h: House, x: core.In) needs { std.sys.Stdio, std.sys.Net, std.
 /// Asks `to`, or nobody by name, and answers the number of the ask.
 pub fn House.ask(h: House, to: Option<u64>, text: str, kind: core.Kind = .Reply { choices: [] }) -> u64 needs { std.sys.Stdio, std.sys.Net, std.sys.Fs } fails { Broken } {
     h.tell(.Ask { by: core.YOU, epoch: 0, parent: .None, to, kind: kind.clone(), text: text.clone(), after: [] })?
-    h.world()?.asks.len() - 1
+    // Somebody else may have asked something in the same moment, so it is the last one with these words.
+    let w = h.world()?
+    let at = w.asks.len()
+    while at > 0 { at -= 1; if w.asks[at].parent is .None && w.asks[at].text == text { return at } }
+    fail broken("'$text' was asked and is not there")
 }
 pub fn work(check: str, review: bool = false) -> core.Kind { .Work { check: check.clone(), review } }
 
