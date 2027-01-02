@@ -523,7 +523,7 @@ priv fn find(text: [u8], from: u64, what: [u8]) -> Option<u64> {
 }
 
 /// Brings on what a feed has. The state of everything comes first, and again whenever it changes.
-priv fn Hub.pump(h: Hub, tool: bool, mut told: u64, mut beat: i64, mut lines: Vec<Line>, now: i64, mut out: std.bytes.Bytes) -> bool needs { std.sys.Net } {
+fn Hub.pump(h: Hub, tool: bool, mut told: u64, mut beat: i64, mut lines: Vec<Line>, now: i64, mut out: std.bytes.Bytes) -> bool needs { std.sys.Net } {
     let some = false
     if told != h.turn {
         told = h.turn
@@ -567,6 +567,8 @@ priv const H_SIGNED: u32 = 19
 priv const H_BROKE: u32 = 20
 priv const H_DRAFT: u32 = 21
 priv const H_HERE: u32 = 22
+/// A draft goes over a browser's `keepalive` line, which carries at most 64 KB.
+priv const DRAFT_MOST: u64 = 60_000
 priv const H_SAID: u32 = 114
 priv const H_ALERT: u32 = 115
 priv const H_LIMITS: u32 = 116
@@ -733,6 +735,7 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
                     let last = std.json.decode_bytes<core.Last>(req.body_bytes()) ?? return .Reply(http.Response.text(400, "where?"))
                     return .Reply(http.Response.status(if hub.with_mutex({ mut h => (try h.here(core.Last { from: who.clone(), ..last.clone() })) is .Ok(_) }) { 200 } else { 503 }))
                 }
+                if req.body_bytes().len() > DRAFT_MOST { return .Reply(http.Response.text(413, core.TOO_LONG.clone())) }
                 let word = std.json.decode_bytes<core.Word>(req.body_bytes()) ?? return .Reply(http.Response.text(400, "say what?"))
                 .Reply(match hub.with_mutex({ mut h => match (try h.drafts(word, who.clone())) { .Ok(said) => said, .Err(_) => "" } }) { "" => http.Response.status(503), said => http.Response.text(200, said) })
             }

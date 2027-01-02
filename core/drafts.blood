@@ -30,6 +30,9 @@ pub struct Word { pub to: str, pub screen: str = "", pub seq: u64 = 0, pub n: u6
 @derive(std.Json, Eq)
 pub struct Last { pub screen: str, pub from: str = "", pub at: str = "" }
 
+/// What the hub says when a draft is too long to keep; the page shows it, and the box keeps its words.
+pub const TOO_LONG: str = "That draft is too long to keep here: 60,000 bytes is the most. What you wrote is still on your screen."
+
 fn Held.seq_of(h: Held, screen: str) -> u64 { for e in h.heard { if e.screen == screen { return e.seq } }; 0 }
 
 /// Takes a word of the screen `w.screen` on the device `from`.
