@@ -1,0 +1,237 @@
+/// The window on the line: two screens of yours, the hub's drafts and place, and what goes out when keys stop or
+/// the window goes away. The small hub here keeps the same rules as daemon/hub.blood, over a real loopback line.
+namespace desk
+
+priv struct ScreenHub {
+    drafts: Vec<core.Held> = []
+    last: Option<core.Last> = .None
+    turn: u64 = 1
+    feeds: Vec<(u64, u64)> = []
+    state: Option<core.State> = .None
+}
+
+/// Only a screen that says so, with the machine's key, gets drafts and a place; a tool gets 403.
+priv layer ScreenDoor(hub: std.sync.Shared<std.sync.Mutex<ScreenHub>>): http.Exchange {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/feed", 10)?
+        b.add(.Post, "/draft", 11)?
+        b.add(.Post, "/here", 12)?
+    }
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if req.header("toron-screen") != .Some("1") || req.header("toron-who") != .Some("Mac%20window") || req.bearer() != .Some("host-key") {
+            return .Reply(http.Response.status(403))
+        }
+        let body = std.text.from_utf8_lossy(req.body_bytes())
+        hub.with_mutex({ mut h =>
+            match req.route_id() {
+                10 => {
+                    h.feeds.push((meta.request_id, 0))
+                    http.Outcome.Pull { head: http.ResponseHead.ok(), flight: http.FlightId.new(meta.request_id) }
+                }
+                11 => {
+                    let w = std.json.decode<core.Word>(body) ?? return http.Outcome.Reply(http.Response.status(400))
+                    let at = h.drafts.len()
+                    for i in 0..h.drafts.len() { if h.drafts[i].to == w.to { at = i } }
+                    if at == h.drafts.len() { h.drafts.push(core.Held { to: w.to.clone() }) }
+                    h.drafts[at].takes(w, "Mac window")
+                    h.turn += 1
+                    http.Outcome.Reply(http.Response.text(200, std.json.encode(h.drafts[at])))
+                }
+                12 => {
+                    let last = std.json.decode<core.Last>(body) ?? return http.Outcome.Reply(http.Response.status(400))
+                    h.last = .Some(core.Last { from: "Mac window", ..last })
+                    h.turn += 1
+                    http.Outcome.Reply(http.Response.status(200))
+                }
+                _ => http.Outcome.Reply(http.Response.status(404))
+            }
+        })
+    }
+    fn pull(_meta: http.RequestMeta, flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep {
+        hub.with_mutex({ mut h =>
+            for i in 0..h.feeds.len() {
+                if h.feeds[i].0 != flight.raw() { continue }
+                if h.feeds[i].1 == h.turn { return http.PullStep.Wait }
+                h.feeds[i].1 = h.turn
+                let base = h.state.clone() ?? core.State { name: "", projects: [], machines: [] }
+                let state = core.State { drafts: h.drafts.clone(), last: h.last.clone(), ..base }
+                out.push_str("0 ${std.json.encode(state)}\n")
+                return http.PullStep.More
+            }
+            http.PullStep.Abort
+        })
+    }
+}
+
+priv layer ScreenTicker: http.Ticker {
+    fn on_tick(_now: u64) -> http.TickAction { http.TickAction.Continue }
+}
+
+priv fn serve_screen(info: std.sync.Shared<std.sync.Mutex<Option<(u16, http.ServerHandle)>>>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks, http.Exchange, http.WorkerLane, http.SseHub, http.Ticker, http.PipeLane } fails { std.sys.IoError, http.RouteConflict } {
+    let (server, handle) = http.BoundServer.bind(.{ port: 0u16, tick_ms: .Some(20) })?
+    defer handle.release()
+    let _ = info.with_mutex({ mut v =>
+        let was = std.mem.replace(mut v, .Some((server.port(), handle.share())))
+        match was { .Some((_, h)) => h.release(), Option.None => {} }
+    })
+    let _: Option<()> = try { server.run()? }
+}
+
+/// Two windows of yours, each with its own screen id and line.
+priv fn two_windows(port: u16) -> (Desk, Desk) needs { std.sys.Clock, std.sys.Fs, std.sys.Net, ui.WindowHost } fails { std.sys.IoError, std.Malformed } {
+    let a = example_desk(1440.0, 900.0)?
+    let b = example_desk(1440.0, 900.0)?
+    a.screen("screen-a")
+    b.screen("screen-b")
+    (a, b)
+}
+
+/// One turn of both lines, and a redraw of what changed.
+priv fn beat(move a: Desk, move b: Desk) -> (Desk, Desk) needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Random, ui.WindowHost } {
+    let now = std.time.wall_ns() / 1_000_000
+    let _ = a.line.turn(mut a.model, now)
+    let _ = b.line.turn(mut b.model, now)
+    if a.stale { a.draw(0) }
+    if b.stale { b.draw(0) }
+    std.time.sleep(std.time.millis(25))
+    (a, b)
+}
+
+/// Types `text` in the composer as the window would, and lets the typing pause pass.
+priv fn types_and_sends(move d: Desk, text: str) -> Desk needs { std.sys.Clock } {
+    let i = match d.composer() { .Some(i) => i, .None => return d }
+    let way = d.page.way(i).clone()
+    d.typed(Typing.new(way, text.clone(), true))
+    d.wait_typed = 0
+    // Past the 1.5 s pause, what is typed goes out as the page does at `input`.
+    d.model.now = d.model.now + 2_000
+    d.model.typed = .None
+    d.model.on(.Sends)
+    d
+}
+
+test "keys typed in a window count as typing, and what waits goes when it is hidden or closed" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let d = example_desk(1440.0, 900.0)?
+        d.screen("one window")
+        d.model.out = []
+        let i = d.composer() ?? return
+        let way = d.page.way(i).clone()
+        d.typed(Typing.new(way, "half a word", true))
+        assert d.wait_typed > std.time.wall_ns() / 1_000_000
+        assert d.model.draft(app.To.New) == "half a word"
+        assert d.model.out.is_empty()
+        d.model.sight(false)
+        assert d.model.out.len() == 1
+        assert d.model.out[0].path == "draft"
+        d.line.flush(mut d.model)
+        assert d.model.out.is_empty()
+    }
+}
+
+test "two windows on the line share drafts, where you were and what is put by" {
+    let td = provide { std.sys.Host } { std.r#test.TempDir.with_prefix("toron-screen-line")? }
+    defer provide { std.sys.Host } { std.r#test.TempDir.close_quiet(move td) }
+    provide { std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let hub = std.sync.Shared.new_mutex(ScreenHub {})
+        defer hub.release_mutex()
+        let info = std.sync.Shared.new_mutex(Option<(u16, http.ServerHandle)>.None)
+        defer info.release_mutex_with({ move v => match v { .Some((_, h)) => h.release(), Option.None => {} } })
+        scope {
+            provide { ScreenDoor(hub), ScreenTicker, http.WorkerLane.None, http.SseHub.None, http.PipeLane.None } {
+                let carrier = fork { let _: Option<()> = try { serve_screen(info)? } }
+                defer {
+                    info.with_mutex({ mut v => match v { .Some((_, h)) => h.shutdown(), Option.None => {} } })
+                    let _ = carrier.join()
+                }
+                provide { std.sys.Host, ui.WindowHost } {
+                    let port = 0u16
+                for _ in 0..100 {
+                    let got = info.with_mutex({ mut v => match v { .Some((p, _)) => p, Option.None => 0u16 } })
+                    if got != 0 { port = got; break }
+                    std.time.sleep(std.time.millis(20))
+                }
+                assert port != 0
+                let (a, b) = two_windows(port)?
+                let initial = a.model.hubs[0].state.clone() ?? core.State { name: "", projects: [], machines: [] }
+                hub.with_mutex({ mut h => h.state = .Some(initial) })
+                a.line.open(port, "host-key", "screen-a")
+                b.line.open(port, "host-key", "screen-b")
+                assert a.model.kept.screen == "screen-a"
+                assert a.line.screen == "screen-a"
+                assert b.model.kept.screen == "screen-b"
+                assert b.line.screen == "screen-b"
+                // The line says it is a screen, so the hub lets these through; the key without it is a tool.
+                assert http.call_exchange(http.TestReq.post("/draft").bearer("host-key").body_text("{}")).status == 403
+
+                for _ in 0..40 {
+                    if a.line.lost == 0 && b.line.lost == 0 { break }
+                    let (x, y) = beat(a, b)
+                    a = x; b = y
+                }
+                assert a.line.lost == 0
+                assert b.line.lost == 0
+
+                // Words typed in one window stand in the other, past the typing pause.
+                a = types_and_sends(a, "from the Mac window")
+                let _ = a.line.turn(mut a.model, std.time.wall_ns() / 1_000_000)
+                if a.model.draft(app.To.New) != "from the Mac window" {
+                    std.test.fail_msg("a box='${a.model.draft(app.To.New)}' out=${a.model.out.len()} typed=${if a.model.typed is .Some(_) { "yes" } else { "no" }} screen='${a.model.kept.screen}' line.screen='${a.line.screen}' lost=${a.line.lost}")
+                }
+                for _ in 0..40 {
+                    if b.model.draft(app.To.New) == "from the Mac window" { break }
+                    let (x, y) = beat(a, b)
+                    a = x; b = y
+                }
+                assert b.model.draft(app.To.New) == "from the Mac window"
+
+                // Where you were goes to the other screen.
+                a.model.go(app.Place.Thread { room: "1", ask: 0 })
+                a.model.says_where()
+                for _ in 0..40 {
+                    if b.model.goes_on() is .Some(_) { break }
+                    let (x, y) = beat(a, b)
+                    a = x; b = y
+                }
+                assert b.model.goes_on() is .Some(_)
+                assert b.model.says("Go on from Mac window")
+
+                // A sentence written on the other window while the first went on is put by.
+                a = types_and_sends(a, "from the Mac window again")
+                let _ = a.line.turn(mut a.model, std.time.wall_ns() / 1_000_000)
+                b = types_and_sends(b, "from the other screen")
+                let _ = b.line.turn(mut b.model, std.time.wall_ns() / 1_000_000)
+                for _ in 0..40 {
+                    if a.model.others(app.To.New).len() == 1 { break }
+                    let (x, y) = beat(a, b)
+                    a = x; b = y
+                }
+                assert a.model.others(app.To.New).len() == 1
+                assert a.model.others(app.To.New)[0].words.text == "from the other screen"
+                assert a.model.others(app.To.New)[0].from == "Mac window"
+
+                // Going out of sight sends what waits; closing sends it too.
+                b = types_and_sends(b, "before I go away")
+                b.model.sight(false)
+                for _ in 0..40 {
+                    if a.model.others(app.To.New).any({ o => o.words.text == "before I go away" }) || a.model.draft(app.To.New).contains("before I go away") { break }
+                    let (x, y) = beat(a, b)
+                    a = x; b = y
+                }
+                assert a.model.others(app.To.New).any({ o => o.words.text == "before I go away" }) || a.model.draft(app.To.New).contains("before I go away")
+
+                // The last words go out before the window is gone.
+                b = types_and_sends(b, "as the window closes")
+                b.model.sight(false)
+                b.line.flush(mut b.model)
+                for _ in 0..40 {
+                    if a.model.others(app.To.New).any({ o => o.words.text == "as the window closes" }) || a.model.draft(app.To.New).contains("as the window closes") { break }
+                    let (x, y) = beat(a, b)
+                    a = x; b = y
+                }
+                assert a.model.others(app.To.New).any({ o => o.words.text == "as the window closes" }) || a.model.draft(app.To.New).contains("as the window closes")
+                }
+            }
+        }
+    }
+}

@@ -24,6 +24,15 @@ fn says_here(key: str, body: str) -> u16 needs { std.sys.Host, http.Exchange } {
     http.call_exchange(http.TestReq.post("/here").bearer(key.clone()).body_text(body.clone())).status
 }
 
+fn screen_draft(key: str, over: str, body: str) -> (u16, str) needs { std.sys.Host, http.Exchange } {
+    let res = http.call_exchange(http.TestReq.post("/draft").bearer(key.clone()).header("toron-screen", over.clone()).header("toron-who", "Mac%20window").body_text(body.clone()))
+    (res.status, res.body_text() ?? "")
+}
+
+fn screen_here(key: str, over: str, body: str) -> u16 needs { std.sys.Host, http.Exchange } {
+    http.call_exchange(http.TestReq.post("/here").bearer(key.clone()).header("toron-screen", over.clone()).header("toron-who", "Mac%20window").body_text(body.clone())).status
+}
+
 fn draft_state(pump: bool, h: Hub) -> core.State needs { std.sys.Net } {
     let out = std.bytes.Bytes.new()
     let told = 0u64
@@ -122,5 +131,35 @@ test "a terminal or another machine hears no drafts and cannot send one" { provi
         let screen = draft_state(false, now.clone())
         assert screen.drafts.len() == 1 && screen.drafts[0].words.text == "ship the"
         assert screen.last is .Some(l) && l.screen == "p" && l.from == "iPhone"
+    }
+} }
+
+test "the machine's key is a screen when it says so, and a tool or a guest still is not" { provide { std.sys.Host } {
+    let h = std.sync.Shared.new_mutex<Hub>(draft_hub("/tmp/toron-draft-screen")?)
+    defer h.release_mutex_with({ move h => { let _ = h } })
+    provide { Hall(h, "web"), http.WorkerLane.None, http.SseHub.None, Care(h), http.LiteralLookup } {
+        let word = draft_word("w", 1, 0, "from the Mac window")
+        assert says_draft("host-key", word.clone()).0 == 403
+        assert says_here("host-key", draft_here("w", "\"New\"")) == 403
+        assert screen_draft("host-key", "0", word.clone()).0 == 403
+        let borrow = std.json.encode(core.Word { to: "{\"Thread\":{\"room\":\"1\",\"ask\":99}}", screen: "g", seq: 1, n: 0, words: core.Sentence { text: "borrowed" } })
+        assert screen_draft("phone-key", "1", borrow).0 == 200
+        let guest = h.with_mutex({ mut h => h.clone() })
+        assert guest.shelf.drafts.len() == 1 && guest.shelf.drafts[0].from == "iPhone"
+        let said = screen_draft("host-key", "1", word.clone())
+        assert said.0 == 200
+        let held = std.json.decode<core.Held>(said.1) ?? core.Held { to: "" }
+        assert held.words.text == "from the Mac window" && held.from == "Mac window"
+        assert screen_here("host-key", "1", draft_here("w", "\"New\"")) == 200
+        // The feed of a screen has the drafts and where you were; the feed of a tool has neither.
+        let now = h.with_mutex({ mut h => h.clone() })
+        let tool = draft_state(true, now.clone())
+        assert tool.drafts.is_empty()
+        assert tool.last is .None
+        let screen = draft_state(false, now.clone())
+        assert screen.drafts.len() == 2
+        let mine = screen.drafts.find({ d => d.to == "\"New\"" }) ?? core.Held { to: "" }
+        assert mine.words.text == "from the Mac window" && mine.from == "Mac window"
+        assert screen.last is .Some(l) && l.screen == "w" && l.from == "Mac window"
     }
 } }

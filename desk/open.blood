@@ -4,7 +4,20 @@ namespace desk
 
 /// What stays when the window is closed.
 @derive(std.Json)
-priv struct Kept { wide: f32 = 1280.0, tall: f32 = 820.0, app: str = "" }
+priv struct Kept { wide: f32 = 1280.0, tall: f32 = 820.0, app: str = "", screen: str = "" }
+
+/// A new id for this window, as the browser makes one for its own screen.
+priv fn new_screen() -> str needs { std.sys.Random } {
+    let hex = "0123456789abcdef"
+    let out = ""
+    for b in std.sys.Random.bytes(12) ?? [] {
+        let hi = (b / 16).to_u64()
+        out.push(hex[hi..hi + 1])
+        let lo = (b % 16).to_u64()
+        out.push(hex[lo..lo + 1])
+    }
+    out
+}
 
 priv fn home() -> str needs { std.sys.Env } { std.sys.Env.var("TORON_HOME") ?? "${std.sys.Env.var("HOME") ?? "/"}/.toron" }
 
@@ -35,7 +48,8 @@ priv fn Desk.reach(mut d: Desk) -> bool needs { std.sys.Host } {
     let .Some((port, key)) = door() else { return false }
     let l = Line { port, key: key.clone() }
     if !(l.ask("GET", "ready", []) is .Some((200, _))) { return false }
-    d.line.open(port, key)
+    let screen = d.line.screen.clone()
+    d.line.open(port, key, screen)
     true
 }
 
@@ -62,6 +76,7 @@ fn open() -> u8 needs { std.sys.Host, ui.WindowHost, ui.desktop.Host } {
     let kept = std.json.decode<Kept>(std.sys.Fs.read_text(file) ?? "{}") ?? Kept {}
     d.wide = kept.wide; d.tall = kept.tall
     if kept.app != "" { d.model.again(kept.app) }
+    d.screen(if kept.screen == "" { new_screen() } else { kept.screen.clone() })
     d.settle()
     let mine = d.arrive(dir, web)
     let r = ui.app.Runner.open<Win, Say>()
@@ -73,6 +88,7 @@ fn open() -> u8 needs { std.sys.Host, ui.WindowHost, ui.desktop.Host } {
     let tick: i64 = 0
     while !d.quit && r.next(mut d, { d, mut sh => shell(d, mut sh) }, { _, d, mut v => d.page.show(d.icons, mut v) }, { mut d, move say, mut _c => d.on(say) }) {
         let now = std.time.wall_ns() / 1_000_000
+        if d.wait_typed > 0 && now >= d.wait_typed { d.wait_typed = 0; d.does(.Sends) }
         if d.line.turn(mut d.model, now) { d.stale = true }
         d.again = if d.line.soonest() is .Some(at) { r.now_ns() + (std.num.max(at - now, 1) * 1_000_000).to_u64() } else { 0u64 }
         // The door may have moved: toron was started anew.
@@ -83,7 +99,7 @@ fn open() -> u8 needs { std.sys.Host, ui.WindowHost, ui.desktop.Host } {
         let window = r.window_handle(.Main)
         if d.stale && window != 0 { d.draw(window); r.invalidate_all() }
         let app = d.model.keep()
-        if app != kept.app || d.wide != kept.wide || d.tall != kept.tall { kept = Kept { wide: d.wide, tall: d.tall, app }; let _ = try std.sys.Fs.write_atomic(file, std.bytes.of_str(std.json.encode(kept))) }
+        if app != kept.app || d.wide != kept.wide || d.tall != kept.tall || kept.screen != d.line.screen { kept = Kept { wide: d.wide, tall: d.tall, app, screen: d.line.screen.clone() }; let _ = try std.sys.Fs.write_atomic(file, std.bytes.of_str(std.json.encode(kept))) }
         // A question for you shows on the icon, and as a notice when you look elsewhere.
         let n = d.model.waiting()
         if n != needs {
@@ -95,6 +111,8 @@ fn open() -> u8 needs { std.sys.Host, ui.WindowHost, ui.desktop.Host } {
         if over is .Some(o) && done > o && !d.front && now - begun > 5000 && d.model.pref("tell") == "all" { d.call(d.model.ended()) }
         over = .Some(done)
     }
+    // What waited to be said goes out before the window is gone.
+    if d.line.port != 0 { d.line.flush(mut d.model) }
     // What was started for this window ends with it; the agents and their projects go on.
     if mine { let _ = d.line.ask("POST", "down", []) }
     0

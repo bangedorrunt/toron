@@ -90,7 +90,8 @@ priv struct Hub {
 }
 
 /// A reply that goes on.
-/// `tool` is one that showed the key as no page can: a terminal, or a toron that reaches here.
+/// `tool` is one that showed the key as no page can, without saying it is a screen: a terminal, or a toron that
+/// reaches here.
 priv struct Stream { request: u64, by: u64 = 0, tool: bool = false, what: Going, packs: Vec<std.compress.zstd.Encoder> = [] }
 /// A file of the app, packed for a browser that is not on this machine: `tag` is which one it was made of.
 priv struct Packed { name: str, tag: str, bytes: Vec<u8> }
@@ -660,7 +661,10 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
             if by == HOST { return .Reply(http.Response.text(401, "who are you?")) }
         }
         // Who speaks is known from the key that was shown, never from what a page or a guest says about itself. Only
-        // the key itself, shown as no page can, speaks for another: the terminal, or a toron that reaches here.
+        // the key itself, shown as no page can, speaks for another: a screen of ours that says so, the terminal, or a
+        // toron that reaches here.
+        let screen = by == HOST && req.bearer() is .Some(_) && req.header("toron-screen") == .Some("1")
+        let tool = by == HOST && req.bearer() is .Some(_) && !screen
         let who = if by != HOST { std.text.join([g.name.clone() for g in guests if g.id == by], "") } else if req.bearer() is .None { APP_HERE.clone() } else { unpercent(req.header("toron-who") ?? "") }
         // Who may come in is said at the machine itself.
         let doors = req.route_id() == H_PAIR || req.route_id() == H_DOWN || req.route_id() == H_SAID || req.route_id() == H_GONE && (try std.json.decode_bytes<core.Part>(req.body_bytes())) is .Ok(.Guest(_) | .Guests) || req.route_id() == H_WISH && (try std.json.decode_bytes<core.Wish>(req.body_bytes())) is .Ok(.Way { open: .Some(_) })
@@ -680,7 +684,7 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
                     lines[k].at.push((rest, n))
                 }
                 let packs = goes_far(req) && takes(req, "zstd")
-                hub.with_mutex({ mut h => h.streams.push(Stream { request: meta.request_id, by, tool: by == HOST && !(req.bearer() is .None), what: .Feed { turn: 0, beat: 0, lines }, packs: if packs { [std.compress.zstd.Encoder.new()] } else { [] } }) })
+                hub.with_mutex({ mut h => h.streams.push(Stream { request: meta.request_id, by, tool, what: .Feed { turn: 0, beat: 0, lines }, packs: if packs { [std.compress.zstd.Encoder.new()] } else { [] } }) })
                 let head = http.ResponseHead.ok()
                 if packs { head.headers.set("Content-Encoding", "zstd") catch { _ => return .Reply(http.Response.status(500)) } }
                 .Pull { head, flight: http.FlightId.new(meta.request_id) }
@@ -728,7 +732,7 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
             }
             H_DRAFT | H_HERE => {
                 // A terminal, a tool or another machine has no drafts of yours.
-                if by == HOST && !(req.bearer() is .None) { return .Reply(http.Response.status(403)) }
+                if tool { return .Reply(http.Response.status(403)) }
                 if req.route_id() == H_HERE {
                     let last = std.json.decode_bytes<core.Last>(req.body_bytes()) ?? return .Reply(http.Response.text(400, "where?"))
                     return .Reply(http.Response.status(if hub.with_mutex({ mut h => (try h.here(core.Last { from: who.clone(), ..last.clone() })) is .Ok(_) }) { 200 } else { 503 }))
