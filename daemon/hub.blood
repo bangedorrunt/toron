@@ -72,8 +72,8 @@ priv struct Hub {
     posted_at: i64 = 0
     out_at: i64 = 0
     cleared_at: i64 = 0
-    /// When a page last said that it broke, and when what programs say was last cut to size.
-    broke: i64 = 0
+    /// What broken pages said in the current stretch, so an end is never lost behind a small word.
+    broke: Breaks = Breaks {}
     trimmed_at: i64 = 0
     /// What is known of a newer toron, as its file has it, and since when this app is up.
     newer: str = ""
@@ -698,9 +698,7 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
             // does so all the time fills nothing.
             H_BROKE => {
                 let what = std.text.from_utf8_lossy(req.body_bytes()[..std.num.min(req.body_bytes().len(), 2_000)])
-                hub.with_mutex({ mut h =>
-                    if now_ms() - h.broke > 1_000 { h.broke = now_ms(); notes(h.home, now_ms(), "a page broke: $what") }
-                })
+                hub.with_mutex({ mut h => let now = now_ms(); h.broke = h.broke.hears(h.home, now, what) })
                 .Reply(http.Response.status(200))
             }
             H_REACH => {

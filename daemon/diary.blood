@@ -8,6 +8,27 @@ priv const NOTE_MOST: u64 = 1_000
 
 fn notes(dir: str, now: i64, what: str) needs { std.sys.Fs } { let _ = try noted(dir, now, what) }
 
+/// What broken pages wrote in one stretch of a second: one line for small words and one for ends, so an end
+/// is never dropped behind a small word just before it, and a page that says so all the time fills nothing.
+pub struct Breaks { at: i64 = 0, small: u64 = 0, end: u64 = 0 }
+pub fn Breaks.hears(mut b: Breaks, dir: str, now: i64, what: str) -> Breaks needs { std.sys.Fs } {
+    let ended = what.starts_with("it ended.")
+    if b.at > 0 && now - b.at > 1_000 {
+        if b.small + b.end > 2 { notes(dir, now, "a page broke in a second: ${b.small} small, ${b.end} ends") }
+        b.small = 0
+        b.end = 0
+    }
+    b.at = now
+    if ended {
+        b.end += 1
+        if b.end == 1 { notes(dir, now, "a page broke: $what") }
+    } else {
+        b.small += 1
+        if b.small == 1 { notes(dir, now, "a page broke: $what") }
+    }
+    b
+}
+
 priv fn noted(dir: str, now: i64, what: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     let line = std.text.join([l.trim().clone() for l in what.split("\n") if l.trim() != ""], " | ")
     let z = zone_named("") catch { Refused { .. } => flow.Zone.utc() }

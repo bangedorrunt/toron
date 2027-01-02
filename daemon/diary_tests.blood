@@ -19,6 +19,32 @@ test "what toron writes down about itself has a line each, and never takes more 
     }
 }
 
+test "a page's end is written down even after a small word just before, and a flood is counted once" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/h")?
+        let b = Breaks {}
+        let b = b.hears("/h", 1_000, "it goes on. Error: a small one")
+        let b = b.hears("/h", 1_010, "it ended. Error: bang")
+        let lines = last_notes("/h", 10)
+        assert lines.any({ l => l.contains("it goes on. Error: a small one") })
+        assert lines.any({ l => l.contains("it ended. Error: bang") })
+        // Many small words in one stretch write one line.
+        std.sys.Fs.write_atomic("/h/diary", [])?
+        let b = Breaks {}
+        let b = b.hears("/h", 2_000, "it goes on. small")
+        for i in 0..10u64 { let b = b.hears("/h", 2_000 + i.to_i64() * 10, "it goes on. small") }
+        assert last_notes("/h", 10).len() == 1
+        // Many ends in one stretch stay bounded, and the stretch says how many of each.
+        std.sys.Fs.write_atomic("/h/diary", [])?
+        let b = Breaks {}
+        let b = b.hears("/h", 3_000, "it ended. first")
+        for i in 0..10u64 { let b = b.hears("/h", 3_000 + i.to_i64() * 10, "it ended. again") }
+        let b = b.hears("/h", 5_000, "it goes on. quiet now")
+        let lines = last_notes("/h", 10)
+        assert lines.len() <= 3 && lines.any({ l => l.contains("it ended. first") }) && lines.any({ l => l.contains("11 ends") })
+    }
+}
+
 test "what a program says to nobody is cut to its end once it is long" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/h")?
