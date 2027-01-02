@@ -262,9 +262,12 @@ priv fn turn(m: Model, r: Room, t: Vec<u64>, a: u64, mut out: Vec<Bit>) {
             let went = if bad > 0 { ", $bad of them failed" } else { "" }
             let label: Vec<Node> = if open { [text("$name has worked for "), ticks(m, from), text("${if steps > 0 { "· ${count(steps, "step", "steps")}$went" } else { "" }}")] } else { [text("Worked for ${span(to - from)}${if steps > 0 { ", ${count(steps, "step", "steps")}$went" } else { "" }}")] }
             label.push(icon("chevron-right"))
+            let finding = m.within is .Some(w) && !w.beside && w.text.trim() != ""
+            let inside = el("div", "acts-list", if shown || finding { did } else { [] })
+            let inside = if shown { inside } else { inside.with("hidden", "until-found").with("data-fold", key.clone()) }
             out.push(Bit { at: if open { from + 1 } else { to - 1 }, node: el("div", "msg", [
                 el("button", if shown { "fold open" } else { "fold" }, label).with("aria-expanded", if shown { "true" } else { "false" }).when("click", .Fold(key))
-                el("div", if shown { "drop open" } else { "drop" }, [el("div", "acts-list", if shown { did } else { [] })])
+                el("div", if shown { "drop open" } else { "drop" }, [inside])
             ]).keyed("d$a") })
         }
     }

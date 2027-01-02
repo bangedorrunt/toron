@@ -100,6 +100,7 @@ priv fn mark_in(f: Finder, n: Node, what: str, mut seen: u64, at: u64, content: 
     }
     if e.tag == "button" { return .El(out) }
     let here = content || cls.contains(" act ") || cls.contains(" att ")
+    let before = seen
     for i in 0..out.kids.len() {
         match e.kids[i] {
             .Text(s) if here => {
@@ -110,7 +111,32 @@ priv fn mark_in(f: Finder, n: Node, what: str, mut seen: u64, at: u64, content: 
             _ => out.kids[i] = mark_in(f, e.kids[i], what, mut seen, at, here)
         }
     }
+    // As t3code does for `hidden=until-found`, a match inside a shut step opens it.
+    if e.tag == "details" && before <= at && seen > at && e.attr("open") is .None { out.attrs.push(("open", "")) }
     .El(out)
+}
+
+/// The fold whose hidden words hold the match you are at, if it is in one.
+fn Node.fold_of(n: Node, near: str) -> Option<str> {
+    let .El(e) = n else { return .None }
+    let here = e.attr("data-fold") ?? near.clone()
+    if e.attr("html") is .Some(inner) && inner.contains("<mark class=on>") && here != "" { return .Some(here.clone()) }
+    for k in e.kids { if k.fold_of(here.clone()) is .Some(key) { return .Some(key) } }
+    .None
+}
+
+/// Opens the folded group that holds the match, so stepping to it shows the words.
+fn Model.reveals(mut m: Model) {
+    let .Some(s) = m.within else { return }
+    if s.beside || s.text.trim() == "" { return }
+    let .Thread { room, ask } = m.at else { return }
+    let r = m.room_of(room)
+    let .Some(t) = r.thread(ask) else { return }
+    let rows = m.said_rows(r, t)
+    let _ = mark_all(mut rows, s.text, s.at)
+    for row in rows {
+        if row.fold_of("") is .Some(key) && !m.open.any({ k => k == key.clone() }) { m.open.push(key) }
+    }
 }
 
 /// Marks them in all of `rows`; how many there are, and up to which each row has them.
@@ -206,6 +232,7 @@ fn Model.sought(mut m: Model, text: str) {
     m.within = .Some(Within { text: text.clone(), at: 0, ..was.clone() })
     let (_, at) = m.counted()
     m.within = .Some(Within { text: text.clone(), at, ..was })
+    m.reveals()
     m.hands("see mark")
 }
 
@@ -216,6 +243,7 @@ fn Model.along(mut m: Model, by: i64) {
     let .Some(s) = m.within else { return }
     let n = all.to_i64()
     m.within = .Some(Within { at: (((s.at.to_i64() + by) % n + n) % n).to_u64(), ..s.clone() })
+    m.reveals()
     m.hands("see mark")
 }
 

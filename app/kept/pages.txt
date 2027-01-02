@@ -1532,10 +1532,17 @@
               button | label=No key for Put this thread away
               button | label=Key for Put this thread away: e
                 kbd | 'E'
+              'Also: What is left of your subscriptions. The upper one of the two works, and the other where that has nothing to do.'
                 'Show this thread later'
-                small
+                small | 'Also: What is left of your subscriptions. The upper one of the two works, and the other where that has nothing to do.'
               button | label=No key for Show this thread later
               button | label=Key for Show this thread later: l
+                kbd | 'L'
+              'Also: Show this thread later. The upper one of the two works, and the other where that has nothing to do.'
+                'What is left of your subscriptions'
+                small | 'Also: Show this thread later. The upper one of the two works, and the other where that has nothing to do.'
+              button | label=No key for What is left of your subscriptions
+              button | label=Key for What is left of your subscriptions: l
                 kbd | 'L'
                 'Keep this thread on top, or not'
                 small

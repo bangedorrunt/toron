@@ -33,6 +33,7 @@ fn commands() -> Vec<Command> {
         ("more", "One level more thinking", "mod+shift+>")
         ("away", "Put this thread away", "e")
         ("later", "Show this thread later", "l")
+        ("limits", "What is left of your subscriptions", "l")
         ("pin", "Keep this thread on top, or not", "alt+p")
         ("undo", "Take back what you just did to a thread", "mod+z")
         ("up", "This thread further up, in an order of your own", "alt+shift+ArrowUp")
@@ -101,7 +102,7 @@ fn Model.does(m: Model, id: str, who: (str, u64)) -> Option<Msg> {
         "prev" => .Some(.Step(-1))
         "settings" => .Some(.Go(.Settings { tab: "general" }))
         "newer" => .Some(.Newer("looks"))
-        "usage" | "health" => .Some(.Go(.Settings { tab: id.clone() }))
+        "usage" | "health" | "limits" => .Some(.Go(.Settings { tab: if id == "limits" { "usage" } else { id.clone() } }))
         "cost" | "tokens" => if m.at is .Settings { tab: "usage", .. } { .Some(.Put { spot: .Here, key: "took/by", value: id.clone() }) } else { .None }
         "took_1" | "took_7" | "took_30" | "took_90" => if m.at is .Settings { tab: "usage", .. } { .Some(.Put { spot: .Here, key: "took/days", value: id["took_".len()..].clone() }) } else { .None }
         "colors" => .Some(.Go(.Settings { tab: "look" }))

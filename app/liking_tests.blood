@@ -7,7 +7,7 @@ fn Model.hits(mut m: Model, key: str) { if m.key(key) is .Some(msg) { m.on(msg) 
 
 test "every command has a name and at most one key, and no two the same by default but where only one of them can do something" {
     let seen: Vec<str> = []
-    for c in commands() { if c.id == "cost" || c.id == "tokens" { continue }; assert c.name != "" && !seen.contains(c.id); seen.push(c.id.clone()); if c.key != "" { assert "${c.id} ${seen.contains("key ${c.key}")}" == "${c.id} false"; seen.push("key ${c.key}") } }
+    for c in commands() { if ["cost", "tokens", "limits"].any({ x => x == c.id }) { continue }; assert c.name != "" && !seen.contains(c.id); seen.push(c.id.clone()); if c.key != "" { assert "${c.id} ${seen.contains("key ${c.key}")}" == "${c.id} false"; seen.push("key ${c.key}") } }
     assert seen.len() > 80
 }
 
@@ -298,4 +298,40 @@ test "a project's name, color and place are its letters, dye and folder, with no
     let path = m.room_of("1").path.clone()
     m.on(.Go(.Settings { tab: "projects" }))
     assert path != "" && m.says(path)
+}
+
+/// What mod+Enter on the composer's own field would do.
+fn Model.mod_enter(m: Model) -> Option<Msg> {
+    let .Some(e) = stands_there(view(m), { e => e.tag == "textarea" && e.on.any({ x => x.0 == "mod+Enter" }) }) else { return .None }
+    for (name, msg) in e.on { if name == "mod+Enter" { return .Some(msg.clone()) } }
+    .None
+}
+
+test "mod+Enter in the box is the other way from Enter, and l leads to what is left of your subscriptions" {
+    let to = To.Thread { room: "1", ask: 0 }
+    // While an agent works it is the opposite of the `busy` choice.
+    let busy = started("Do it")?
+    busy.on(.Go(ASKED))
+    let _ = busy.wakes(1)
+    busy.on(.Draft { to: to.clone(), text: "Hello" })
+    assert busy.mod_enter() == .Some(.Other(to.clone()))
+    // With nobody at work it goes on to the next thread.
+    let quiet = started("Do it")?
+    quiet.on(.Go(ASKED))
+    let epoch = quiet.wakes(1)
+    quiet.log("1", 4000, .Answer { by: 1, epoch, ask: 0, ok: true, text: "Done" })
+    quiet.on(.Draft { to: to.clone(), text: "Hello" })
+    assert quiet.mod_enter() == .Some(.SendOn { to: to.clone(), then: "next" })
+    // A new thread begins while you stay.
+    let fresh = started()?
+    fresh.on(.Draft { to: .New, text: "Hello" })
+    assert fresh.mod_enter() == .Some(.SendOn { to: .New, then: "stay" })
+    // Enter set to mod takes the plain send.
+    fresh.sets("enter", "mod")
+    assert fresh.mod_enter() == .Some(.Send(.New))
+    // On a thread `l` still puts it off, and elsewhere it leads to what is left of your subscriptions.
+    assert quiet.key("l") == .Some(.Menu(.Later))
+    assert fresh.key("l") == .Some(.Go(.Settings { tab: "usage" }))
+    fresh.hits("l")
+    assert fresh.at is .Settings { tab: "usage", .. }
 }
