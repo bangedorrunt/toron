@@ -635,6 +635,14 @@ fn Model.chose(mut m: Model) { if m.turn.clone() is .Some((at, n, _)) { m.turn =
 /// When a turn that you watched ends and it changed something worth a look, its changes come up beside it, if you want that.
 fn Model.comes_up(mut m: Model) {
     if !m.yes("comes_up") { m.turn = .None; return }
+    // Never open a panel under the hands while you are typing; it can wait until you pause.
+    let .Some((to, when)) = m.typed.clone() else { return m.comes_up_went() }
+    if m.now - when < PAUSE { return }
+    let _ = to
+    m.comes_up_went()
+}
+
+fn Model.comes_up_went(mut m: Model) {
     let .Thread { room, ask } = m.at.clone() else { m.turn = .None; return }
     let i = m.room(room) ?? return
     let r = m.rooms[i]

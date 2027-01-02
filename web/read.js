@@ -363,7 +363,7 @@ export function reads(root, app, move) {
       const msg = named(name)
       if (!says || !msg) return app.event('spoken', null)
       parts = sentences(msg); at = 0
-      if (start) { const i = parts.findIndex(p => p.range.compareBoundaryPoints(Range.START_TO_END, start) > 0); if (i > 0) at = i }
+      if (start) { const i = parts.findIndex(p => p.range.compareBoundaryPoints(Range.END_TO_START, start) > 0); if (i > 0) at = i }
       start = null; goes = true; say()
     },
     pause() { goes = false; turn++; says?.cancel() },
