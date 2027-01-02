@@ -6,60 +6,81 @@ namespace app
 @derive(std.Json, Eq)
 pub struct Piece { pub name: str, pub value: Option<str> }
 
-/// What there is now. No piece has anything in it that looks like a key.
+/// What there is now. No piece has anything in it that looks like a key. Drafts and minds belong to one screen: the
+/// hub owns them for the other screens, so another window's copy of them is never a way into this window's fields.
 fn Kept.pieces(k: Kept) -> Vec<Piece> {
     let out: Vec<(str, str)> = [("last", std.json.encode(Kept { at: k.at.clone(), room: k.room.clone(), seat: k.seat }))]
-    for d in k.drafts { if secret_in(d.text) is .None { out.push(("draft ${std.json.encode(d.to)}", std.json.encode(d))) } }
-    for s in k.set { out.push(("set ${s.key}", s.value.clone())) }
+    for d in k.drafts { if secret_in(d.text) is .None { out.push((piece_name("draft", k.screen.clone(), std.json.encode(d.to)), std.json.encode(d))) } }
+    for s in k.set { out.push((piece_name("set", "", s.key.clone()), s.value.clone())) }
     for a in k.aside { if secret_in(a.text) is .None { out.push((a.name(), std.json.encode(a))) } }
     for s in k.out { if secret_in(s.text) is .None { out.push((s.name(), std.json.encode(s))) } }
     if k.screen != "" { out.push(("screen", k.screen.clone())) }
     // Nothing is kept of it where the field holds a key, or its old words would be taken for taken out.
-    for x in k.minds { if !k.drafts.any({ d => std.json.encode(d.to) == x.to && secret_in(d.text) is .Some(_) }) { out.push(("mind ${x.to}", std.json.encode(x))) } }
+    for x in k.minds { if !k.drafts.any({ d => std.json.encode(d.to) == x.to && secret_in(d.text) is .Some(_) }) { out.push((piece_name("mind", k.screen.clone(), x.to.clone()), std.json.encode(x))) } }
     // What you quote for one place is one piece.
     let named: Vec<To> = []
     for q in k.quotes {
         if named.contains(q.to) { continue }
         named.push(q.to.clone())
         let all = [x.clone() for x in k.quotes if x.to == q.to]
-        if !all.any({ x => secret_in(x.text) is .Some(_) || secret_in(x.remark) is .Some(_) }) { out.push(("quotes ${std.json.encode(q.to)}", std.json.encode(all))) }
+        if !all.any({ x => secret_in(x.text) is .Some(_) || secret_in(x.remark) is .Some(_) }) { out.push((piece_name("quotes", "", std.json.encode(q.to)), std.json.encode(all))) }
     }
     [Piece { name: name.clone(), value: .Some(text.clone()) } for (name, text) in out]
 }
-priv fn Aside.name(a: Aside) -> str { "aside ${a.at} ${core.short_hash(std.bytes.of_str(a.text))}" }
-priv fn Sent.name(s: Sent) -> str { "out ${s.once}" }
+priv fn Aside.name(a: Aside) -> str { piece_name("aside", "", "${a.at} ${core.short_hash(std.bytes.of_str(a.text))}") }
+priv fn Sent.name(s: Sent) -> str { piece_name("out", "", s.once.clone()) }
+
+/// The name of a piece of `kind`, for a screen and a place; drafts and minds carry their screen.
+fn piece_name(kind: str, screen: str, to: str) -> str {
+    if screen == "" { "$kind $to" } else { "$kind $screen $to" }
+}
+
+/// A piece name as (kind, screen, place): `screen` is "" for pieces that are not a screen's own.
+fn piece_about(name: str) -> (str, str, str) {
+    let at = std.text.find(name, " ") ?? return ("", "", name.clone())
+    let kind = name[..at].clone()
+    let rest = name[at + 1..].clone()
+    if kind != "draft" && kind != "mind" { return (kind, "", rest) }
+    let next = std.text.find(rest, " ") ?? return (kind, "", rest)
+    let first = rest[..next].clone()
+    // Before screens were in the name, the place itself came first.
+    if first.starts_with("\"") || first.starts_with("{") { (kind, "", rest) } else { (kind, first, rest[next + 1..].clone()) }
+}
 
 /// A piece as the store has it by now.
 fn Kept.takes(mut k: Kept, p: Piece) {
     let (name, value) = (p.name.clone(), p.value.clone())
+    let (kind, screen, to) = piece_about(name.clone())
     let text = value ?? ""
     if name == "last" {
         let l = std.json.decode<Kept>(text) ?? return
         k.at = l.at; k.room = l.room; k.seat = l.seat
-    } else if name.starts_with("set ") {
-        let key = name["set ".len()..]
-        k.set.retain({ s => s.key != key })
-        if value is .Some(v) { k.set.push(core.Mark { key: key.clone(), value: v }) }
-    } else if name.starts_with("draft ") {
-        let to = std.json.decode<To>(name["draft ".len()..]) ?? return
+    } else if kind == "set" {
+        k.set.retain({ s => s.key != to })
+        if value is .Some(v) { k.set.push(core.Mark { key: to.clone(), value: v }) }
+    } else if kind == "draft" {
+        // A draft of another screen is not ours; what was written before screens were named is ours on opening again.
+        if screen != "" && screen != k.screen { return }
+        let to = std.json.decode<To>(to) ?? return
         // One with a key in it is in this window alone.
         if k.drafts.any({ d => d.to == to && secret_in(d.text) is .Some(_) }) { return }
         k.drafts.retain({ d => d.to != to })
         if (try std.json.decode<Draft>(text)) is .Ok(d) { k.drafts.push(d) }
     } else if name == "screen" {
         k.screen = text.clone()
-    } else if name.starts_with("mind ") {
-        k.minds.retain({ x => x.to != name["mind ".len()..] })
+    } else if kind == "mind" {
+        if screen != "" && screen != k.screen { return }
+        k.minds.retain({ x => x.to != to })
         if (try std.json.decode<core.Mind>(text)) is .Ok(x) { k.minds.push(x) }
-    } else if name.starts_with("quotes ") {
-        let to = std.json.decode<To>(name["quotes ".len()..]) ?? return
+    } else if kind == "quotes" {
+        let to = std.json.decode<To>(to) ?? return
         if k.quotes.any({ q => q.to == to && (secret_in(q.text) is .Some(_) || secret_in(q.remark) is .Some(_)) }) { return }
         k.quotes.retain({ q => q.to != to })
         for q in std.json.decode<Vec<Quote>>(text) ?? [] { k.quotes.push(q.clone()) }
-    } else if name.starts_with("aside ") {
+    } else if kind == "aside" {
         k.aside.retain({ a => a.name() != name })
         if (try std.json.decode<Aside>(text)) is .Ok(a) { k.aside.push(a); k.aside.sort_by({ a, b => b.at.cmp(a.at) }) }
-    } else if name.starts_with("out ") {
+    } else if kind == "out" {
         // They go in the order they were said in, and that is where one stays.
         let old: Option<u64> = .None
         for i in 0..k.out.len() { if k.out[i].name() == name { old = .Some(i) } }
@@ -79,12 +100,45 @@ pub fn Model.keep(m: Model) -> str { std.json.encode(m.kept.pieces()) }
 pub fn Model.again(mut m: Model, text: str) {
     let k = Kept {}
     match (try std.json.decode<Vec<Piece>>(text)) {
-        .Ok(all) => { for p in all { k.takes(p) }; m.stored = all }
+        .Ok(all) => {
+            // The screen id is in the store before its drafts and minds are read.
+            for p in all.clone() { if p.name == "screen" { k.screen = p.value.clone() ?? "" } }
+            for p in all.clone() { k.takes(p) }
+            m.stored = all
+        }
         // Up to 2.4.1 it was all one piece.
         .Err(_) => k = std.json.decode<Kept>(text) ?? k.clone()
     }
     if k.at.clone() is .Some(at) { m.at = at; m.inside = true }
     m.kept = k
+    // Words a window that closed left unsaid go to the hub under that screen's own name and count, so the hub takes
+    // them once even if that window still lives. They wait in `left` until the hub answers, and are sent as drafts.
+    let minds: std.Map<str, core.Mind> = std.Map.new()
+    let drafts: std.Map<str, Draft> = std.Map.new()
+    for p in m.stored.clone() {
+        let (kind, screen, to) = piece_about(p.name.clone())
+        if screen == "" || screen == m.kept.screen { continue }
+        if kind == "mind" {
+            let mind = std.json.decode<core.Mind>(p.value ?? "") ?? continue
+            minds.insert("${screen}/${mind.to}", mind)
+        } else if kind == "draft" {
+            let d = (try std.json.decode<Draft>(p.value ?? "")).ok() ?? continue
+            drafts.insert("${screen}/$to", d)
+        }
+    }
+    let keys: Vec<str> = [k.clone() for k in minds.keys_view()]
+    for k in drafts.keys_view() { if !minds.contains(k.clone()) { keys.push(k.clone()) } }
+    for key in keys {
+        let at = std.text.find(key, "/") ?? continue
+        let (screen, to) = (key[..at].clone(), key[at + 1..].clone())
+        let mind = minds.lookup(key.clone()) ?? core.Mind { to: to.clone() }
+        let last = if mind.out.is_empty() { mind.was.text.clone() } else { mind.out[mind.out.len() - 1].words.text.clone() }
+        for w in mind.out { m.left.push(w.clone()) }
+        let draft = drafts.lookup(key.clone())
+        if draft is .Some(d) && d.text != last {
+            m.left.push(core.Word { to, screen, seq: std.num.max(mind.seq + 1, m.now.to_u64() + 1), n: mind.n, words: core.Sentence { text: d.text, files: d.files } })
+        }
+    }
     m.plan = m.yes("plan")
 }
 
@@ -92,16 +146,25 @@ pub fn Model.again(mut m: Model, text: str) {
 pub fn Model.keeps(mut m: Model) -> Vec<Piece> {
     let now = m.kept.pieces()
     let out: Vec<Piece> = []
+    let keeping: Vec<Piece> = []
     for p in now { if !m.stored.contains(p) { out.push(p.clone()) } }
-    for p in m.stored { if !now.any({ x => x.name == p.name }) { out.push(Piece { name: p.name.clone(), value: .None }) } }
+    for p in m.stored.clone() {
+        let (kind, screen, to) = piece_about(p.name.clone())
+        let foreign = (kind == "draft" || kind == "mind") && screen != "" && screen != m.kept.screen
+        let waiting = m.left.any({ (w) -> bool => w.screen == screen && w.to == to })
+        if foreign && waiting { keeping.push(p.clone()) }
+        else if foreign || !now.any({ x => x.name == p.name }) { out.push(Piece { name: p.name.clone(), value: .None }) }
+    }
     m.stored = now
+    for p in keeping { m.stored.push(p.clone()) }
     out
 }
 
-/// Another window here changed a piece. Where you are, and whom a new thread is for, is each window's own.
+/// Another window here changed a piece. Where you are, which screen you are, and your drafts are each window's own;
+/// nobody else may change a draft or mind piece, and the hub is the only way drafts reach another screen.
 pub fn Model.beside(mut m: Model, p: Piece) {
-    // Where you are, and which screen you are, are each window's own.
-    if p.name == "last" || p.name == "screen" { return }
+    let (kind, _, _) = piece_about(p.name.clone())
+    if p.name == "last" || p.name == "screen" || kind == "draft" || kind == "mind" { return }
     m.stored.retain({ x => x.name != p.name })
     if p.value is .Some(_) { m.stored.push(p.clone()) }
     m.kept.takes(p)
