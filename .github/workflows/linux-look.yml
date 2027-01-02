@@ -64,4 +64,4 @@ jobs:
       - if: matrix.name == 'pi'
         run: npm install -g @opencode/cli && /tmp/trials mixed /tmp/toron
 
-# eighth lot, with your place and drafts, receipts, folded code and usage
+# eighth lot, with its mends
