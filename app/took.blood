@@ -114,8 +114,9 @@ fn Model.work_counts(m: Model, move models: Vec<Share>, first: i64, last: i64, h
         for p in r.world.programs {
             if p.asks.is_empty() { continue }
             let a = p.asks[0]
-            if a >= r.times.ended.len() || r.times.ended[a] == 0 { continue }
-            let slot = m.stretch(r.times.ended[a], hours)
+            if a >= r.times.ended.len() { continue }
+            let at = r.times.ended[a]
+            let slot = m.stretch(if at == 0 { m.now } else { at }, hours)
             if slot < first || slot > last || only is .Some(c) && slot != c { continue }
             let ran = core.runs_of(p.by.clone())
             let i = 0

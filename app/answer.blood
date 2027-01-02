@@ -32,16 +32,13 @@ priv fn fold_tags(text: str) -> str {
             continue
         }
         out.push(text[i..a])
-        let next = (try std.text.find_from(text, ">", a)).ok()
-        if next is .None { out.push(text[a..]); break }
-        let end = next ?? 0
-        let tag = text[a + 1..end].trim().clone()
-        let parts = std.text.split_whitespace(tag)
-        let name = if parts.is_empty() { "" } else { parts[0].clone() }
-        let bare = if name.starts_with("/") { name[1..].clone() } else { name.clone() }
-        if ["details", "summary"].any({ x => x == bare }) {
-            out.push(if name.starts_with("/") { "$FOLD/$bare$UNFOLD" } else if bare == "details" { "${FOLD}details class=fold$UNFOLD" } else { "$FOLD$bare$UNFOLD" })
-        } else { out.push(text[a..end + 1]) }
+        let rest = std.text.lower(text[a + 1..])
+        let bare = if rest.starts_with("/details") { "/details" } else if rest.starts_with("/summary") { "/summary" } else if rest.starts_with("details") { "details" } else if rest.starts_with("summary") { "summary" } else { "" }
+        let after = if bare == "" { "" } else { text[a + 1 + bare.len()..] }
+        if bare == "" || !(after == "" || [" ", ">", "\t", "\n", "/"].any({ x => after.starts_with(x.clone()) })) { out.push("<"); i = a + 1; continue }
+        let end = std.text.find_from(text, ">", a) ?? text.len()
+        if end == text.len() { out.push(text[a..]); i = text.len(); break }
+        out.push(if bare.starts_with("/") { "$FOLD$bare$UNFOLD" } else if bare == "details" { "${FOLD}details class=fold$UNFOLD" } else { "$FOLD$bare$UNFOLD" })
         i = end + 1
     }
     out.push(text[i..])

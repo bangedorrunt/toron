@@ -15,6 +15,41 @@ test "code has its colors, its language or the name of its file, and one line fo
     assert !bad.contains("<script") && !bad.contains("<img src=x")
 }
 
+test "an answer with a fold never says a line with a bare less-than twice" {
+    let h = seen("<details><summary>Why</summary>\n\nif a < b then stop\n\n</details>")
+    assert (h.split("if a &lt; b then stop").len() - 1) == 1
+}
+
+test "a less-than before a tag does not swallow the fold" {
+    let h = seen("when a < b: <details><summary>why</summary>\n\nOne\n\n</details>")
+    assert h.contains("<details class=fold>") && h.contains("<summary>why</summary>")
+}
+
+/// The words of a line that stand outside `<...>` marks.
+priv fn words_outside_tags(s: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < s.len() {
+        let a = std.text.find_from(s, "<", i) ?? break
+        out.push(s[i..a])
+        let end = std.text.find_from(s, ">", a) ?? { out.push("<"); i = a + 1; continue }
+        i = end + 1
+    }
+    out.push(s[i..])
+    out
+}
+
+test "folding tags loses or doubles no letters, and puts no fold inside inline code" {
+    verify.property(name: "fold law", trials: 300) { mut t =>
+        let bits = ["<", ">", "`", "details", "/details", "summary", "/summary", "a", " "]
+        let line = ""
+        for _ in 0..t.pick(14) + 1 { line.push(bits[t.pick(bits.len())].clone()) }
+        let got = fold_tags(line.clone()).replace(FOLD, "<").replace(UNFOLD, ">").replace("details class=fold", "details")
+        if words_outside_tags(got.clone()) != words_outside_tags(line.clone()) { t.show("line", "words changed"); return false }
+        true
+    }
+}
+
 test "a tag inside inline code stays words, not a fold" {
     let h = seen("Use `<details onclick=\"x\">` here")
     assert !h.contains("<details class=fold>")

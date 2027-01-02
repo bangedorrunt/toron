@@ -138,7 +138,7 @@ fn weak_check(own: str, project: str) -> str { if project == "" { own.clone() } 
 fn weak_before(r: Ran) -> str {
     let first = ""
     for l in r.said.split("\n") { if first == "" { first = l.trim().clone() } }
-    if first.len() > 200 { first = first[..200].clone() }
+    first = short_word(first.clone())
     if r.ok { "It passed on the code before this work." } else { "On the code before it said: $first" }
 }
 

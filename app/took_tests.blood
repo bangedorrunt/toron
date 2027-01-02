@@ -211,6 +211,15 @@ test "landed and came back stand beside each model's numbers, counted once for a
     assert took_model_row(m, "no-call") == ""
 }
 
+test "a piece that came back and is still open counts now, not nowhere" {
+    let m = eaten()?
+    let w = m.rooms[0].world.clone()
+    w.asks.push(core.Ask { parent: .None, to: .Some(1), kind: .Work { check: "", review: false }, text: "open back", end: .Open, after: [] })
+    w.programs.push(core.Program { asks: [w.asks.len() - 1], patch: "", stage: .Back, by: "pi:p/quiet" })
+    assert m.feed("1 ${std.json.encode(core.Snapshot { by: "x", at: m.now, world: w, raised: [m.now], ended: [0] })}")
+    assert took_model_row(m, "quiet").contains("0 landed, 1 came back")
+}
+
 test "landed and came back belong to the stretch shown, a chosen column too" {
     let m = took_work([
         ("claude:opus", 1_000, .Landed, 1u64),

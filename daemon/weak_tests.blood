@@ -82,6 +82,11 @@ test "a weak receipt keeps which check ran and what it said on the code before" 
     } catch { _ => std.test.fail_msg("no repository") }
 } }
 
+test "a weak receipt's first words are cut on a letter, not in the middle of one" {
+    let said = "✗${"é".repeat(300)}"
+    assert weak_before(Ran { ok: false, said: said.clone() }) == "On the code before it said: ✗${"é".repeat(98)}"
+}
+
 test "a check that passed on the code before says so in the receipt" {
     provide { std.sys.Host } {
         try {
