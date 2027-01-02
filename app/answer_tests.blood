@@ -15,6 +15,18 @@ test "code has its colors, its language or the name of its file, and one line fo
     assert !bad.contains("<script") && !bad.contains("<img src=x")
 }
 
+test "a tag inside inline code stays words, not a fold" {
+    let h = seen("Use `<details onclick=\"x\">` here")
+    assert !h.contains("<details class=fold>")
+    assert h.contains("&lt;details")
+}
+
+test "a details fold without a summary still folds" {
+    let h = seen("<details>plain words</details>")
+    assert h.contains("<details class=fold>")
+    assert !h.contains("<details>")
+}
+
 test "a details fold from an answer is safe and starts closed" {
     let h = seen("<details onclick=\"globalThis.__t3Xss = 1\"><summary>Build logs</summary>\n\n```js\nlet a = 1\n```\n\n</details>")
     assert h.contains("<details class=fold>") && h.contains("<summary>Build logs</summary>") && !h.contains("onclick") && !h.contains("data-do=\"run\"")
