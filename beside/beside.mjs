@@ -132,6 +132,31 @@ const pieces = {
       }).join('|')
     }
   },
+  async rings() {
+    const { projectThreadAwarenessV2: f } = await of('packages/shared/src/agentAwareness.ts')
+    const D = await of('packages/shared/node_modules/effect/dist/DateTime.js').catch(() => of('node_modules/effect/dist/DateTime.js'))
+    const at = D.makeUnsafe(Date.parse('2027-01-01T00:00:00.000Z'))
+    const word = { starting: 'start', running: 'run', waiting_for_input: 'need', waiting_for_approval: 'need', completed: 'done', failed: 'fail' }
+    return (state, settled, stop, quiet, request, needs, holds) => {
+      const status = { idle: 'idle', work: 'running', ask: 'running', done: 'completed', failed: 'failed' }[state] ?? 'idle'
+      const tasks = needs === 'yes' ? [{ taskId: 'b', kind: 'background_task', needsUserAction: true }] : holds === 'yes' ? [{ taskId: 'b', kind: 'background_task', needsUserAction: false }] : []
+      const asking = state === 'ask' && request === '' ? 'user_input' : request
+      const s = f({
+        environmentId: 'env', project: { title: 'P' },
+        thread: {
+          environmentId: 'env', id: 't', title: 'Title', updatedAt: at,
+          status, activityRunStatus: status,
+          modelSelection: { model: 'm' },
+          lineage: { relationshipToParent: 'root' },
+          settledOverride: settled === 'yes' ? 'settled' : 'active',
+          latestRunStopRequested: stop === 'yes', latestRunQuiet: quiet === 'yes',
+          pendingRuntimeRequest: asking === '' ? null : { id: 'r', kind: asking },
+          pendingBackgroundTasks: tasks,
+        },
+      })
+      return s ? word[s.phase] ?? '' : ''
+    }
+  },
   async due() {
     const { nextScheduledRunAt: f } = await of('apps/server/src/scheduledTasks/Schedule.ts'), D = await of('packages/shared/node_modules/effect/dist/DateTime.js').catch(() => of('node_modules/effect/dist/DateTime.js'))
     return (place, now, slot, every, time, days) => { const at = D.makeZonedUnsafe(+now, { timeZone: D.zoneMakeNamedUnsafe(place) }); const r = every ? f({ type: 'interval', everyMs: +every * 60000 }, at, D.makeUnsafe(+slot)) : f({ type: 'fixed_time', timeOfDay: time, weekdays: days ? days.split(',').map(Number) : [] }, at); return r === null ? '-' : `${D.toEpochMillis(r)}` }
