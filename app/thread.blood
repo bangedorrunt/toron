@@ -131,7 +131,9 @@ fn Model.more_back(mut m: Model) {
 /// Your messages in it, a stroke for each at the edge: what you said and what came of it, and a press goes there.
 fn strokes(r: Room, t: Vec<u64>) -> Node {
     let rows: Vec<Node> = []
-    for a in t {
+    let most = 40u64
+    let from = if t.len() > most { t.len() - most } else { 0 }
+    for a in t[from..] {
         if r.job([a]) is .Some(_) || r.world.asks[a].from is .Some(_) || r.step_of(a) is .Some(_) { continue }
         let said = first_line(r.world.asks[a].text)
         let answer = if r.world.asks[a].end is .Paid { said } { first_line(said) } else { "" }

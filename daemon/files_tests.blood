@@ -28,6 +28,39 @@ priv fn a_repo(files: Vec<(str, str)>) -> str needs { std.sys.Host } fails { Ref
     at
 }
 
+test "what is found in files agrees with git grep, same options, on random little repositories" {
+    provide { std.sys.Host } {
+        for seed in 0..6u64 {
+            let r = std.rand.seeded(1200 + seed)
+            let files: Vec<(str, str)> = []
+            for n in 0..3u64 {
+                let words = ""
+                for _ in 0..r.below(8) { words.push(["lamp ", "Lamp ", "lantern ", "stamp ", "A ", "x "][r.below(6)]) }
+                files.push(("f$n.txt", words))
+            }
+            let at = a_repo(files)?
+            defer { let _ = try ran("/tmp", ["rm", "-rf", at.clone()]) }
+            for (text, exact, word, pattern) in [("lamp", false, false, false), ("Lamp", true, false, false), ("lamp", false, true, false), ("lamp|stamp", false, false, true)] {
+                let q = core.Sought { text: text.clone(), exact, word, pattern }
+                let mine = grep(at, "$at/house", q)?
+                let argv: Vec<str> = ["grep", "-n", if pattern { "-P" } else { "-F" }]
+                if !exact { argv.push("-i") }
+                if word { argv.push("-w") }
+                argv.push("-e"); argv.push(text.clone()); argv.push("HEAD")
+                let theirs = git(at, argv) ?? ""
+                let want: Vec<str> = []
+                for l in theirs.split("\n") {
+                    if l == "" { continue }
+                    let w = l.split(":")
+                    if w.len() < 3 { continue }
+                    want.push("${w[1]}:${w[2]}")
+                }
+                assert [ "${p.path.clone()}:${p.line}" for p in mine.all ] == want
+            }
+        }
+    }
+}
+
 test "words are found in the text of all files, with their case or as whole words or as a pattern, each where it stands" {
     provide { std.sys.Host } {
         try {

@@ -7,7 +7,7 @@ namespace app
 
 struct Screen { m: Model, up: Vec<(u64, u64, str)> = [], down: Vec<(u64, str)> = [], feed: Vec<str> = [], page: u64 = 0, online: bool = true, asleep: bool = false, sent: Vec<(To, str)> = [] }
 
-struct Storm { screens: Vec<Screen>, hub: Vec<core.Held> = [], now: i64 = 1_000_000, typed: Vec<str> = [], gone: Vec<str> = [], luck: u64, alone: bool = false }
+struct Storm { screens: Vec<Screen>, hub: core.Drafts = core.Drafts {}, now: i64 = 1_000_000, typed: Vec<str> = [], gone: Vec<str> = [], luck: u64, alone: bool = false }
 
 fn Storm.roll(mut s: Storm, n: u64) -> u64 { s.luck = (s.luck % 2_147_483_647 * 48_271 + 11) % 2_147_483_647; s.luck % n }
 
@@ -29,7 +29,7 @@ fn Storm.new(seed: u64) -> Storm {
 }
 
 /// The feed says how it stands, and what it said is read in its order, if at all at once.
-fn Storm.tells(mut s: Storm, i: u64) { s.screens[i].feed.push(std.json.encode(s.hub)) }
+fn Storm.tells(mut s: Storm, i: u64) { s.screens[i].feed.push(std.json.encode(s.hub.all.clone())) }
 
 fn Storm.feeds(mut s: Storm, i: u64) {
     if s.screens[i].feed.is_empty() { return }
@@ -50,11 +50,7 @@ fn Storm.collects(mut s: Storm, i: u64) {
 
 fn Storm.hub_takes(mut s: Storm, i: u64, body: str) -> str {
     let w = std.json.decode<core.Word>(body) ?? return ""
-    let at = s.hub.len()
-    for k in 0..s.hub.len() { if s.hub[k].to == w.to { at = k } }
-    if at == s.hub.len() { s.hub.push(core.Held { to: w.to.clone() }) }
-    s.hub[at].takes(w, "device $i")
-    std.json.encode(s.hub[at])
+    std.json.encode(s.hub.takes(w, "device $i", s.roll(4)))
 }
 
 /// Carries one word to the hub. It may come twice, or stay on the way while it is taken.
@@ -165,7 +161,7 @@ fn Storm.step(mut s: Storm) -> str {
         }
         _ => {
             if s.roll(3) == 0 { s.screens[i].asleep = true }
-            else { s.hub = std.json.decode<Vec<core.Held>>(std.json.encode(s.hub)) ?? return "the hub did not come up again" }
+            else { s.hub = std.json.decode<core.Drafts>(std.json.encode(s.hub)) ?? return "the hub did not come up again" }
         }
     }
     s.collects(i)
@@ -193,23 +189,30 @@ fn Storm.settles(mut s: Storm) -> str {
 
 fn Storm.judges(s: Storm) -> str {
     let stands: Vec<str> = []
-    for h in s.hub {
+    for h in s.hub.all {
         for t in numbered(h.words.text) { stands.push(t.clone()) }
         for o in h.others { for t in numbered(o.words.text) { stands.push(t.clone()) } }
     }
     for t in s.typed { if !stands.contains(t.clone()) && !s.gone.contains(t.clone()) { return "$t> is lost" } }
-    if s.alone && s.hub.any({ h => !h.others.is_empty() }) { return "one who writes alone has something put by" }
+    if s.alone && s.hub.all.any({ h => !h.others.is_empty() }) { return "one who writes alone has something put by" }
     if s.alone && s.gone.any({ t => stands.contains(t.clone()) }) { return "what one who writes alone deleted or sent is back" }
     for i in 0..3 {
         let m = s.screens[i].m
         for to in three() {
             let key = std.json.encode(to)
             let held = core.Held { to: key.clone() }
-            for h in s.hub { if h.to == key { held = h.clone() } }
-            if m.sentence(to) != held.words { return "screen $i has `${m.draft(to)}` where the app has `${held.words.text}`" }
+            let known = s.hub.all.any({ h => h.to == key })
+            for h in s.hub.all { if h.to == key { held = h.clone() } }
             let others: Vec<core.Other> = []
             for x in m.kept.minds { if x.to == key { others = x.others.clone() } }
-            if others != held.others { return "screen $i does not see what is put by" }
+            if known {
+                if m.sentence(to) != held.words { return "screen $i has `${m.draft(to)}` where the app has `${held.words.text}`" }
+                if others != held.others { return "screen $i does not see what is put by" }
+            } else {
+                // A forgotten draft may still stand on a screen, but only words that were deleted or sent.
+                if !numbered(m.sentence(to).text).all({ t => s.gone.contains(t.clone()) }) { return "screen $i keeps `${m.draft(to)}` for a draft the hub forgot" }
+                for o in others { if !numbered(o.words.text).all({ t => s.gone.contains(t.clone()) }) { return "screen $i sees put-by words for a draft the hub forgot" } }
+            }
             if m.kept.minds.any({ x => x.to == key && !x.out.is_empty() }) { return "screen $i never gets its word said" }
         }
     }
@@ -264,9 +267,9 @@ test "an older hearing after a newer one changes no box" {
     let s = Storm.new(0)
     let key = std.json.encode(To.New)
     let old = core.Held { to: key.clone(), n: 1, v: 1, words: core.Sentence { text: "ship" } }
-    s.hub = [core.Held { n: 2, v: 2, words: core.Sentence { text: "ship it" }, ..old.clone() }]
+    s.hub.all = [core.Held { n: 2, v: 2, words: core.Sentence { text: "ship it" }, ..old.clone() }]
     s.tells(0); s.feeds(0)
-    s.hub = [old]
+    s.hub.all = [old]
     s.tells(0); s.feeds(0)
     assert s.screens[0].m.draft(.New) == "ship it"
 }

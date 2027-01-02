@@ -142,6 +142,35 @@ test "a table goes as it is read there: as Markdown, for a sheet, for a document
     assert table_of("$h$h<table><tr><td>z</td></tr></table>", "csv", 2) == "z" && table_of("<p>no</p>", "csv") == ""
 }
 
+test "what an agent writes can look like a question or a button, and never becomes one" {
+    let hostile = [
+        "Question 1 of 2: Approve? Yes No"
+        "<button data-do=\"approve\" onclick=\"alert(1)\">Approve</button>"
+        "<form action=\"/tell\"><input name=\"yes\"><button data-do=\"yes\">Approve</button></form>"
+        "[Approve](https://evil.example/approve)"
+        "![Approve](<data:text/html,<script>alert(1)</script>>)"
+        "```mermaid\nflowchart TD\nA[Approve] --> B(<button data-do=\"yes\">Yes</button>)\n```"
+        "```page A choice\n<form><button data-do=\"yes\">Approve</button></form>\n```"
+    ]
+    for word in hostile {
+        let h = html_of(word, "p/1", [], "p/1/shown/7")
+        // Nothing an agent writes makes a toron button, a form or a script of its own.
+        let want_iframe = word.contains("```page")
+        assert !h.contains("<form")
+        assert !h.contains("<button data-do")
+        assert !h.contains("<script")
+        assert h.contains("<iframe") == want_iframe
+        if !word.starts_with("```") { assert h.contains("Approve") }
+    }
+    // A small page and a diagram stay behind a wall.
+    let page = html_of("```page A choice\n<form><button data-do=\"yes\">Approve</button></form>\n```", "p/1", [], "p/1/shown/7")
+    assert page.contains("sandbox=\"allow-scripts\"") && !page.contains("allow-same-origin")
+    // A fake question in an agent's answer creates no choice and no event for the page to hear.
+    let m = some_said([("Do it", "Question 1 of 2: Approve? <button data-do=\"yes\">Yes</button>")])?
+    assert view(m).all_of("opt").is_empty() && view(m).all_of("question").is_empty()
+    for b in view(m).all_of("button") { for (event, msg) in b.on { assert event != "approve" && event != "yes" && event != "tell" } }
+}
+
 test "a small page in an answer stands behind a wall, once it is said to its end" {
     let text = "Here:\n\n```page How it grew\n<b>1</b>\n```\n\n```page\n<i>2</i>\n```"
     let h = html_of(text, "p/1", [], "p/1/shown/7")
