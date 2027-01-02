@@ -1,12 +1,12 @@
 # The 81 commands of t3code, and what does them here
 
-Kept from t3code's `COMMAND_LABELS`, `USAGE_COMMAND_LABELS` and `LATE_COMMAND_LABELS` in `apps/web/src/components/settings/KeybindingsSettings.logic.ts` (commit `1366d26f`), read beside their handlers. Their names are held in `beside/kept/commands.txt`, and this table is checked against them and against the command ids of `app/keys.blood` by the test of the same name. Keys written directly in the second column (`mod+Enter`, `mod+shift+ArrowUp`, `mod+shift+ArrowDown`) are built into `Model.key` rather than named commands.
+Kept from t3code's `COMMAND_LABELS`, `USAGE_COMMAND_LABELS` and `LATE_COMMAND_LABELS` in `apps/web/src/components/settings/KeybindingsSettings.logic.ts` (commit `1366d26f`), read beside their handlers. Their names are held in `beside/kept/commands.txt`, and this table is checked against them and against the command ids of `app/keys.blood` by the test of the same name. Keys written directly in the second column (`mod+Enter`, `mod+shift+ArrowUp`, `mod+shift+ArrowDown`) are built into the composer (`app/view.blood`) or `Model.key` rather than named commands.
 
 | In t3code | Here | Difference |
 | --- | --- | --- |
 | `workspace.focusNext` | `after` | t3code F6 steps the panes of the workspace; here F6 steps the parts of the page |
 | `workspace.focusPrevious` | `before` | as above, backwards |
-| `composer.sendAlternate` | `mod+Enter` | t3code has a Queue and a Steer command opposite to what Enter is set to; here Enter follows the "busy" setting and mod+Enter in the field does the other one, while `first` says a waiting word at once |
+| `composer.sendAlternate` | `mod+Enter` | t3code has a Queue and a Steer command opposite to what Enter is set to; here the composer's own `mod+Enter` (`app/view.blood` `with_mod`) does the other way: while an agent works it is the opposite of the `busy` choice, with nobody at work it goes on to the next thread, from a new thread it stays, and `enter = mod` sends plainly. `first` also says a waiting word at once. Held by “mod+Enter in the box is the other way from Enter, and l leads to what is left of your subscriptions” and “words wait their turn when you want that, and may be said at once after all” |
 | `composer.sendBackground` | `send_stay` | t3code sends from a draft thread without opening it; here there is no draft-thread route, so Send stays in the thread you read |
 | `composer.sendAndNewThread` | `send_new` |  |
 | `composer.sendAndNextThread` | `send_next` |  |
@@ -77,7 +77,7 @@ Kept from t3code's `COMMAND_LABELS`, `USAGE_COMMAND_LABELS` and `LATE_COMMAND_LA
 | `thread.undo` | `undo` |  |
 | `usage.cost` | `cost` |  |
 | `usage.tokens` | `tokens` |  |
-| `usage.limits` | `limits` | t3code opens a limits view; here `l` on Home or Settings goes to the usage page, where the limits stand (app/limits.blood:62) |
+| `usage.limits` | `limits` | t3code opens a limits view; here `l` in the finder goes to the usage page wherever you are, after `later` on a thread, and the limits stand there (app/limits.blood:62) |
 | `usage.period.day` | `took_1` |  |
 | `usage.period.week` | `took_7` |  |
 | `usage.period.month` | `took_30` |  |

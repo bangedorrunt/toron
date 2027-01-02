@@ -363,7 +363,7 @@ key j → at={"Thread":{"room":"1","ask":0}}; out +p/1/keys; out +p/1/took; out 
 key k → at={"Thread":{"room":"1","ask":0}}; out +p/1/keys; out +p/1/took; out +wish {"Models":{"harness":"opencode"}}; out +wish {"Models":{"harness":"pi"}}  @ 4-9
 key u → at={"Thread":{"room":"1","ask":0}}; out +p/1/keys; out +p/1/took; out +wish {"Models":{"harness":"opencode"}}; out +wish {"Models":{"harness":"pi"}}  @ 4-9
 key mod+[ → at={"Home":{"room":"1","seat":1}}; out +p/1/keys  @ 4
-key l → at={"Settings":{"tab":"usage","room":""}}; out +wish "Prices"; out +p/1/took; out +p/2/took; out +p/3/took  @ 4-17
+key l → at={"Settings":{"tab":"usage","room":""}}; out +wish "Prices"; out +p/1/took; out +p/2/took; out +p/3/took  @ 4-17,46-51,69
 key mod+f → at={"Settings":{"tab":"","room":""}}; hand=see settings search  @ 4-17
 key mod+u → at={"Settings":{"tab":"usage","room":""}}; out +wish "Prices"; out +p/1/took; out +p/2/took; out +p/3/took  @ 4-29,46-58,60,62,69-70,72
 key mod+, → NOTHING  @ 4,65-66,71
@@ -523,6 +523,8 @@ click button 'No key for Put this thread away' → set +key/awaynone  @ 8,67
 click button 'Key for Put this thread away: e' → hears=away  @ 8,67
 click button 'No key for Show this thread later' → set +key/laternone  @ 8,67
 click button 'Key for Show this thread later: l' → hears=later  @ 8,67
+click button 'No key for What is left of your subscriptions' → set +key/limitsnone  @ 8,67
+click button 'Key for What is left of your subscriptions: l' → hears=limits  @ 8,67
 click button 'No key for Keep this thread on top, or not' → set +key/pinnone  @ 8,67
 click button 'Key for Keep this thread on top, or not: alt+p' → hears=pin  @ 8,67
 click button 'No key for Take back what you just did to a thre…' → set +key/undonone  @ 8,67
@@ -572,8 +574,6 @@ click button 'Key for How your machines are: none' → hears=health  @ 8,67
 click button 'Key for Look for a newer toron: none' → hears=newer  @ 8,67
 click button 'No key for What it took' → set +key/usagenone  @ 8,67
 click button 'Key for What it took: mod+u' → hears=usage  @ 8,67
-click button 'No key for What is left of your subscriptions' → set +key/limitsnone  @ 8,67
-click button 'Key for What is left of your subscriptions: l' → hears=limits  @ 8,67
 click button 'No key for What it took, in dollars' → set +key/costnone  @ 8,67
 click button 'Key for What it took, in dollars: c' → hears=cost  @ 8,67
 click button 'No key for What it took, in tokens' → set +key/tokensnone  @ 8,67
@@ -1132,7 +1132,6 @@ Enter on textarea 'Answer in your own words, or pick above' → drafts -{"Thread
 mod+alt+Enter on textarea 'Answer in your own words, or pick above' → at={"Home":{"room":"1","seat":1}}; drafts -{"Thread":{"room":"1","ask":0}} 'Look at `src`' ; unsent +p/1/tell Look at `src`; out +p/1/tell {"Answer":{"by":0,"epoch":0,"ask":4,"ok":true,"text":"Look at `src`"}}; out +p/1/keys  @ 58
 click button 'Send' → drafts -{"Thread":{"room":"1","ask":0}} 'Look at `src`' ; unsent +p/1/tell Look at `src`; out +p/1/tell {"Answer":{"by":0,"epoch":0,"ask":4,"ok":true,"text":"Look at `src`"}}  @ 58
 key mod+s → drafts -{"Thread":{"room":"1","ask":0}} 'Look at `src`' ; put_by +Look at `src`  @ 58,60
-key mod+Enter → drafts -{"Thread":{"room":"1","ask":0}} 'Look at `src`' ; unsent +p/1/tell Look at `src`; out +p/1/tell {"Answer":{"by":0,"epoch":0,"ask":4,"ok":true,"text":"Look at `src`"}}  @ 58
 click button 'Back to what you looked at before' → at={"Settings":{"tab":"about","room":""}}; menu=-  @ 59,61
 click button 'QU quay Needs you Limit public search J june' → at={"Thread":{"room":"2","ask":0}}; menu=-; out +p/2/keys; out +p/2/took  @ 59,61
 click button 'TI tidepool Needs you Move the nightly job O ott…' → at={"Thread":{"room":"3","ask":0}}; menu=-; out +p/3/keys; out +p/3/took  @ 59,61
@@ -1162,7 +1161,6 @@ mod+alt+Enter on textarea 'Say something to ada while it works' → at={"Home":{
 click button 'Send' → drafts -{"Thread":{"room":"1","ask":0}} 'Look at `src`' ; unsent +p/1/tell Look at `src`; out +p/1/tell {"Ask":{"by":0,"epoch":0,"parent":null,"to":1,"kind":{"Reply":{"choices":[],"the…  @ 60
 key k → at={"Thread":{"room":"3","ask":0}}; out +p/3/keys; out +p/3/took  @ 60
 key mod+. → out +p/1/tell {"Cap":{"seat":1,"epoch":1,"until":9000000000000,"why":"you stopped it"}}  @ 60
-key mod+Enter → drafts -{"Thread":{"room":"1","ask":0}} 'Look at `src`' ; unsent +p/1/tell Look at `src`; out +p/1/tell {"Ask":{"by":0,"epoch":0,"parent":0,"to":1,"kind":{"Reply":{"choices":[],"there"…  @ 60
 key mod+1 → at={"Thread":{"room":"2","ask":0}}; out +p/2/keys; out +p/2/took  @ 60
 click button 'What ada runs on' → out +wish {"Models":{"harness":"claude"}}; out +wish {"Models":{"harness":"opencode"}}; out +wish {"Models":{"harness":"pi"}}  @ 61
 click div '' → menu=-; slot=-  @ 61
