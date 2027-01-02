@@ -163,6 +163,32 @@ test "cache savings say when they are exact, partial or unavailable" {
     assert m.says("Unavailable") && !m.says("(partial)")
 }
 
+/// The words of the model row that names `who`.
+priv fn took_model_row(m: Model, who: str) -> str {
+    for e in view(m).all_of("took-row") {
+        let said = read_all(.El(e.clone()))
+        if said.contains(who) { return said.clone() }
+    }
+    ""
+}
+
+test "landed and came back stand beside the numbers of each model, also for a cheap one" {
+    let m = eaten()?
+    let w = m.rooms[0].world.clone()
+    w.seats[1].runs = "claude:opus"
+    w.seats[2].model = "pi:p/quiet"
+    w.seats[2].runs = "pi:p/quiet"
+    w.programs.push(core.Program { asks: [0], patch: "a", stage: .Landed, by: "claude:opus" })
+    w.programs.push(core.Program { asks: [0], patch: "b", stage: .Back, by: "pi:p/quiet" })
+    w.programs.push(core.Program { asks: [0], patch: "c", stage: .Back, by: "pi:p/quiet" })
+    assert m.feed("1 ${std.json.encode(core.Snapshot { by: "x", at: m.now, world: w })}")
+    let opus = took_model_row(m, "opus")
+    let cheap = took_model_row(m, "quiet")
+    assert opus.contains("1 landed, 0 came back") && opus.contains("$$1.50")
+    assert cheap.contains("0 landed, 2 came back")
+    assert cheap.contains("8k tokens")
+}
+
 test "each machine says how far its usage is, totals warn while scanning, and you can pin machines and keep the window" {
     let m = eaten()?
     m.out = []

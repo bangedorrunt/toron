@@ -74,7 +74,7 @@ priv fn one_landing(m: Model, r: Room, id: str) -> Vec<Node> {
         if r.brought(id) is .Some(a) {
             let check = match r.world.asks[a].kind { .Work { check, .. } => check, _ => "" }
             let weak = r.world.weak_of(a)
-            if check != "" || weak is .Some(w) && w.check != "" {
+            if check != "" || weak is .Some(w) && (w.check != "" || w.before != "" || !w.free.is_empty()) {
                 let lines: Vec<Node> = [words("b", "", "How it was checked")]
                 if check != "" { lines.push(words("p", "mono small", check)) }
                 if weak is .Some(w) {

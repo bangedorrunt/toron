@@ -21,6 +21,16 @@ priv fn fold_tags(text: str) -> str {
     let i: u64 = 0
     while i < text.len() {
         let a = std.text.find_from(text, "<", i) ?? break
+        let tick = std.text.find_from(text, "`", i) ?? text.len()
+        if tick < a {
+            let n = runs(text[tick..], "`")
+            let k = tick + n
+            while k < text.len() && !(text[k..].starts_with("`") && runs(text[k..], "`") == n) { k += 1 }
+            let end = if k < text.len() { k + n } else { text.len() }
+            out.push(text[i..end])
+            i = end
+            continue
+        }
         out.push(text[i..a])
         let next = (try std.text.find_from(text, ">", a)).ok()
         if next is .None { out.push(text[a..]); break }

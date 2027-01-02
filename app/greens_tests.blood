@@ -150,6 +150,19 @@ test "a runs menu with no harness on its rail offers no Its own choice" {
     assert !read_all(runs_menu(m, Slot.Form("model"))).contains("Its own choice")
 }
 
+test "the thread's weak card says what the check said on the code before" {
+    let m = started()?
+    let w = core.World.new()
+    let a = w.add(core.Ask { parent: .None, to: .None, kind: .Work { check: "grep -q B a.rs", review: false }, text: "work" })
+    w.asks[a].end = .Paid("abcdef1234")
+    assert m.feed("1 ${std.json.encode(core.Snapshot { by: "toron", at: 2000, world: w })}")
+    m.on(.Go(.Thread { room: "1", ask: 0 }))
+    m.log("1", 3000, .Routine(.Decided(.Weak { weak: core.Weak { ask: 0, tried: 3, free: [core.Hole { file: "a.rs", line: 5 }], check: "grep -q B a.rs", before: "On the code before it said: no B yet" } })))
+    let said = read_all(view(m))
+    assert said.contains("On the code before it said: no B yet")
+    assert said.contains("a.rs:5")
+}
+
 test "a piece shows why its program came back only when it said why" {
     let m = started("Make it fast")?
     m.on(.Go(ASKED))
