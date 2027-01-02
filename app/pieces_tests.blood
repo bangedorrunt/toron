@@ -82,3 +82,296 @@ test "where one window is, another one neither goes to nor writes over" {
     b.beside(news[0])
     assert b.at == was && b.keeps().is_empty()
 }
+
+/// Two windows of one browser: one store, one hub, and a screen id each.
+priv struct Window { m: Model, up: Vec<(u64, str)> = [], down: Vec<(u64, str)> = [], feed: Vec<str> = [], hears: Vec<Piece> = [] }
+priv struct Duo { store: std.Map<str, str>, win: Vec<Window>, hub: core.Drafts = core.Drafts {}, now: i64 = 10_000, luck: u64 = 1, screens: u64 = 2, typed: Vec<str> = [], sent: Vec<(str, Vec<str>)> = [], log: Vec<str> = [] }
+
+priv fn duo() -> Duo fails { std.json.Bad } {
+    let d = Duo { store: std.Map.new(), win: [] }
+    for name in ["a", "b"] {
+        let m = started("One")?
+        m.kept.screen = name.clone()
+        m.stored = m.kept.pieces()
+        d.win.push(Window { m })
+    }
+    for k in 0..2 { d.tell(k) }
+    for k in 0..2 { d.feed(k) }
+    d
+}
+
+priv fn Duo.tell(mut d: Duo, k: u64) { d.win[k].feed.push(std.json.encode(d.hub.all.clone())) }
+priv fn Duo.feed(mut d: Duo, k: u64) {
+    if d.win[k].feed.is_empty() { return }
+    let said = d.win[k].feed.remove(0) ?? return
+    d.win[k].m.now = d.now
+    d.win[k].m.set_state("", core.State { name: "studio", projects: [core.Project { id: 1, path: "/src/lantern", name: "lantern", stand: .Up }], machines: [], drafts: std.json.decode<Vec<core.Held>>(said) ?? return })
+    d.collects(k)
+}
+priv fn Duo.collects(mut d: Duo, k: u64) {
+    while !d.win[k].m.out.is_empty() {
+        let o = d.win[k].m.out.remove(0) ?? break
+        if o.path == "draft" { d.win[k].up.push((o.id, o.body ?? "")) } else { d.win[k].m.reply(o.id, true, "") }
+    }
+}
+priv fn Duo.carry(mut d: Duo, k: u64, at: u64) {
+    let (id, body) = d.win[k].up[at].clone()
+    let _ = try d.win[k].up.remove(at)
+    let w = std.json.decode<core.Word>(body) ?? return
+    let held = d.hub.takes(w, "screen ${d.win[k].m.kept.screen}", 40)
+    d.win[k].down.push((id, std.json.encode(held)))
+}
+priv fn Duo.answer(mut d: Duo, k: u64, at: u64) {
+    let (id, body) = d.win[k].down.remove(at) ?? return
+    d.win[k].m.now = d.now
+    d.win[k].m.reply(id, true, body)
+    d.collects(k)
+}
+priv fn Duo.writes(mut d: Duo, k: u64) {
+    for p in d.win[k].m.keeps() {
+        if p.value.clone() is .Some(v) { d.store.insert(p.name.clone(), v) } else { let _ = d.store.remove(p.name) }
+        d.win[1 - k].hears.push(p.clone())
+    }
+}
+priv fn Duo.storage(mut d: Duo, k: u64) { let p = d.win[k].hears.remove(0) ?? return; d.win[k].m.beside(p) }
+priv fn Duo.settle(mut d: Duo) {
+    for _ in 0..10 {
+        for k in 0..2 {
+            d.win[k].m.now = d.now
+            d.win[k].m.sends()
+            d.collects(k)
+            while !d.win[k].up.is_empty() { d.carry(k, 0) }
+            while !d.win[k].down.is_empty() { d.answer(k, 0) }
+            d.tell(k)
+            while !d.win[k].feed.is_empty() { d.feed(k) }
+        }
+        for k in 0..2 { while !d.win[k].hears.is_empty() { d.storage(k) }; d.writes(k) }
+    }
+}
+
+test "sent words do not come back into a field from the other window's store" {
+    let d = duo()?
+    let token = "Take the lamp home"
+    d.win[0].m.now = d.now
+    d.win[0].m.on(.Draft { to: .New, text: token.clone() })
+    // Window 0 pauses; the hub hears its words and tells window 1.
+    d.now += PAUSE
+    d.win[0].m.now = d.now
+    d.win[0].m.sends()
+    d.collects(0)
+    while !d.win[0].up.is_empty() { d.carry(0, 0) }
+    while !d.win[0].down.is_empty() { d.answer(0, 0) }
+    d.tell(1)
+    while !d.win[1].feed.is_empty() { d.feed(1) }
+    assert d.win[1].m.draft(.New) == token
+    // Window 1 writes its own copy of those words to the store, on its way to window 0.
+    d.writes(1)
+    // Window 0 sends, and the hub hears that it is gone.
+    d.win[0].m.sends_off(.New)
+    d.win[0].m.clears(.New)
+    d.win[0].m.sends()
+    d.collects(0)
+    while !d.win[0].up.is_empty() { d.carry(0, 0) }
+    while !d.win[0].down.is_empty() { d.answer(0, 0) }
+    d.tell(0)
+    while !d.win[0].feed.is_empty() { d.feed(0) }
+    assert d.win[0].m.draft(.New) == ""
+    // Window 1's copy of the old words reaches window 0 later, through the store.
+    while !d.win[0].hears.is_empty() { d.storage(0) }
+    assert d.win[0].m.draft(.New) == ""
+}
+
+priv fn Duo.roll(mut d: Duo, n: u64) -> u64 { d.luck = (d.luck % 2_147_483_647 * 48_271 + 11) % 2_147_483_647; d.luck % n }
+priv fn duo_target(n: u64) -> To { if n == 0 { .New } else { .Thread { room: "1", ask: 0 } } }
+
+/// What must hold after every step: nothing sent stands in the window that sent it, and a storage event never
+/// changes a field of the window that hears it. Storage is not a way drafts reach another window.
+/// What you sent never stands in your own field again as that same sentence.
+fn duo_broke(d: Duo) -> str {
+    for w in d.win {
+        for to in [duo_target(0), duo_target(1)] {
+            let words = numbered(w.m.draft(to))
+            for (screen, sent) in d.sent { if screen == w.m.kept.screen && words == sent { return "window $screen has sent $sent back" } }
+        }
+    }
+    ""
+}
+
+test "words a window left unsaid when it closed reach the hub from the store" {
+    let d = duo()?
+    let token = "<a:0>"
+    d.win[0].m.now = d.now
+    d.win[0].m.on(.Draft { to: .New, text: token.clone() })
+    // Closed within the pause: the hub never heard of these words, only the store has them.
+    d.writes(0)
+    assert d.store.contains("draft a \"New\"")
+    let all: Vec<Piece> = [Piece { name: "screen", value: .Some("c2".clone()) }]
+    for name in d.store.keys_view() { if name != "screen" { all.push(Piece { name: name.clone(), value: d.store.get_cloned(name) }) } }
+    let m = Model { now: d.now }
+    m.again(std.json.encode(all))
+    m.readies()
+    // A draft handed to the hub is not a message waiting in a thread.
+    assert m.to_go().is_empty() && !m.says("On its way") && !m.says("Not sent yet")
+    d.win[0] = Window { m }
+    d.writes(0)
+    // Nothing typed and unsent is missing once all is heard.
+    for _ in 0..10 {
+        d.now += PAUSE
+        for k in 0..2 {
+            d.win[k].m.now = d.now
+            d.win[k].m.sends()
+            d.collects(k)
+            while !d.win[k].up.is_empty() { d.carry(k, 0) }
+            while !d.win[k].down.is_empty() { d.answer(k, 0) }
+            d.tell(k)
+            while !d.win[k].feed.is_empty() { d.feed(k) }
+        }
+    }
+    let held = ""
+    for h in d.hub.all { if h.to == "\"New\"" { held = h.words.text.clone() } }
+    assert held == token
+    assert !d.store.contains("draft a \"New\"")
+}
+
+test "two windows with one store and one hub never bring sent words back into a field" {
+    verify.property(name: "duo", trials: 300) { mut t =>
+        let d = duo() catch { _ => return false }
+        d.luck = 1 + t.pick(1_000_000)
+        for n in 0..40 {
+            let k = d.roll(2)
+            let to = duo_target(d.roll(2))
+            let step = d.roll(18)
+            d.now += 1
+            let before = [d.win[0].m.draft(duo_target(0)).clone(), d.win[0].m.draft(duo_target(1)).clone(), d.win[1].m.draft(duo_target(0)).clone(), d.win[1].m.draft(duo_target(1)).clone()]
+            d.log.push("$step:$k")
+            match step {
+                0 | 1 | 2 => {
+                    let token = "<${d.win[k].m.kept.screen}:${d.typed.len()}>"
+                    d.typed.push(token[..token.len() - 1].clone())
+                    d.win[k].m.now = d.now
+                    d.win[k].m.on(.Draft { to: to.clone(), text: "${d.win[k].m.draft(to.clone())}$token" })
+                }
+                3 => { d.now += PAUSE; for w in mut d.win { w.m.now = d.now } }
+                4 => if !d.win[k].m.blank(to) {
+                    d.sent.push((d.win[k].m.kept.screen.clone(), numbered(d.win[k].m.draft(to.clone()))))
+                    d.win[k].m.sends_off(to.clone())
+                    d.win[k].m.clears(to.clone())
+                    d.win[k].m.sends()
+                    d.collects(k)
+                }
+                5 => if !d.win[k].m.blank(to) {
+                    d.sent.push((d.win[k].m.kept.screen.clone(), numbered(d.win[k].m.draft(to.clone()))))
+                    d.win[k].m.on(.Stash(to.clone()))
+                    d.win[k].m.sends()
+                    d.collects(k)
+                }
+                6 => d.storage(k)
+                7 => if !d.win[k].down.is_empty() { d.answer(k, 0) }
+                8 => if !d.win[k].up.is_empty() { d.carry(k, 0) }
+                9 => { d.tell(k); d.feed(k) }
+                10 => d.writes(k)
+                11 => if !d.win[k].down.is_empty() { let id = d.win[k].down.remove(0)?.0; d.win[k].m.reply(id, false, "") } else if !d.win[k].up.is_empty() {
+                    let (id, _) = d.win[k].up.remove(0) ?? return false
+                    d.win[k].m.reply(id, false, "")
+                }
+                12 => {
+                    // A window closed and opened again on its own screen; draft posts on the line arrive.
+                    while !d.win[k].up.is_empty() { d.carry(k, 0) }
+                    let kept = d.win[k].m.keep()
+                    let screen = d.win[k].m.kept.screen.clone()
+                    let m = Model { now: d.now }
+                    m.again(kept)
+                    m.kept.screen = screen
+                    d.win[k] = Window { m }
+                }
+                13 => {
+                    // Closed for good, and a new window opens with a new screen id.
+                    while !d.win[k].up.is_empty() { d.carry(k, 0) }
+                    d.writes(k)
+                    let new_screen = "c${d.screens}"
+                    d.screens += 1
+                    let all: Vec<Piece> = [Piece { name: "screen", value: .Some(new_screen.clone()) }]
+                    let handed_now: Vec<str> = []
+                    for name in d.store.keys_view() {
+                        if name == "screen" { continue }
+                        let value = d.store.get_cloned(name)
+                        let screen = piece_screen(name.clone())
+                        if screen != "" && name.starts_with("mind ") {
+                            let mind = (try std.json.decode<core.Mind>(value.clone() ?? "")).ok()
+                            if mind is .Some(mi) {
+                                let last = if mi.out.is_empty() { mi.was.text.clone() } else { mi.out[mi.out.len() - 1].words.text.clone() }
+                                for w in mi.out { for t in numbered(w.words.text) { handed_now.push(t.clone()) } }
+                                let draft = d.store.lookup("draft $screen ${mi.to}")
+                                if draft is .Some(v) {
+                                    let dr = (try std.json.decode<Draft>(v.clone())).ok()
+                                    if dr is .Some(d) && d.text != last { for t in numbered(d.text) { handed_now.push(t.clone()) } }
+                                }
+                            }
+                        } else if screen != "" && name.starts_with("draft ") {
+                            let to = name["draft $screen ".len()..].clone()
+                            let has_mind = d.store.contains("mind $screen $to")
+                            if !has_mind {
+                                let dr = (try std.json.decode<Draft>(value.clone() ?? "")).ok()
+                                if dr is .Some(d) { for t in numbered(d.text) { handed_now.push(t.clone()) } }
+                            }
+                        }
+                        all.push(Piece { name: name.clone(), value })
+                    }
+                    let m = Model { now: d.now }
+                    m.again(std.json.encode(all))
+                    for t in handed_now {
+                        let words: Vec<str> = [s.body.clone() ?? "" for s in m.out]
+                        if !words.any({ (body) -> bool => body.contains(t.clone()) }) {
+                            std.test.fail_msg("closed window's $t was not handed to the hub: out=$words: ${d.log}")
+                            return false
+                        }
+                    }
+                    d.win[k] = Window { m }
+                    d.collects(k)
+                }
+                _ => {}
+            }
+            let after = [d.win[0].m.draft(duo_target(0)).clone(), d.win[0].m.draft(duo_target(1)).clone(), d.win[1].m.draft(duo_target(0)).clone(), d.win[1].m.draft(duo_target(1)).clone()]
+            if step == 6 && before != after { std.test.fail_msg("a storage event changed a field: ${d.log}"); return false }
+            let broke = duo_broke(d)
+            if broke != "" { std.test.fail_msg("sent words came back: $broke: ${d.log}"); return false }
+        }
+        for _ in 0..50 {
+            d.now += PAUSE
+            for k in 0..2 {
+                d.win[k].m.now = d.now
+                d.win[k].m.sends()
+                d.collects(k)
+                while !d.win[k].up.is_empty() { d.carry(k, 0) }
+                while !d.win[k].down.is_empty() { d.answer(k, 0) }
+                d.collects(k)
+                d.tell(k)
+                while !d.win[k].feed.is_empty() { d.feed(k) }
+                d.collects(k)
+                while !d.win[k].up.is_empty() { d.carry(k, 0) }
+                while !d.win[k].down.is_empty() { d.answer(k, 0) }
+                d.collects(k)
+            }
+            for k in 0..2 { while !d.win[k].hears.is_empty() { d.storage(k) }; d.writes(k) }
+        }
+        let broke = duo_broke(d)
+        if broke != "" { std.test.fail_msg("sent words came back at the end: $broke: ${d.log}"); return false }
+        for to in [duo_target(0), duo_target(1)] {
+            let key = std.json.encode(to.clone())
+            let held = ""
+            for h in d.hub.all { if h.to == key { held = h.words.text.clone() } }
+            for w in d.win {
+                let key = std.json.encode(to.clone())
+                let out = ""
+                for m in w.m.kept.minds { if m.to == key { out = std.json.encode(m.out) } }
+                if w.m.draft(to.clone()) != held {
+                    let tops = ""
+                    for x in d.win[0].up { tops.push(" ${x.1[..std.num.min(x.1.len(), 90)]}") }
+                    std.test.fail_msg("window ${w.m.kept.screen} has '${w.m.draft(to.clone())}' where the hub has '$held'; up=$tops asked=${w.m.asked.len()} outbox=${w.m.out.len()}")
+                    return false
+                }
+            }
+        }
+        true
+    }
+}

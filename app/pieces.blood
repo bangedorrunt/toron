@@ -6,16 +6,18 @@ namespace app
 @derive(std.Json, Eq)
 pub struct Piece { pub name: str, pub value: Option<str> }
 
-/// What there is now. No piece has anything in it that looks like a key.
+/// What there is now. No piece has anything in it that looks like a key. Drafts and minds belong to one screen: the
+/// hub owns them for the other screens, so another window's copy of them is never a way into this window's fields.
 fn Kept.pieces(k: Kept) -> Vec<Piece> {
     let out: Vec<(str, str)> = [("last", std.json.encode(Kept { at: k.at.clone(), room: k.room.clone(), seat: k.seat }))]
-    for d in k.drafts { if secret_in(d.text) is .None { out.push(("draft ${std.json.encode(d.to)}", std.json.encode(d))) } }
+    let own = if k.screen == "" { "" } else { "${k.screen} " }
+    for d in k.drafts { if secret_in(d.text) is .None { out.push(("draft $own${std.json.encode(d.to)}", std.json.encode(d))) } }
     for s in k.set { out.push(("set ${s.key}", s.value.clone())) }
     for a in k.aside { if secret_in(a.text) is .None { out.push((a.name(), std.json.encode(a))) } }
     for s in k.out { if secret_in(s.text) is .None { out.push((s.name(), std.json.encode(s))) } }
     if k.screen != "" { out.push(("screen", k.screen.clone())) }
     // Nothing is kept of it where the field holds a key, or its old words would be taken for taken out.
-    for x in k.minds { if !k.drafts.any({ d => std.json.encode(d.to) == x.to && secret_in(d.text) is .Some(_) }) { out.push(("mind ${x.to}", std.json.encode(x))) } }
+    for x in k.minds { if !k.drafts.any({ d => std.json.encode(d.to) == x.to && secret_in(d.text) is .Some(_) }) { out.push(("mind $own${x.to}", std.json.encode(x))) } }
     // What you quote for one place is one piece.
     let named: Vec<To> = []
     for q in k.quotes {
@@ -29,6 +31,13 @@ fn Kept.pieces(k: Kept) -> Vec<Piece> {
 priv fn Aside.name(a: Aside) -> str { "aside ${a.at} ${core.short_hash(std.bytes.of_str(a.text))}" }
 priv fn Sent.name(s: Sent) -> str { "out ${s.once}" }
 
+/// The screen id a draft or mind piece names, or "" for one from before screens were in the name.
+priv fn piece_screen(name: str) -> str {
+    if !name.starts_with("draft ") && !name.starts_with("mind ") { return "" }
+    let rest = name.split(" ")[1].clone()
+    if rest.starts_with("\"") || rest.starts_with("{") { "" } else { rest.clone() }
+}
+
 /// A piece as the store has it by now.
 fn Kept.takes(mut k: Kept, p: Piece) {
     let (name, value) = (p.name.clone(), p.value.clone())
@@ -41,7 +50,11 @@ fn Kept.takes(mut k: Kept, p: Piece) {
         k.set.retain({ s => s.key != key })
         if value is .Some(v) { k.set.push(core.Mark { key: key.clone(), value: v }) }
     } else if name.starts_with("draft ") {
-        let to = std.json.decode<To>(name["draft ".len()..]) ?? return
+        let screen = piece_screen(name.clone())
+        // A draft of another screen is not ours; what was written before screens were named is ours on opening again.
+        if screen != "" && screen != k.screen { return }
+        let to_text = if screen == "" { name["draft ".len()..].clone() } else { name["draft ${screen} ".len()..].clone() }
+        let to = std.json.decode<To>(to_text) ?? return
         // One with a key in it is in this window alone.
         if k.drafts.any({ d => d.to == to && secret_in(d.text) is .Some(_) }) { return }
         k.drafts.retain({ d => d.to != to })
@@ -49,7 +62,10 @@ fn Kept.takes(mut k: Kept, p: Piece) {
     } else if name == "screen" {
         k.screen = text.clone()
     } else if name.starts_with("mind ") {
-        k.minds.retain({ x => x.to != name["mind ".len()..] })
+        let screen = piece_screen(name.clone())
+        if screen != "" && screen != k.screen { return }
+        let to = if screen == "" { name["mind ".len()..].clone() } else { name["mind ${screen} ".len()..].clone() }
+        k.minds.retain({ x => x.to != to })
         if (try std.json.decode<core.Mind>(text)) is .Ok(x) { k.minds.push(x) }
     } else if name.starts_with("quotes ") {
         let to = std.json.decode<To>(name["quotes ".len()..]) ?? return
@@ -79,12 +95,47 @@ pub fn Model.keep(m: Model) -> str { std.json.encode(m.kept.pieces()) }
 pub fn Model.again(mut m: Model, text: str) {
     let k = Kept {}
     match (try std.json.decode<Vec<Piece>>(text)) {
-        .Ok(all) => { for p in all { k.takes(p) }; m.stored = all }
+        .Ok(all) => {
+            // The screen id is in the store before its drafts and minds are read.
+            for p in all.clone() { if p.name == "screen" { k.screen = p.value.clone() ?? "" } }
+            for p in all.clone() { k.takes(p) }
+            m.stored = all
+        }
         // Up to 2.4.1 it was all one piece.
         .Err(_) => k = std.json.decode<Kept>(text) ?? k.clone()
     }
     if k.at.clone() is .Some(at) { m.at = at; m.inside = true }
     m.kept = k
+    // Words a window that closed left unsaid go to the hub under that screen's own name and count, so the hub takes
+    // them once even if that window still lives; their pieces can then go. They are drafts, never messages to show.
+    let minds: std.Map<str, core.Mind> = std.Map.new()
+    let drafts: std.Map<str, Draft> = std.Map.new()
+    for p in m.stored.clone() {
+        let screen = piece_screen(p.name.clone())
+        if screen == "" || screen == m.kept.screen { continue }
+        if p.name.starts_with("mind ") {
+            let mind = std.json.decode<core.Mind>(p.value ?? "") ?? continue
+            minds.insert("${screen}/${mind.to}", mind)
+        } else if p.name.starts_with("draft ") {
+            let to = p.name["draft $screen ".len()..].clone()
+            let d = (try std.json.decode<Draft>(p.value ?? "")).ok() ?? continue
+            drafts.insert("${screen}/$to", d)
+        }
+    }
+    let keys: Vec<str> = [k.clone() for k in minds.keys_view()]
+    for k in drafts.keys_view() { if !minds.contains(k.clone()) { keys.push(k.clone()) } }
+    for key in keys {
+        let at = std.text.find(key, "/") ?? continue
+        let (screen, to) = (key[..at].clone(), key[at + 1..].clone())
+        let mind = minds.lookup(key.clone()) ?? core.Mind { to: to.clone() }
+        let last = if mind.out.is_empty() { mind.was.text.clone() } else { mind.out[mind.out.len() - 1].words.text.clone() }
+        for w in mind.out { m.send("draft", .Some(std.json.encode(w)), .Any) }
+        let draft = drafts.lookup(key.clone())
+        if draft is .Some(d) && d.text != last {
+            let word = core.Word { to, screen, seq: mind.seq + 1, n: mind.n, words: core.Sentence { text: d.text, files: d.files } }
+            m.send("draft", .Some(std.json.encode(word)), .Any)
+        }
+    }
     m.plan = m.yes("plan")
 }
 
@@ -93,15 +144,22 @@ pub fn Model.keeps(mut m: Model) -> Vec<Piece> {
     let now = m.kept.pieces()
     let out: Vec<Piece> = []
     for p in now { if !m.stored.contains(p) { out.push(p.clone()) } }
-    for p in m.stored { if !now.any({ x => x.name == p.name }) { out.push(Piece { name: p.name.clone(), value: .None }) } }
+    for p in m.stored.clone() {
+        let screen = piece_screen(p.name.clone())
+        let foreign = (p.name.starts_with("draft ") || p.name.starts_with("mind ")) && screen != "" && screen != m.kept.screen
+        if foreign || !now.any({ x => x.name == p.name }) { out.push(Piece { name: p.name.clone(), value: .None }) }
+    }
     m.stored = now
     out
 }
 
-/// Another window here changed a piece. Where you are, and whom a new thread is for, is each window's own.
+/// Another window here changed a piece. Where you are, which screen you are, and your drafts are each window's own;
+/// the hub is the only way drafts reach another screen.
 pub fn Model.beside(mut m: Model, p: Piece) {
     // Where you are, and which screen you are, are each window's own.
     if p.name == "last" || p.name == "screen" { return }
+    let screen = piece_screen(p.name.clone())
+    if (p.name.starts_with("draft ") || p.name.starts_with("mind ")) && screen != m.kept.screen { return }
     m.stored.retain({ x => x.name != p.name })
     if p.value is .Some(_) { m.stored.push(p.clone()) }
     m.kept.takes(p)
