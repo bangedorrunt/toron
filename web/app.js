@@ -99,7 +99,9 @@ export function focus_held(root, at) {
 export function focus_restored(root, held) {
   if (!held) return
   if (held.chip != null) {
-    if (!held.at.isConnected) root.querySelector(`[data-row-chip="${held.chip}"]`)?.focus({ preventScroll: true })
+    const now = root.querySelector(`[data-row-chip="${held.chip}"]`)
+    // A node that stayed in the tree may now stand for another part.
+    if (now && now !== held.at && (!held.at.isConnected || held.at.getAttribute('data-row-chip') !== held.chip)) now.focus({ preventScroll: true })
     return
   }
   const now = held.at.isConnected ? held.at : [...root.querySelectorAll('textarea, input')].find(n => n.getAttribute('aria-label') === held.label)
