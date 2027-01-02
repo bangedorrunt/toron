@@ -35,6 +35,46 @@ pub const TOO_LONG: str = "That draft is too long to keep here: 60,000 bytes is 
 
 fn Held.seq_of(h: Held, screen: str) -> u64 { for e in h.heard { if e.screen == screen { return e.seq } }; 0 }
 
+/// All the drafts of one hub, and its own counts that never go back: a forgotten one begins above what any screen
+/// heard. `empty` holds the keys of empty drafts by when they were emptied, oldest first.
+@derive(std.Json, Eq)
+pub struct Drafts {
+    pub all: Vec<Held> = []
+    v: u64 = 0
+    n: u64 = 0
+    empty: Vec<str> = []
+}
+
+fn blank_draft(h: Held) -> bool { h.words.blank() && h.others.is_empty() }
+
+/// Takes a word about one draft; keeps the last `keep` empty ones for words that come late, and answers that draft.
+pub fn Drafts.takes(mut d: Drafts, w: Word, from: str, keep: u64) -> Held {
+    // A shelf from before these counts may hold drafts ahead of them.
+    for h in d.all {
+        if h.v >= d.v { d.v = h.v + 1 }
+        if h.n >= d.n { d.n = h.n + 1 }
+    }
+    let at = d.all.len()
+    for i in 0..d.all.len() { if d.all[i].to == w.to { at = i } }
+    if at == d.all.len() { d.all.push(Held { to: w.to.clone() }) }
+    let (was_v, was_n) = (d.all[at].v, d.all[at].n)
+    let was_empty = blank_draft(d.all[at].clone())
+    d.all[at].takes(w, from)
+    // Above every draft's own count, also one that came from a shelf without counts of its own.
+    if d.all[at].v > was_v { d.v = std.num.max(d.v, d.all[at].v) + 1; d.all[at].v = d.v }
+    if d.all[at].n > was_n { d.n = std.num.max(d.n, d.all[at].n) + 1; d.all[at].n = d.n }
+    let held = d.all[at].clone()
+    let empty = blank_draft(held.clone())
+    if empty && !d.empty.contains(w.to.clone()) { d.empty.push(w.to.clone()) }
+    if !empty { d.empty.retain({ x => x != w.to }) }
+    let first = if d.empty.len() > keep { d.empty.len() - keep } else { 0 }
+    let saved: Vec<str> = []
+    for i in first..d.empty.len() { saved.push(d.empty[i].clone()) }
+    d.empty = saved.clone()
+    d.all.retain({ h => !blank_draft(h.clone()) || saved.contains(h.to.clone()) })
+    held
+}
+
 /// Takes a word of the screen `w.screen` on the device `from`.
 pub fn Held.takes(mut h: Held, w: Word, from: str) {
     if w.seq <= h.seq_of(w.screen) { return }
