@@ -58,7 +58,6 @@ pub fn Drafts.takes(mut d: Drafts, w: Word, from: str, keep: u64) -> Held {
     for i in 0..d.all.len() { if d.all[i].to == w.to { at = i } }
     if at == d.all.len() { d.all.push(Held { to: w.to.clone() }) }
     let (was_v, was_n) = (d.all[at].v, d.all[at].n)
-    let was_empty = blank_draft(d.all[at].clone())
     d.all[at].takes(w, from)
     // Above every draft's own count, also one that came from a shelf without counts of its own.
     if d.all[at].v > was_v { d.v = std.num.max(d.v, d.all[at].v) + 1; d.all[at].v = d.v }
