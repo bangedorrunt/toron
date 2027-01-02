@@ -165,23 +165,21 @@ test "the machine's key is a screen when it says so, and a tool or a guest still
     }
 } }
 
-test "a projects file from before kept drafts still opens and starts above what was there" { provide { std.sys.Host } {
+test "a projects file from before kept drafts still opens with its projects" { provide { std.sys.Host } {
     let dir = "/tmp/toron-draft-old-shelf"
     let _ = try std.sys.Fs.make_dir_all(dir.clone())
     let old = "{\"next\":3,\"projects\":[{\"id\":1,\"path\":\"~/one\",\"name\":\"one\"}],\"machines\":[],\"marks\":[],\"guests\":[],\"drafts\":[{\"to\":\"\\\"New\\\"\",\"n\":2,\"v\":50,\"words\":{\"text\":\"old note\"},\"from\":\"iPhone\",\"others\":[],\"heard\":[]}],\"last\":null}"
     let _ = try std.sys.Fs.write_atomic("$dir/projects", std.bytes.of_str(old))
     let shelf = std.json.decode<Shelf>(std.sys.Fs.read_text("$dir/projects") ?? "") ?? Shelf {}
     assert shelf.projects.len() == 1 && shelf.projects[0].path == "~/one"
-    assert shelf.drafts.len() == 1 && shelf.drafts[0].words.text == "old note"
+    assert shelf.drafts_kept.all.is_empty()
     let h = Hub { shelf: shelf.clone(), ..draft_hub(dir.clone())? }
-    let held = std.json.encode(h.shelf.helds())
-    assert held.contains("old note")
-    let word = core.Word { to: "\"New\"", screen: "p", seq: 1, n: 2, words: core.Sentence { text: "new note" } }
+    let word = core.Word { to: "\"New\"", screen: "p", seq: 1, n: 0, words: core.Sentence { text: "new note" } }
     let said = Hub.drafts(mut h, word, "iPhone")?
     let now = std.json.decode<core.Held>(said) ?? core.Held { to: "" }
-    assert now.words.text == "new note" && now.v > 50
+    assert now.words.text == "new note" && now.v > 0
     let again = std.json.decode<Shelf>(std.sys.Fs.read_text("$dir/projects") ?? "") ?? Shelf {}
-    assert again.projects.len() == 1 && again.drafts_kept.all.len() == 1 && again.drafts_kept.all[0].v > 50
+    assert again.projects.len() == 1 && again.drafts_kept.all.len() == 1
 } }
 
 test "500 threads written in and sent leave a state no longer than 50 would" { provide { std.sys.Host } {

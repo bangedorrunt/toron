@@ -17,13 +17,9 @@ pub struct Shelf {
     pub machines: Vec<Far> = []
     pub marks: Vec<core.Mark> = []
     pub guests: Vec<Kin> = []
-    /// The drafts of the shelf before they were kept as one object; left aside so old projects still open.
-    pub drafts: Vec<core.Held> = []
     pub drafts_kept: core.Drafts = core.Drafts {}
     pub last: Option<core.Last> = .None
 }
-
-fn Shelf.helds(s: Shelf) -> Vec<core.Held> { if s.drafts_kept.all.is_empty() { s.drafts.clone() } else { s.drafts_kept.all.clone() } }
 
 /// One project or machine, and the last look at its door.
 struct Watched {
@@ -134,7 +130,7 @@ priv fn now_ms() -> i64 needs { std.sys.Clock } { std.time.wall_ns() / 1_000_000
 fn Hub.save(h: Hub) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.write_atomic("${h.home}/projects", std.bytes.of_str(std.json.encode(h.shelf)))? }
 
 fn Hub.state(h: Hub, now: i64) -> core.State {
-    let s = core.State { name: h.name.clone(), projects: [], machines: [], marks: h.shelf.marks.clone(), version: core.VERSION, build: h.build.clone(), now, newer: (try std.json.decode<core.Newer>(h.newer)).ok() ?? core.Newer {}, fetches: h.fetches.clone(), signs: h.signs.clone(), drafts: h.shelf.helds(), last: h.shelf.last.clone() }
+    let s = core.State { name: h.name.clone(), projects: [], machines: [], marks: h.shelf.marks.clone(), version: core.VERSION, build: h.build.clone(), now, newer: (try std.json.decode<core.Newer>(h.newer)).ok() ?? core.Newer {}, fetches: h.fetches.clone(), signs: h.signs.clone(), drafts: h.shelf.drafts_kept.all.clone(), last: h.shelf.last.clone() }
     for g in h.shelf.guests { s.guests.push(core.Guest { id: g.id, name: g.name.clone(), since: g.since, used: g.used }) }
     for i in 0..h.shelf.projects.len() { let p = h.shelf.projects[i]; s.projects.push(core.Project { id: p.id, path: p.path.clone(), name: p.name.clone(), stand: h.projects[i].stand.clone() }) }
     for i in 0..h.shelf.machines.len() { let f = h.shelf.machines[i]; let up = h.machines[i].stand is .Up; s.machines.push(core.Reached { name: f.name.clone(), off: f.off, seen: f.seen, stand: if f.off { .No("") } else if up { .Up } else if h.machines[i].trip.stand is .Up { .Coming } else { h.machines[i].trip.stand.clone() }, ..h.machines[i].trip.clone() }) }
@@ -189,7 +185,6 @@ fn Hub.mark(mut h: Hub, m: core.Mark) needs { std.sys.Fs } fails { std.sys.IoErr
 
 /// A word about a draft of yours; answers how the draft is now.
 fn Hub.drafts(mut h: Hub, w: core.Word, from: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
-    if h.shelf.drafts_kept.all.is_empty() && !h.shelf.drafts.is_empty() { h.shelf.drafts_kept = core.Drafts { all: h.shelf.drafts.clone() } }
     let said = std.json.encode(h.shelf.drafts_kept.takes(w, from, 40))
     h.turn += 1
     h.save()?
