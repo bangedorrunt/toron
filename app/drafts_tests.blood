@@ -1,0 +1,406 @@
+/// Storms over three screens, each with the page's own code for drafts, and the hub's rule: words late, twice and out
+/// of order, lines cut, pages closed, the hub started again, a screen asleep for days.
+///
+/// Law: each sentence that was typed and not deleted or sent stands in a box or is put by, no box changes under a screen
+/// that is typing in it, and once all have heard, all agree.
+namespace app
+
+struct Screen { m: Model, up: Vec<(u64, u64, str)> = [], down: Vec<(u64, str)> = [], feed: Vec<str> = [], page: u64 = 0, online: bool = true, asleep: bool = false, sent: Vec<(To, str)> = [] }
+
+struct Storm { screens: Vec<Screen>, hub: Vec<core.Held> = [], now: i64 = 1_000_000, typed: Vec<str> = [], gone: Vec<str> = [], luck: u64, alone: bool = false }
+
+fn Storm.roll(mut s: Storm, n: u64) -> u64 { s.luck = (s.luck % 2_147_483_647 * 48_271 + 11) % 2_147_483_647; s.luck % n }
+
+fn three() -> Vec<To> { [.New, .Thread { room: "1", ask: 0 }, .Thread { room: "1", ask: 3 }] }
+
+/// The words of a text, each of which was typed once.
+fn numbered(text: str) -> Vec<str> { [t.trim().clone() for t in text.split(">") if t.contains("<")] }
+
+fn Storm.new(seed: u64) -> Storm {
+    let screens: Vec<Screen> = []
+    for i in 0..3 {
+        let m = Model {}
+        m.kept.screen = "s$i"
+        screens.push(Screen { m })
+    }
+    let s = Storm { screens, luck: seed + 1 }
+    for i in 0..3 { s.tells(i); s.feeds(i) }
+    s
+}
+
+/// The feed says how it stands, and what it said is read in its order, if at all at once.
+fn Storm.tells(mut s: Storm, i: u64) { s.screens[i].feed.push(std.json.encode(s.hub)) }
+
+fn Storm.feeds(mut s: Storm, i: u64) {
+    if s.screens[i].feed.is_empty() { return }
+    let said = s.screens[i].feed.remove(0) ?? return
+    s.screens[i].m.now = s.now
+    s.screens[i].m.set_state("", core.State { name: "studio", projects: [], machines: [], drafts: std.json.decode<Vec<core.Held>>(said) ?? return })
+    s.collects(i)
+}
+
+/// What the page wants to say goes onto the line, or fails at once where the line is cut.
+fn Storm.collects(mut s: Storm, i: u64) {
+    while !s.screens[i].m.out.is_empty() {
+        let o = s.screens[i].m.out.remove(0) ?? break
+        if o.path != "draft" { continue }
+        if s.screens[i].online { let page = s.screens[i].page; s.screens[i].up.push((o.id, page, o.body ?? "")) } else { s.screens[i].m.reply(o.id, false, "") }
+    }
+}
+
+fn Storm.hub_takes(mut s: Storm, i: u64, body: str) -> str {
+    let w = std.json.decode<core.Word>(body) ?? return ""
+    let at = s.hub.len()
+    for k in 0..s.hub.len() { if s.hub[k].to == w.to { at = k } }
+    if at == s.hub.len() { s.hub.push(core.Held { to: w.to.clone() }) }
+    s.hub[at].takes(w, "device $i")
+    std.json.encode(s.hub[at])
+}
+
+/// Carries one word to the hub. It may come twice, or stay on the way while it is taken.
+fn Storm.carries(mut s: Storm, i: u64, at: u64, twice: bool) {
+    let (id, page, body) = (s.screens[i].up[at].0, s.screens[i].up[at].1, s.screens[i].up[at].2.clone())
+    if !twice { let _ = try s.screens[i].up.remove(at) }
+    let held = s.hub_takes(i, body)
+    if page == s.screens[i].page && !s.screens[i].down.any({ d => d.0 == id }) { s.screens[i].down.push((id, held)) }
+}
+
+fn Storm.answers(mut s: Storm, i: u64, at: u64, lost: bool) {
+    let d = s.screens[i].down.remove(at) ?? return
+    s.screens[i].m.now = s.now
+    s.screens[i].m.reply(d.0, !lost, if lost { "" } else { d.1 })
+    s.collects(i)
+}
+
+/// What stands in the box a screen is typing in, and around it.
+fn Storm.under_hands(s: Storm, i: u64) -> Option<str> {
+    let m = s.screens[i].m
+    let (to, when) = m.typed.clone() ?? return .None
+    if s.now - when >= PAUSE { return .None }
+    let others: Vec<core.Other> = []
+    for x in m.kept.minds { if x.to == std.json.encode(to) { others = x.others.clone() } }
+    .Some("${std.json.encode(m.sentence(to))}${std.json.encode(others)}")
+}
+
+fn Storm.drops(mut s: Storm, text: str) { for t in numbered(text) { s.gone.push(t.clone()) } }
+
+/// One thing that happens. Answers what went wrong.
+fn Storm.step(mut s: Storm) -> str {
+    s.now += s.roll(600).to_i64()
+    let i = s.roll(3)
+    let what = s.roll(22)
+    let targets = three()
+    let to = targets[if s.roll(4) < 3 { 0u64 } else { 1 + s.roll(2) }].clone()
+    if s.screens[i].asleep {
+        if what == 0 { s.screens[i].asleep = false; s.now += 3 * 86_400_000 }
+        return ""
+    }
+    s.screens[i].m.now = s.now
+    let before = s.under_hands(i)
+    let mine = what <= 9
+    if mine && s.alone && i != 0 { return "" }
+    match what {
+        0 | 1 | 2 | 3 => {
+            let token = "<${s.typed.len()}>"
+            s.typed.push(token[..token.len() - 1].clone())
+            let text = "${s.screens[i].m.draft(to)}$token"
+            s.screens[i].m.on(.Draft { to: to.clone(), text })
+        }
+        4 => {
+            let text = s.screens[i].m.draft(to)
+            let k = if s.roll(2) == 0 { std.text.rfind(text, "<") ?? 0 } else { 0u64 }
+            s.drops(text[k..].clone())
+            s.screens[i].m.on(.Draft { to: to.clone(), text: text[..k].clone() })
+        }
+        5 => s.screens[i].m.go(if s.roll(2) == 0 { Place.Inbox } else { .Settings { tab: "" } })
+        6 => if !s.screens[i].m.blank(to) {
+            let text = s.screens[i].m.draft(to)
+            s.drops(text.clone())
+            s.screens[i].sent.push((to.clone(), text))
+            s.screens[i].m.sends_off(to.clone())
+            s.screens[i].m.clears(to.clone())
+            s.screens[i].m.sends()
+        }
+        // Takes a sent message back.
+        7 => if s.roll(3) == 0 {
+            if !s.screens[i].sent.is_empty() {
+                let (was, text) = s.screens[i].sent[s.screens[i].sent.len() - 1].clone()
+                let _ = try s.screens[i].sent.pop()
+                let back = numbered(text)
+                s.gone.retain({ t => !back.contains(t.clone()) })
+                s.screens[i].m.adds(was, text, [])
+            }
+        }
+        8 | 9 => {
+            let take = what == 8
+            let key = std.json.encode(to)
+            for k in 0..s.screens[i].m.kept.minds.len() {
+                let x = s.screens[i].m.kept.minds[k].clone()
+                if x.to != key || x.others.is_empty() { continue }
+                if !take { s.drops(x.others[0].words.text) }
+                s.screens[i].m.settles_other(to.clone(), 0, take)
+                break
+            }
+        }
+        10 | 11 => { s.now += 2000; s.screens[i].m.now = s.now; s.screens[i].m.sends() }
+        12 | 13 | 14 => if !s.screens[i].up.is_empty() { let at = s.roll(s.screens[i].up.len()); let twice = s.roll(6) == 0; s.carries(i, at, twice) }
+        15 | 16 => if !s.screens[i].down.is_empty() { let at = s.roll(s.screens[i].down.len()); let lost = s.roll(6) == 0; s.answers(i, at, lost) }
+        17 => if s.screens[i].online { s.tells(i) }
+        18 => s.feeds(i)
+        19 => {
+            s.screens[i].online = !s.screens[i].online
+            // What was on its way over a line that broke gets no answer.
+            if !s.screens[i].online { s.screens[i].feed = []; while !s.screens[i].down.is_empty() { s.answers(i, 0, true) } }
+        }
+        20 => {
+            // Closed and opened again.
+            let kept = s.screens[i].m.keep()
+            let m = Model {}
+            m.again(kept)
+            m.now = s.now
+            s.screens[i].m = m
+            s.screens[i].page += 1
+            s.screens[i].down = []
+            s.screens[i].feed = []
+        }
+        _ => {
+            if s.roll(3) == 0 { s.screens[i].asleep = true }
+            else { s.hub = std.json.decode<Vec<core.Held>>(std.json.encode(s.hub)) ?? return "the hub did not come up again" }
+        }
+    }
+    s.collects(i)
+    if !mine && what != 20 && s.under_hands(i) != before && before is .Some(_) && s.under_hands(i) is .Some(_) { return "a box changed under screen $i that typed, by what happened: $what" }
+    ""
+}
+
+/// Every line is whole again, and everything is said and heard until nothing is on the way.
+fn Storm.settles(mut s: Storm) -> str {
+    for i in 0..3 { s.screens[i].online = true; s.screens[i].asleep = false }
+    for _ in 0..40 {
+        s.now += 20_000
+        for i in 0..3 {
+            s.screens[i].m.now = s.now
+            s.screens[i].m.sends()
+            s.collects(i)
+            while !s.screens[i].up.is_empty() { s.carries(i, 0, false) }
+            while !s.screens[i].down.is_empty() { s.answers(i, 0, false) }
+            s.tells(i)
+            while !s.screens[i].feed.is_empty() { s.feeds(i) }
+        }
+    }
+    s.judges()
+}
+
+fn Storm.judges(s: Storm) -> str {
+    let stands: Vec<str> = []
+    for h in s.hub {
+        for t in numbered(h.words.text) { stands.push(t.clone()) }
+        for o in h.others { for t in numbered(o.words.text) { stands.push(t.clone()) } }
+    }
+    for t in s.typed { if !stands.contains(t.clone()) && !s.gone.contains(t.clone()) { return "$t> is lost" } }
+    if s.alone && s.hub.any({ h => !h.others.is_empty() }) { return "one who writes alone has something put by" }
+    if s.alone && s.gone.any({ t => stands.contains(t.clone()) }) { return "what one who writes alone deleted or sent is back" }
+    for i in 0..3 {
+        let m = s.screens[i].m
+        for to in three() {
+            let key = std.json.encode(to)
+            let held = core.Held { to: key.clone() }
+            for h in s.hub { if h.to == key { held = h.clone() } }
+            if m.sentence(to) != held.words { return "screen $i has `${m.draft(to)}` where the app has `${held.words.text}`" }
+            let others: Vec<core.Other> = []
+            for x in m.kept.minds { if x.to == key { others = x.others.clone() } }
+            if others != held.others { return "screen $i does not see what is put by" }
+            if m.kept.minds.any({ x => x.to == key && !x.out.is_empty() }) { return "screen $i never gets its word said" }
+        }
+    }
+    ""
+}
+
+fn storms(from: u64, to: u64, alone: bool) -> str {
+    for seed in from..to {
+        let s = Storm.new(seed)
+        s.alone = alone
+        let wrong = ""
+        for _ in 0..60 { if wrong == "" { wrong = s.step() } }
+        if wrong == "" { wrong = s.settles() }
+        if wrong != "" { return "seed $seed: $wrong" }
+    }
+    ""
+}
+
+test "3000 storms over three screens lose no word" { assert storms(0, 3000, false) == "" }
+
+test "1500 storms in which one screen writes put nothing by" { assert storms(3000, 4500, true) == "" }
+
+test "letting a put-by sentence go takes it out of the hub" {
+    let h = core.Held { to: "\"New\"", n: 1, v: 1, words: core.Sentence { text: "mine" }, others: [core.Other { words: core.Sentence { text: "theirs" } }] }
+    h.takes(core.Word { to: "\"New\"", screen: "p", seq: 2, n: 1, words: core.Sentence { text: "mine" }, drop: .Some(core.Sentence { text: "theirs" }) }, "iPhone")
+    assert h.others.is_empty()
+}
+
+test "one screen going on from what another wrote makes no second sentence" {
+    let h = core.Held { to: "\"New\"" }
+    h.takes(core.Word { to: "\"New\"", screen: "p", seq: 1, n: 0, words: core.Sentence { text: "ship" } }, "iPhone")
+    h.takes(core.Word { to: "\"New\"", screen: "q", seq: 1, n: 0, words: core.Sentence { text: "ship it" } }, "iPad")
+    assert h.words.text == "ship it" && h.n == 2 && h.others.is_empty()
+}
+
+test "a word that comes again does not bring back what was sent" {
+    let h = core.Held { to: "" }
+    let w = core.Word { to: "", screen: "a", seq: 1, words: core.Sentence { text: "ship it" } }
+    h.takes(w.clone(), "phone")
+    h.takes(core.Word { to: "", screen: "a", seq: 2, n: 1, gone: .Some(w.words.clone()) }, "phone")
+    h.takes(w, "phone")
+    assert h.words.blank() && h.others.is_empty()
+}
+
+test "an older hearing after a newer one changes no box" {
+    let s = Storm.new(0)
+    let key = std.json.encode(To.New)
+    let old = core.Held { to: key.clone(), n: 1, v: 1, words: core.Sentence { text: "ship" } }
+    s.hub = [core.Held { n: 2, v: 2, words: core.Sentence { text: "ship it" }, ..old.clone() }]
+    s.tells(0); s.feeds(0)
+    s.hub = [old]
+    s.tells(0); s.feeds(0)
+    assert s.screens[0].m.draft(.New) == "ship it"
+}
+
+/// This screen, in a project with one thread, hears `all` from the hub.
+fn Model.hub_says(mut m: Model, all: Vec<core.Held>, last: Option<core.Last> = .None) {
+    m.set_state("", core.State { drafts: all.clone(), last: last.clone(), ..state(["lantern"]) })
+}
+
+
+fn Model.words_said(mut m: Model) -> Vec<core.Word> {
+    let out = [std.json.decode<core.Word>(o.body ?? "") ?? core.Word { to: "" } for o in m.out if o.path == "draft"]
+    m.out = []
+    out
+}
+
+fn threaded() -> Model fails { std.json.Bad } {
+    let m = started("Fix the login")?
+    m.kept.screen = "me"
+    m.on(.New)
+    m.out = []
+    m
+}
+
+test "a sentence that another screen wrote is counted in the row, stands over the box, and can be taken" {
+    let m = threaded()?
+    let to = To.Thread { room: "1", ask: 0 }
+    m.hub_says([core.Held { to: std.json.encode(to), n: 1, v: 2, words: core.Sentence { text: "mine first" }, others: [core.Other { words: core.Sentence { text: "then theirs" }, from: "iPhone", screen: "p" }] }])
+    assert m.says("1 put by")
+    m.on(.Go(.Thread { room: "1", ask: 0 }))
+    assert m.draft(to) == "mine first" && m.says("Another sentence of yours from iPhone is put by: then theirs") && !m.says("1 put by")
+    m.out = []
+    assert m.press("Take it")?
+    let w = m.words_said()
+    assert w.len() == 1 && w[0].take == .Some(core.Sentence { text: "then theirs" }) && w[0].words.text == "mine first"
+}
+
+test "letting the other sentence go says so, and it is the hub that takes it away" {
+    let m = threaded()?
+    m.hub_says([core.Held { to: std.json.encode(To.New), n: 1, v: 2, others: [core.Other { words: core.Sentence { text: "left over" }, from: "iPhone", screen: "p" }] }])
+    assert m.says("Another sentence of yours from iPhone is put by")
+    assert m.press("Let it go")?
+    assert m.words_said()[0].drop == .Some(core.Sentence { text: "left over" })
+}
+
+test "words go when you pause, leave or hide the page, and a sent one is said to be gone" {
+    let m = threaded()?
+    m.on(.Draft { to: .New, text: "half" })
+    m.sends()
+    assert m.words_said().is_empty()
+    m.now += 1600
+    m.sends()
+    assert m.words_said()[0].words.text == "half"
+    let m = threaded()?
+    m.on(.Draft { to: .New, text: "half" })
+    m.sight(false)
+    assert m.words_said()[0].words.text == "half"
+    let m = threaded()?
+    m.on(.Draft { to: .New, text: "half" })
+    m.go(.Inbox)
+    assert m.words_said()[0].words.text == "half"
+    let m = threaded()?
+    m.on(.Draft { to: .New, text: "do it" })
+    m.on(.Send(.New))
+    assert m.words_said()[0].gone == .Some(core.Sentence { text: "do it" })
+}
+
+test "a field with a key in it says nothing to the other screens" {
+    let m = threaded()?
+    m.on(.Draft { to: .New, text: "The word sk-demo-0123456789abcdefgh is made up" })
+    m.sight(false)
+    assert m.words_said().is_empty()
+}
+
+test "the thread another screen was at is offered until you go anywhere, and again when you come back" {
+    let m = threaded()?
+    let at = core.Last { screen: "p", from: "iPhone", at: std.json.encode(Place.Thread { room: "1", ask: 0 }) }
+    m.offer = true
+    m.hub_says([], .Some(at.clone()))
+    assert m.says("Go on from iPhone: Fix the login")
+    m.on(.Go(.Inbox))
+    assert !m.says("Go on from") && m.out.any({ o => o.path == "here" })
+    m.sight(false)
+    m.sight(true)
+    assert m.press("Go on from iPhone: Fix the login")?
+    assert m.at == .Thread { room: "1", ask: 0 } && !m.says("Go on from")
+}
+
+/// The class of the first card under the list's head.
+fn first_card(m: Model) -> str {
+    let .El(nav) = side(m) else { return "" }
+    for k in nav.kids { if k is .El(div) && div.attr("class") == .Some("list") {
+        for x in div.kids { if x is .El(l) && l.attr("class") == .Some("thrs") && l.kids.len() > 1 {
+            let .El(first) = l.kids[1].clone() else { return "" }
+            return first.attr("class") ?? ""
+        } }
+    } }
+    ""
+}
+
+test "your own last screen is not offered to you, and the go-on card stands at the top of the list" {
+    let m = threaded()?
+    let mine = core.Last { screen: "me", from: "desk", at: std.json.encode(Place.Thread { room: "1", ask: 0 }) }
+    m.offer = true
+    m.hub_says([], .Some(mine))
+    assert !m.says("Go on from") && !first_card(m).contains("go-on")
+    let theirs = core.Last { screen: "p", from: "iPhone", at: std.json.encode(Place.Thread { room: "1", ask: 0 }) }
+    m.hub_says([], .Some(theirs))
+    assert m.says("Go on from iPhone: Fix the login") && first_card(m).contains("go-on")
+}
+
+test "a draft the hub refuses leaves what you wrote on the screen, shows its word, and lets you go on" {
+    let m = threaded()?
+    let big = "x".repeat(60_001)
+    m.out = []
+    m.asked = []
+    m.on(.Draft { to: .New, text: big.clone() })
+    m.now += 1600
+    m.sends()
+    let id = 0u64
+    for x in m.asked { if x.1 is .Drafted(_) { id = x.0 } }
+    // `daemon/hub.blood` answers a body over `DRAFT_MOST` with 413 and `core.TOO_LONG`.
+    m.reply(id, false, core.TOO_LONG, 413)
+    assert m.says(core.TOO_LONG) && m.draft(.New) == big && m.out.is_empty()
+    m.on(.Draft { to: .New, text: "${big}y" })
+    m.now += 1600
+    m.sends()
+    let said = m.words_said()
+    assert said.len() == 1 && said[0].words.text == "${big}y"
+}
+
+test "files of a draft reach the other screen, and a sentence that only adds files makes no second one" {
+    let m = threaded()?
+    let key = std.json.encode(To.New)
+    let held = core.Held { to: key.clone(), n: 1, v: 1, words: core.Sentence { text: "look at this", files: ["~/shot.png"] } }
+    m.hub_says([held.clone()])
+    assert m.files_to(.New) == ["~/shot.png"] && m.draft(.New) == "look at this"
+    let w = core.Held { to: key.clone() }
+    w.takes(core.Word { to: key.clone(), screen: "p", seq: 1, n: 1, words: core.Sentence { text: "look at this", files: ["~/shot.png", "~/other.png"] } }, "iPhone")
+    assert w.words.text == "look at this" && w.words.files == ["~/shot.png", "~/other.png"] && w.others.is_empty()
+    m.hub_says([w])
+    assert m.files_to(.New) == ["~/shot.png", "~/other.png"]
+}

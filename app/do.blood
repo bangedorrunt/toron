@@ -37,6 +37,8 @@ pub enum Msg {
     /// Takes back what you put by, or lets it go.
     Unstash { to: To, i: u64 }
     Unput { i: u64 }
+    /// Takes the sentence that another screen wrote over the field, or lets it go.
+    Settle { to: To, take: bool }
     /// Says what waits its turn in other words, or leaves it as it is.
     Reword { room: str, ask: u64 }
     Asis
@@ -171,6 +173,8 @@ pub enum Msg {
     /// Takes back what waits to be sent, or has it go although it was said long ago.
     Unsend(str)
     Resend(str)
+    /// What this screen is to your other screens, made up by the page, where this browser kept none.
+    Screen(str)
     /// toron can be reached again, or may be: what waits goes.
     Sends
     /// Looks for a newer toron, gets it, or puts the one before back.
@@ -481,7 +485,8 @@ fn Model.misread(m: Model, field: str) -> Option<str> { m.unread.find({ x => x.0
 
 fn Model.go(mut m: Model, move place: Place) {
     let same = m.at == place
-    if !same { m.leaves(m.at.clone()); m.unread = [] }
+    if !same { m.leaves(m.at.clone()); m.unread = []; m.typed = .None; m.drafts_go() }
+    if !same { m.offer = false; m.says_where() }
     m.coming = .None
     // A thread you follow by link or back-history is in view, whatever the saved scope was.
     if place.clone() is .Thread { room, .. } && !m.in_view(m.room_of(room)) {
@@ -674,12 +679,14 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             if seat == 0 && !m.rooms.is_empty() { m.go(.Fresh { room: m.rooms[m.rooms.len() - 1].who.clone() }) } else { m.go(.Home { room, seat }) }
         }
         .Shut => { m.dialog = .None; m.menu = .None; m.row = .None; m.find = .None; m.slot = .None }
-        .Draft { to, text } => { m.undo = .None; m.set_draft(to, text) }
+        .Draft { to, text } => { m.undo = .None; m.typed = .Some((to.clone(), m.now)); m.set_draft(to, text) }
         .Leaf { to, by } => m.leafs(to, by)
         .File { to, said } => m.file_comes(to, said)
         .Unclip { to, i } => m.without(to, i)
         .Unstash { to, i } => m.unstashes(to, i)
         .StashPick(i) => m.by = if m.kept.aside.is_empty() { 0 } else { i % m.kept.aside.len() }
+        .Settle { to, take } => m.settles_other(to, 0, take)
+        .Screen(id) => if m.kept.screen == "" { m.kept.screen = id }
         .Unput(i) => { if i < m.kept.aside.len() { let _ = try m.kept.aside.remove(i) }; m.by = m.by % std.num.max(1, m.kept.aside.len()); if m.kept.aside.is_empty() { m.menu = .None } }
         .Reword { room, ask } => m.rewords(room, ask)
         .Asis => {
@@ -1359,7 +1366,7 @@ fn Model.send_words(mut m: Model, to: To, turn: bool) {
             m.line = .None
             let p = r.world.programs[program]
             // Before it is on main the change goes back with these words; later they are news.
-            for a in r.world.duties(you) { if r.world.asks[a].kind is .Review(q) && q == program { m.say(room, .Answer { by: you, epoch: 0, ask: a, ok: false, text: "${r.place_of(program, row, last)}: $text" }, to, was); m.set_draft(to, ""); return } }
+            for a in r.world.duties(you) { if r.world.asks[a].kind is .Review(q) && q == program { m.say(room, .Answer { by: you, epoch: 0, ask: a, ok: false, text: "${r.place_of(program, row, last)}: $text" }, to, was); m.sends_off(to); m.set_draft(to, ""); return } }
             .Ask { by: you, epoch: 0, parent: .None, to: r.world.asks[p.asks[0]].to, kind: .Note, text: "${r.place_of(program, row, last)}: $text", after: [] }
         }
     }
@@ -1368,8 +1375,10 @@ fn Model.send_words(mut m: Model, to: To, turn: bool) {
             (.Some((e_room, e_ask, hash)), .Waits { room: w_room, ask: w_ask }) if e_room == w_room && e_ask == w_ask => hash
             _ => ""
         }
+        m.sends_off(to)
         m.say_words(room, x, to, was, words)
     } else {
+        m.sends_off(to)
         m.clears(to)
         if to is .New { m.plan = m.yes("plan") }
         m.say(room, x, to, was)

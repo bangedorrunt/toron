@@ -147,6 +147,9 @@ pub struct Kept {
     pub at: Option<Place> = .None
     /// What you said that has not been heard to arrive, in the order you said it.
     pub out: Vec<Sent> = []
+    /// What this screen is to your other screens, and what it knows of each draft.
+    pub screen: str = ""
+    pub minds: Vec<core.Mind> = []
 }
 
 /// Words of yours on their way: they go again under the same name `once`, which counts once, until toron answers.
@@ -161,6 +164,10 @@ priv const STALE: i64 = 86_400_000
 priv const SEEN: i64 = 700
 
 pub struct Model {
+    /// The field that was typed in last, and when.
+    typed: Option<(To, i64)> = .None
+    /// Whether to offer to go on where another screen of yours is: until you go anywhere here.
+    offer: bool = true
     /// Fields whose words could not be read, with those words.
     pub unread: Vec<(str, str)> = []
     pub hubs: Vec<Hub> = [Hub { label: "" }]
@@ -369,6 +376,8 @@ priv enum About {
     Words(str)
     Wish { hub: str, wish: core.Wish }
     Files { room: str }
+    /// A word about the draft for the field of this name.
+    Drafted(str)
     Code { room: str, path: str }
     CodePage { room: str, path: str, from: u64 }
     /// A file as it was, for the lines between two changes.
@@ -538,6 +547,7 @@ fn Model.set_state(mut m: Model, label: str, state: core.State) {
     if label == "" && m.dialog is .Some(d) && d.kind is .Phone && m.hubs[h].state is .Some(was) && state.guests.len() > was.guests.len() { m.dialog = .None; m.invite = .None }
     let signs: Vec<core.Signing> = if m.hubs[h].state is .Some(was) { was.signs.clone() } else { [] }
     m.hubs[h].holds(state.clone())
+    if label == "" { m.drafts_hear() }
     m.got_in(label, signs, state.signs)
     if first { m.wish(label, .Have) }
     m.rooms.retain({ r => r.hub != label || state.projects.any({ p => p.id == r.id }) })
@@ -659,7 +669,7 @@ fn Model.look(mut m: Model) {
 }
 
 /// The page comes into sight, or goes out of it.
-pub fn Model.sight(mut m: Model, on: bool) { m.hidden = !on; if on { m.look_limits() }; m.look() }
+pub fn Model.sight(mut m: Model, on: bool) { if on && m.hidden { m.offer = true }; m.hidden = !on; if on { m.look_limits() } else { m.typed = .None; m.drafts_go() }; m.look() }
 
 /// Asks once every five minutes, only when somebody looks, on the owner's own device.
 fn Model.look_limits(mut m: Model) {
@@ -860,6 +870,7 @@ fn Model.say_words(mut m: Model, room: str, x: core.In, to: To, text: str, words
 
 /// Has what is still to go out go, one after the other for each project, so that it gets there as you said it.
 pub fn Model.sends(mut m: Model) {
+    m.drafts_go()
     let busy: Vec<str> = []
     for i in 0..m.kept.out.len() {
         let s = m.kept.out[i].clone()
@@ -998,6 +1009,15 @@ pub fn Model.reply(mut m: Model, id: u64, ok: bool, text: str, status: u64 = 0) 
         .Keys(room) => if ok && m.room(room) is .Some(i) {
             m.rooms[i].keys = []
             for l in text.split("\n") { if l != "" { m.rooms[i].keys.push(l.clone()) } }
+        }
+        .Drafted(key) => if ok { m.drafted(text) } else if status == 413 {
+            // The hub refused it: let what is in the box go another time, once it changes.
+            let at = 0u64
+            while at < m.out.len() && m.out[at].id != id { at += 1 }
+            if at < m.out.len() { let _ = try m.out.remove(at) }
+            let i = m.mind_at(key.clone())
+            if !m.kept.minds[i].out.is_empty() { let _ = try m.kept.minds[i].out.remove(0) }
+            m.kept.minds[i].was = m.sentence(std.json.decode<To>(key) ?? .New)
         }
         .Mark { hub, key, value, was } => if !ok && m.noted(hub, key) == value { m.put_note(hub, key, was) }
         .Key { room, name, key } => {
