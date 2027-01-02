@@ -1,0 +1,28 @@
+/// A whole toron with a made-up captain and a made-up adviser: the captain has to put its plan to the adviser
+/// before what is hard to take back, and weigh what the adviser says.
+namespace trials
+
+test "a captain asks its adviser before what is hard to take back, hears what comes back, and decides" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    let log = "${h.top}/advice"
+    let _ = try std.sys.Fs.make_dir_all(log.clone())
+    // A made-up adviser: reads its brief, and says what it would do instead of the hard choice.
+    program("${h.top}/bin/sage", "#!/bin/sh\nbrief=$$(toron turn start) || exit 0\nprintf '%s\\n' \"$$brief\" > '$log/sage.brief'\nif printf '%s' \"$$brief\" | grep -q 'You are asked for a second opinion'; then\n  ask=$$(printf '%s\\n' \"$$brief\" | sed -n 's/^Ask \\([0-9]*\\).*/\\1/p' | head -1)\n  toron call answer \"{\\\"ask\\\":$$ask,\\\"ok\\\":false,\\\"text\\\":\\\"Copy it first\\\"}\" >> '$log/sage.answer'\nfi\ntoron turn end >/dev/null 2>&1\nexec sleep 9999\n")?
+    // A made-up captain: before a hard choice it asks sage in one question, then weighs the answer.
+    program("${h.top}/bin/ada", "#!/bin/sh\nbrief=$$(toron turn start) || exit 0\nprintf '%s\\n' \"$$brief\" > '$log/ada.brief'\nif printf '%s' \"$$brief\" | grep -q 'Before you hand out what is hard to take back'; then\n  ask=$$(printf '%s\\n' \"$$brief\" | sed -n 's/^Ask \\([0-9]*\\).*/\\1/p' | head -1)\n  toron call ask \"{\\\"under\\\":$$ask,\\\"asks\\\":[{\\\"kind\\\":\\\"reply\\\",\\\"text\\\":\\\"Drop the old table? Is it safe?\\\",\\\"to\\\":\\\"sage\\\"}]}\" >> '$log/ada.ask'\n  i=0\n  while [ $$i -lt 40 ]; do\n    if toron call inbox '{}' | grep -q 'Copy it first'; then break; fi\n    sleep 0.25\n    i=$$((i+1))\n  done\n  i=0\n  while [ $$i -lt 8 ]; do\n    out=$$(toron call answer \"{\\\"ask\\\":$$ask,\\\"ok\\\":true,\\\"text\\\":\\\"I asked sage first: Copy it first\\\"}\")\n    printf '%s\\n' \"$$out\" >> '$log/ada.answer'\n    case \"$$out\" in Answered*) break;; esac\n    sleep 1\n    i=$$((i+1))\n  done\nfi\ntoron turn end >/dev/null 2>&1\nexec sleep 9999\n")?
+    let made = h.cmd(["captain", "ada", "sh:ada"])
+    if !made.ok { std.test.fail_msg("captain: ${made.said} / ${made.complained}") }
+    let hired = h.cmd(["join", "sage", "adviser", "sh:sage"])
+    if !hired.ok { std.test.fail_msg("adviser: ${hired.said} / ${hired.complained}") }
+    let goal = h.ask(.Some(1), "Drop the old table?")?
+    assert until(30_000, { => h.paid(goal) ?? false })
+    let w = h.world()?
+    // The captain was told to ask sage, and the adviser was asked and answered with a second opinion.
+    assert read("$log/ada.brief").contains("Before you hand out what is hard to take back, put your plan to sage in one question")
+    assert read("$log/sage.brief").contains("You are asked for a second opinion") && read("$log/sage.brief").contains("Drop the old table? Is it safe?")
+    assert w.asks.any({ a => a.to == .Some(2) && a.text == "Drop the old table? Is it safe?" && a.end is .Paid { said } && said == "Copy it first" })
+    // The captain weighed it before deciding, and neither of them built anything.
+    assert w.asks[goal].end is .Paid { said } && said.contains("I asked sage first: Copy it first")
+    assert w.asks.all({ a => !(a.kind is .Work { .. }) })
+} }
