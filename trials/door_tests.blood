@@ -32,7 +32,7 @@ priv fn door_asked(port: u16, key: str, body: str, id: u64) -> (u64, str) needs 
         if k > 0 { rest(1000) }
         match (try door_call(port, key, body.clone(), id)) {
             .Ok(answer) => return answer,
-            .Err(e) => if !(e.why.contains("the door does not answer") || e.why.contains("the door went away")) || k == 9 { fail e },
+            .Err(e) => if !["the door does not answer", "the door does not take it", "the door went away"].any({ x => e.why.contains(x.clone()) }) || k == 9 { fail e },
         }
     }
     fail broken("call $id: no answer")

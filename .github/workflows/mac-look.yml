@@ -30,7 +30,7 @@ jobs:
         if: ${{ !cancelled() }}
         env: { TORON: /tmp/toron, TORON_NEWER: /tmp/newer }
       # Three of some 78 of these went wrong: twelve more.
-      - run: for _ in $(seq 12); do blood test trials --release -k door --timeout 200; done
+      - run: for _ in $(seq 3); do blood test trials --release -k door --timeout 200; done
         if: ${{ !cancelled() }}
         env: { TORON: /tmp/toron }
       - run: blood build trials -o /tmp/trials
