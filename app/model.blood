@@ -1246,9 +1246,19 @@ fn Model.calls(mut m: Model) {
             // The open thread's own status is read by the activity machine; don't say it twice.
             let in_open = match m.at.clone() { .Thread { room: tr, ask: ta } => tr == r.who && t.contains(ta), _ => false }
             if !in_open {
-                said.push(match how { .Work => if was is .None { "Work began: $name" } else { "It goes on: $name" }, .Ask => "Needs you: $name", .Done => "Done: $name" })
+                let last = t[t.len() - 1]
+                let why = match r.world.asks[last].end { .Dropped(x) => x.clone(), _ => "" }
+                // You stopped it, an automation that found nothing, or a thread put away: not Done, and no ring.
+                if how is .Done && (why.contains("stopped") || r.world.quiet(last, .None) || m.is_away(r, t, how)) { continue }
+                if how is .Done && why != "" {
+                    // What was given up needs to be known, and is not Done.
+                    said.push("Given up: $name")
+                    if m.pref("tell") != "off" { kind = "needs"; here = m.at == .Thread { room: r.who.clone(), ask: t[0] } }
+                } else {
+                    said.push(match how { .Work => if was is .None { "Work began: $name" } else { "It goes on: $name" }, .Ask => "Needs you: $name", .Done => "Done: $name" })
+                    if how is .Ask && m.pref("tell") != "off" || how is .Done && m.pref("tell") == "all" { kind = if how is .Ask { "needs" } else { "done" }; here = m.at == .Thread { room: r.who.clone(), ask: t[0] } }
+                }
             }
-            if how is .Ask && m.pref("tell") != "off" || how is .Done && m.pref("tell") == "all" { kind = if how is .Ask { "needs" } else { "done" }; here = m.at == .Thread { room: r.who.clone(), ask: t[0] } }
         }
     }
     m.stood = .Some(now)

@@ -335,3 +335,47 @@ test "mod+Enter in the box is the other way from Enter, and l leads to what is l
     fresh.hits("l")
     assert fresh.at is .Settings { tab: "usage", .. }
 }
+
+
+test "stopping and giving up do not say Done" {
+    let stopped = started("Count the lamps")?
+    stopped.on(.Go(.Home { room: "1", seat: 1 }))
+    stopped.readies()
+    let epoch = stopped.w().seats[1].epoch
+    stopped.log("1", 4000, .Cap { seat: 1, epoch, until: core.HELD, why: "you stopped it" })
+    stopped.log("1", 4000, .Drop { by: core.YOU, epoch: 0, ask: 0, why: "you stopped it" })
+    stopped.on(.Go(.Home { room: "1", seat: 1 }))
+    stopped.readies()
+    assert stopped.call == "" && stopped.ring == ""
+    let given = started("Count the lamps")?
+    given.on(.Go(.Home { room: "1", seat: 1 }))
+    given.readies()
+    let epoch = given.w().seats[1].epoch
+    given.log("1", 4000, .Drop { by: core.YOU, epoch: 0, ask: 0, why: "it could not build" })
+    given.on(.Go(.Home { room: "1", seat: 1 }))
+    given.readies()
+    assert given.call == "Given up: Count the lamps" && given.ring == "1 needs"
+}
+
+test "an automation that found nothing and a thread put away do not ring Done" {
+    let quiet = started()?
+    quiet.log("1", 1000, .Routine(.Set { id: .None, set: core.Routine { name: "Look", words: "See what broke", when: "every 1", to: 1, next: 10_000, same: false } }))
+    quiet.log("1", 10_000, .Routine(.Due { id: 0, slot: 10_000, next: 70_000, missed: 0, late: false }))
+    let a = quiet.w().asks.len() - 1
+    let epoch = quiet.wakes(1)
+    quiet.on(.Go(.Home { room: "1", seat: 1 }))
+    quiet.readies()
+    quiet.log("1", 10_010, .Answer { by: 1, epoch, ask: a, ok: true, text: "" })
+    quiet.log("1", 10_010, .TurnEnd { seat: 1, epoch })
+    quiet.now = 10_020
+    quiet.readies()
+    assert quiet.call == "" && quiet.ring == ""
+
+    let away = started("Count the lamps")?
+    away.on(.Go(.Home { room: "1", seat: 1 }))
+    away.readies()
+    away.on(.Away { room: "1", ask: 0, on: true })
+    away.log("1", 4000, .Answer { by: 1, epoch: away.w().seats[1].epoch, ask: 0, ok: true, text: "It is done" })
+    away.readies()
+    assert away.call == "" && away.ring == ""
+}
