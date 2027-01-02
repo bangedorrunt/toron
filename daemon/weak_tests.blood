@@ -82,6 +82,22 @@ test "a weak receipt keeps which check ran and what it said on the code before" 
     } catch { _ => std.test.fail_msg("no repository") }
 } }
 
+test "a check that passed on the code before says so in the receipt" {
+    provide { std.sys.Host } {
+        try {
+            let (repo, house, at) = case("true", "")?
+            defer { let _ = try ran("/tmp", ["rm", "-rf", at.clone()]) }
+            assert weak_word(repo, house, 0) == 0
+            let weak = match decode_said(waits("$house/weak-said", 200)) ?? fail std.sys.io(.Denied, "no weak word") {
+                .Tried(one) => one
+                .GaveWay => fail std.sys.io(.Denied, "gave way")
+            }
+            assert weak.before == "It passed on the code before this work."
+            assert weak.free.len() == weak.tried
+        } catch { _ => std.test.fail_msg("no repository") }
+    }
+}
+
 test "a check that runs too long leaves its place not tried" {
     provide { std.sys.Host } {
         try {

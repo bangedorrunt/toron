@@ -344,6 +344,20 @@ test "a landing shows how it was checked, what that said before the work, and wh
     assert m.says("Its check also passes without 1 of the 3 places tried: a.rs:5")
 }
 
+test "a landing shows its planted-fault receipt even when the ask names no check" {
+    let m = some_said([("Do", "Done")])?
+    let id = "0123456789abcdef0123456789abcdef01234567"
+    m.rooms[0].world.asks[0].end = .Paid { said: id.clone() }
+    m.rooms[0].world.programs.push(core.Program { asks: [0], stage: .Landed, patch: "" })
+    m.rooms[0].changed.push([])
+    m.rooms[0].world.decisions.weak = [core.Weak { ask: 0, tried: 3, free: [core.Hole { file: "a.rs", line: 5 }], check: "", before: "On the code before it said: no B yet" }]
+    m.on(.Go(.Landed { room: "1", id: id.clone() }))
+    m.reply(m.last().id, true, "Number 0\n\nWith a word.\u{1E}\n$TWO")
+    assert m.says("How it was checked")
+    assert m.says("On the code before it said: no B yet")
+    assert m.says("Its check also passes without 1 of the 3 places tried: a.rs:5")
+}
+
 test "a file opens in the editor that you chose, and nowhere when you chose none or it is on another machine" {
     let m = some_said([("Do", "Done")])?
     m.rooms[0].path = "/src/my lantern"
