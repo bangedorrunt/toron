@@ -273,6 +273,37 @@ test "what an agent writes, thinks and hears is laid out as words, and nothing e
     }
 }
 
+test "a question that waits for you stays in sight or counted, in every order of fold, filter, drag, hide and put away" {
+    for seed in 0..30u64 {
+        let r = std.rand.seeded(900 + seed)
+        let m = started("One")?
+        let epoch = m.wakes(1)
+        m.log("1", m.now + 1000, .Ask { by: 1, epoch, parent: .Some(0), to: .Some(core.YOU), kind: .Reply { choices: [] }, text: "Approve?", after: [] })
+        assert m.waiting() == 1 || "asks=${m.w().asks.len()} epoch=$epoch duties=${m.w().duties(core.YOU).len()}" == ""
+        for step in 0..20u64 {
+            match r.below(7) {
+                0 => m.on(.Fold("later"))
+                1 => m.on(.Fold("away"))
+                2 => m.on(.Fold("earlier"))
+                3 => m.on(.Put { spot: .Here, key: "order", value: ["needs", "time", "project"][r.below(3)].clone() })
+                4 => m.on(.Put { spot: .Here, key: "only", value: if r.below(2) == 0 { "room 1" } else { "room 2" } })
+                5 => m.on(.Put { spot: .Here, key: "bare", value: if r.below(2) == 0 { "yes" } else { "no" } })
+                _ => m.on(.Away { room: "1", ask: 0, on: true })
+            }
+            assert m.waiting() == 1
+            let shown = view(m)
+            let in_card = shown.all_of("card").any({ c => read_all(.El(c.clone())).contains("One") })
+            let counted = shown.all_of("need").len() > 0
+            assert in_card || counted
+        }
+        // Putting it off is the one way out, and a new word brings it back.
+        m.on(.Note { room: "1", ask: 0, key: "later", value: m.until_then(m.now + 3 * flow.HOUR, "1", 0) })
+        assert m.waiting() == 0
+        m.log("1", m.now + 1000, .Ask { by: 1, epoch, parent: .Some(0), to: .Some(core.YOU), kind: .Reply { choices: [] }, text: "Again?", after: [] })
+        assert m.waiting() >= 1
+    }
+}
+
 test "a word behind an apostrophe is a word of its own only where no letter stands before that" {
     let f = Finder.new()
     let .Some(what) = f.sought("brien") else { assert false }
