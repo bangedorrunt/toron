@@ -132,29 +132,63 @@ const pieces = {
       }).join('|')
     }
   },
+  async settled() {
+    const { resolveAutoSettlementAt: f } = await of('apps/server/src/orchestration-v2/ThreadSettlementService.ts')
+    const D = await of('packages/shared/node_modules/effect/dist/DateTime.js').catch(() => of('node_modules/effect/dist/DateTime.js'))
+    const ms = x => x === '' ? null : D.makeUnsafe(+x)
+    return (now, activity, days, pinned, broughtBack, status, snoozedUntil) => {
+      const at = ms(+activity), nowAt = ms(+now)
+      const t = {
+        id: 't', projectId: 'p', branch: null, worktreePath: null,
+        lineage: { relationshipToParent: 'root', sideChat: false, workflowStep: false },
+        pullRequests: [], linkedPullRequest: null, branchPullRequest: null,
+        createdAt: at, updatedAt: at, archivedAt: null,
+        settledOverride: broughtBack === 'yes' ? 'active' : null,
+        pinnedAt: pinned === 'yes' ? at : null, autoSettleDisabledAt: null,
+        snoozedUntil: ms(snoozedUntil), snoozedAt: snoozedUntil === '' ? null : at,
+        latestRunId: status === 'work' ? 'r' : null,
+        latestRunRequestedAt: status === 'work' ? at : null, latestRunStartedAt: status === 'work' ? at : null,
+        latestRunCompletedAt: status === 'done' ? at : null, latestRunQuiet: false,
+        latestUserMessageAt: at, status, activityRunStartedAt: null,
+        activityRunStatus: status === 'work' ? 'running' : null,
+        pendingRuntimeRequest: status === 'ask' ? { id: 'q', kind: 'user_input' } : null,
+        pendingBackgroundTasks: [], pendingGuestMessageCount: 0,
+        lastSnoozeWakeAt: null, latestResumingMessageAt: null,
+      }
+      const r = f({ thread: t, pullRequest: null, nowMs: +now, autoSettleAfterDays: days === '' ? null : +days, autoSettleOnMerge: false })
+      return r === null ? '-' : 'yes'
+    }
+  },
   async rings() {
     const { projectThreadAwarenessV2: f } = await of('packages/shared/src/agentAwareness.ts')
     const D = await of('packages/shared/node_modules/effect/dist/DateTime.js').catch(() => of('node_modules/effect/dist/DateTime.js'))
     const at = D.makeUnsafe(Date.parse('2027-01-01T00:00:00.000Z'))
     const word = { starting: 'start', running: 'run', waiting_for_input: 'need', waiting_for_approval: 'need', completed: 'done', failed: 'fail' }
-    return (state, settled, stop, quiet, request, needs, holds) => {
-      const status = { idle: 'idle', work: 'running', ask: 'running', done: 'completed', failed: 'failed' }[state] ?? 'idle'
-      const tasks = needs === 'yes' ? [{ taskId: 'b', kind: 'background_task', needsUserAction: true }] : holds === 'yes' ? [{ taskId: 'b', kind: 'background_task', needsUserAction: false }] : []
-      const asking = state === 'ask' && request === '' ? 'user_input' : request
-      const s = f({
-        environmentId: 'env', project: { title: 'P' },
-        thread: {
-          environmentId: 'env', id: 't', title: 'Title', updatedAt: at,
-          status, activityRunStatus: status,
-          modelSelection: { model: 'm' },
-          lineage: { relationshipToParent: 'root' },
-          settledOverride: settled === 'yes' ? 'settled' : 'active',
-          latestRunStopRequested: stop === 'yes', latestRunQuiet: quiet === 'yes',
-          pendingRuntimeRequest: asking === '' ? null : { id: 'r', kind: asking },
-          pendingBackgroundTasks: tasks,
-        },
-      })
-      return s ? word[s.phase] ?? '' : ''
+    return (...shells) => {
+      let before = ''
+      return shells.map(raw => {
+        const [state, settled, stop, quiet, request, needs, holds] = JSON.parse(raw)
+        const status = { idle: 'idle', work: 'running', ask: 'running', done: 'completed', failed: 'failed' }[state] ?? 'idle'
+        const asking = state === 'ask' && request === '' ? 'user_input' : request
+        const tasks = needs === 'yes' ? [{ taskId: 'b', kind: 'background_task', needsUserAction: true }] : holds === 'yes' ? [{ taskId: 'b', kind: 'background_task', needsUserAction: false }] : []
+        const s = f({
+          environmentId: 'env', project: { title: 'P' },
+          thread: {
+            environmentId: 'env', id: 't', title: 'Title', updatedAt: at,
+            status, activityRunStatus: status,
+            modelSelection: { model: 'm' },
+            lineage: { relationshipToParent: 'root' },
+            settledOverride: settled === 'yes' ? 'settled' : 'active',
+            latestRunStopRequested: stop === 'yes', latestRunQuiet: quiet === 'yes',
+            pendingRuntimeRequest: asking === '' ? null : { id: 'r', kind: asking },
+            pendingBackgroundTasks: tasks,
+          },
+        })
+        const phase = s ? word[s.phase] ?? '' : ''
+        const ring = phase !== before ? phase : ''
+        before = phase
+        return ring
+      }).join('|')
     }
   },
   async due() {

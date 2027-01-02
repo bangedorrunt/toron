@@ -31,10 +31,15 @@ pub fn World.needs_you(w: World) -> Vec<(str, str)> {
     all
 }
 
-/// What you asked for that is over since the last time, each in a line. What you ended yourself is no news to you,
+/// What a thing that is over is: done, could not be done, or a workflow that stopped part way.
+@derive(Eq, Copy)
+pub enum News { Done, Vain, Held }
+
+/// What you asked for that is over since the last time, each in a line with what it is. What you ended yourself is no news to you,
 /// nor is an automation that found nothing; and of a workflow you hear when it is through, not of each step.
-pub fn Tidings.over(mut t: Tidings, w: World) -> Vec<str> {
-    let out: Vec<str> = []
+/// What is over, with which ask it was, what it is, and what to say.
+pub fn Tidings.over(mut t: Tidings, w: World) -> Vec<(u64, News, str)> {
+    let out: Vec<(u64, News, str)> = []
     let asks = std.mem.take(mut t.open)
     // A world from before has less in it: what was looked at stays looked at, and what is not there yet is not over.
     for a in t.asks..w.asks.len() { if w.asks[a].parent is .None && w.asks[a].from is .None && !(w.asks[a].kind is .Note) && w.asks[a].to != .Some(YOU) { asks.push(a) } }
@@ -42,7 +47,8 @@ pub fn Tidings.over(mut t: Tidings, w: World) -> Vec<str> {
     for a in asks {
         if a >= w.asks.len() || w.open(a) { t.open.push(a); continue }
         if !(w.asks[a].end is .Paid { .. }) || t.yours.contains(a) || w.quiet(a, .None) || w.jobs.any({ j => j.head == a || j.links.any({ l => l.ask == a }) }) { continue }
-        out.push("${if t.vain.contains(a) { "It could not be done" } else { "Done" }}: ${w.asks[a].text.split("\n")[0]}")
+        let head = w.asks[a].text.split("\n")[0]
+        if t.vain.contains(a) { out.push((a, .Vain, "It could not be done: $head")) } else { out.push((a, .Done, "Done: $head")) }
     }
     let runs = std.mem.take(mut t.runs)
     for j in t.jobs..w.jobs.len() { runs.push(j) }
@@ -52,8 +58,8 @@ pub fn Tidings.over(mut t: Tidings, w: World) -> Vec<str> {
         let run = w.jobs[j].run
         match run.over {
             .None => t.runs.push(j)
-            .Some(.Done) => out.push("Done: ${run.recipe.name}")
-            .Some(.Held { at }) => out.push("${run.recipe.name} ended at ${run.recipe.steps[at].name}")
+            .Some(.Done) => out.push((w.asks.len() + j, .Done, "Done: ${run.recipe.name}"))
+            .Some(.Held { at }) => out.push((w.asks.len() + j, .Held, "${run.recipe.name} ended at ${run.recipe.steps[at].name}"))
             .Some(.Stopped) => {}
         }
     }

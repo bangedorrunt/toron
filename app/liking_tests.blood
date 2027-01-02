@@ -184,22 +184,23 @@ test "what began, needs you or ended is said once, and rings only if you want th
     m.readies()
     // What was there when the page came up is no news.
     assert m.call == "" && m.ring == ""
-    m.rooms[0].world.asks.push(core.Ask { parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "Count the lamps" })
-    m.rooms[0].see(m.now)
+    m.log("1", 5000, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "Count the lamps", after: [] })
     m.readies()
     assert m.call == "Work began: Count the lamps" && m.ring == ""
     assert stands_there(view(m), { e => e.attr("aria-live") == .Some("polite") && read_all(.El(e.clone())).contains("Count the lamps") }) is .Some(_)
-    let at = m.rooms[0].world.asks.len()
-    m.rooms[0].world.asks.push(core.Ask { parent: .Some(at - 1), from: .Some(1), to: .Some(core.YOU), kind: .Reply { choices: [] }, text: "Which ones?" })
-    m.rooms[0].see(m.now)
+    let epoch = m.w().seats[1].epoch
+    m.log("1", 6000, .Ask { by: 1, epoch, parent: .Some(1), to: .Some(core.YOU), kind: .Reply { choices: [] }, text: "Which ones?", after: [] })
     m.readies()
     assert m.call == "Needs you: Count the lamps" && m.root("data-ring") == "1 needs"
     m.readies()
     assert m.root("data-ring") == "1 needs"
     // Work that is done rings only for who is told of that.
-    m.rooms[0].world.asks[at].end = .Paid { said: "All" }
-    m.rooms[0].world.asks[at - 1].end = .Paid { said: "Six" }
-    m.rooms[0].see(m.now)
+    m.log("1", 7000, .Answer { by: core.YOU, epoch: 0, ask: 2, ok: true, text: "All" })
+    m.log("1", 7001, .Called(1))
+    let epoch = m.w().seats[1].epoch
+    m.log("1", 7002, .TurnStart { seat: 1, epoch })
+    m.log("1", 7003, .ToolEnd { seat: 1, epoch })
+    m.log("1", 7004, .Answer { by: 1, epoch, ask: 1, ok: true, text: "Six" })
     m.readies()
     assert m.call == "Done: Count the lamps" && m.root("data-ring") == "1 needs"
 }
@@ -259,7 +260,7 @@ test "what went on before this page came is no news to it" {
     assert m.feed("1 ${std.json.encode(core.Snapshot { by: "toron", at: 1000, world: there.w() })}")
     m.readies()
     assert m.call == ""
-    m.log("1", 2000, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "Count the lamps", after: [] })
+    m.log("1", 5000, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "Count the lamps", after: [] })
     m.readies()
     assert m.call == "Work began: Count the lamps"
 }
@@ -337,24 +338,38 @@ test "mod+Enter in the box is the other way from Enter, and l leads to what is l
 }
 
 
-test "stopping and giving up do not say Done" {
+test "a stop is not news, what could not be done rings as needs, and an open thread rings here" {
     let stopped = started("Count the lamps")?
     stopped.on(.Go(.Home { room: "1", seat: 1 }))
     stopped.readies()
     let epoch = stopped.w().seats[1].epoch
     stopped.log("1", 4000, .Cap { seat: 1, epoch, until: core.HELD, why: "you stopped it" })
     stopped.log("1", 4000, .Drop { by: core.YOU, epoch: 0, ask: 0, why: "you stopped it" })
-    stopped.on(.Go(.Home { room: "1", seat: 1 }))
     stopped.readies()
     assert stopped.call == "" && stopped.ring == ""
-    let given = started("Count the lamps")?
-    given.on(.Go(.Home { room: "1", seat: 1 }))
-    given.readies()
-    let epoch = given.w().seats[1].epoch
-    given.log("1", 4000, .Drop { by: core.YOU, epoch: 0, ask: 0, why: "it could not build" })
-    given.on(.Go(.Home { room: "1", seat: 1 }))
-    given.readies()
-    assert given.call == "Given up: Count the lamps" && given.ring == "1 needs"
+
+    // A captain that could not do it: core.Tidings says "It could not be done", and it rings as needs.
+    let failed = started("Count the lamps")?
+    failed.on(.Go(.Home { room: "1", seat: 1 }))
+    failed.readies()
+    let epoch = failed.wakes(1)
+    let _ = failed.wants()
+    failed.hear("p/1/said/1", core.Said { kind: "for", id: "0" })
+    failed.log("1", 4000, .Answer { by: 1, epoch, ask: 0, ok: false, text: "It broke" })
+    failed.readies()
+    assert failed.call == "It could not be done: Count the lamps" && failed.ring == "1 needs"
+
+    // The same ring in an open thread says " here", so a window you do not look at still rings.
+    let open = started("Count the lamps")?
+    open.on(.Go(.Home { room: "1", seat: 1 }))
+    open.readies()
+    let epoch = open.wakes(1)
+    let _ = open.wants()
+    open.on(.Go(ASKED))
+    open.hear("p/1/said/1", core.Said { kind: "for", id: "0" })
+    open.log("1", 4000, .Answer { by: 1, epoch, ask: 0, ok: false, text: "It broke" })
+    open.readies()
+    assert open.ring.ends_with(" here")
 }
 
 test "an automation that found nothing and a thread put away do not ring Done" {
@@ -375,7 +390,10 @@ test "an automation that found nothing and a thread put away do not ring Done" {
     away.on(.Go(.Home { room: "1", seat: 1 }))
     away.readies()
     away.on(.Away { room: "1", ask: 0, on: true })
-    away.log("1", 4000, .Answer { by: 1, epoch: away.w().seats[1].epoch, ask: 0, ok: true, text: "It is done" })
+    let epoch = away.wakes(1)
+    let _ = away.wants()
+    away.hear("p/1/said/1", core.Said { kind: "for", id: "0" })
+    away.log("1", 4000, .Answer { by: 1, epoch, ask: 0, ok: true, text: "It is done" })
     away.readies()
     assert away.call == "" && away.ring == ""
 }

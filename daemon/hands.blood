@@ -197,19 +197,26 @@ priv fn House.keep_told(mut h: House) needs { std.sys.Fs } {
     if !h.hands.kept && h.hands.told is .Some(t) { h.hands.kept = (try std.sys.Fs.write_atomic("${h.dir}/told", std.bytes.of_str(std.json.encode(t)))) is .Ok(_) }
 }
 
-/// What is news to you since the last look.
-priv fn House.tidings(mut h: House) -> Vec<Deed> {
-    let all = h.world.needs_you()
+/// What is news to you of `w` since `was`, and what you have heard of since.
+fn tidings_of(w: core.World, was: Option<core.Tidings>) -> (Vec<Deed>, core.Tidings) {
+    let all = w.needs_you()
     // What is there when toron first comes up is none.
-    let new = h.hands.told is .None
-    let t = h.hands.told.clone() ?? core.Tidings {}
-    let was = t.clone()
+    let new = was is .None
+    let t = was.clone() ?? core.Tidings {}
     let out: Vec<Deed> = [.Tell(x.1.clone()) for x in all if !t.needs.contains(x.0)]
     t.needs = [x.0.clone() for x in all]
-    for text in t.over(h.world) { out.push(.Done(text.clone())) }
-    h.hands.needs = [x.1.clone() for x in all]
+    for (_, kind, text) in t.over(w) { out.push(if kind is .Vain { .Tell(text.clone()) } else { .Done(text.clone()) }) }
     if new { out = [] }
-    if new || t != was { h.hands.kept = false }
+    (out, t)
+}
+
+/// What is news to you since the last look.
+priv fn House.tidings(mut h: House) -> Vec<Deed> {
+    let was = h.hands.told.clone()
+    let (out, t) = tidings_of(h.world.clone(), was.clone())
+    h.hands.needs = [x.1.clone() for x in h.world.needs_you()]
+    let before = was.clone() ?? core.Tidings {}
+    if was is .None || t != before { h.hands.kept = false }
     h.hands.told = .Some(t)
     out
 }
