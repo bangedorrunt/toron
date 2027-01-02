@@ -7,7 +7,7 @@ fn Model.hits(mut m: Model, key: str) { if m.key(key) is .Some(msg) { m.on(msg) 
 
 test "every command has a name and at most one key, and no two the same by default but where only one of them can do something" {
     let seen: Vec<str> = []
-    for c in commands() { if c.id == "cost" || c.id == "tokens" { continue }; assert c.name != "" && !seen.contains(c.id); seen.push(c.id.clone()); if c.key != "" { assert "${c.id} ${seen.contains("key ${c.key}")}" == "${c.id} false"; seen.push("key ${c.key}") } }
+    for c in commands() { if ["cost", "tokens", "limits"].any({ x => x == c.id }) { continue }; assert c.name != "" && !seen.contains(c.id); seen.push(c.id.clone()); if c.key != "" { assert "${c.id} ${seen.contains("key ${c.key}")}" == "${c.id} false"; seen.push("key ${c.key}") } }
     assert seen.len() > 80
 }
 
@@ -298,4 +298,24 @@ test "a project's name, color and place are its letters, dye and folder, with no
     let path = m.room_of("1").path.clone()
     m.on(.Go(.Settings { tab: "projects" }))
     assert path != "" && m.says(path)
+}
+
+test "mod+Enter sends with the opposite of the busy choice, and l leads to what is left of your subscriptions" {
+    let m = started("Do it")?
+    let to = To.Thread { room: "1", ask: 0 }
+    m.on(.Draft { to: to.clone(), text: "Hello" })
+    assert m.key("mod+Enter") == .Some(.Other(to.clone()))
+    m.sets("busy", "next")
+    let a = m.clone()
+    a.on(.Other(to.clone()))
+    let b = m.clone()
+    b.on(.Send(to.clone()))
+    assert std.json.encode(a.out) != std.json.encode(b.out)
+    m.sets("busy", "now")
+    // On a thread `l` still puts it off, and on Home or Settings it leads to what is left of your subscriptions.
+    assert m.key("l") == .Some(.Menu(.Later))
+    m.on(.Go(.Home { room: "1", seat: 1 }))
+    assert m.key("l") == .Some(.Go(.Settings { tab: "usage" }))
+    m.hits("l")
+    assert m.at is .Settings { tab: "usage", .. }
 }

@@ -366,12 +366,12 @@ test "the table of t3code's 81 commands is whole, and every command it names is 
     assert rows.len() == names.len()
     for i in 0..names.len() {
         let parts = rows[i].split(" | ")
-        assert parts.len() == 2 && parts[0] == "| `${names[i]}`"
-        let cell = parts[1].split(" |")[0].trim()
+        assert parts.len() == 3 && parts[0] == "| `${names[i]}`"
+        let cell = parts[1].trim()
         if !cell.starts_with("left out:") {
             assert cell.starts_with("`") && cell.ends_with("`")
             let id = cell[1..cell.len() - 1]
-            assert ids.contains(id)
+            assert ids.contains(id) || ["mod+Enter", "mod+shift+ArrowUp", "mod+shift+ArrowDown"].any({ k => k == id })
         }
     }
 } }

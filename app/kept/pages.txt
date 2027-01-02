@@ -1532,8 +1532,9 @@
               button | label=No key for Put this thread away
               button | label=Key for Put this thread away: e
                 kbd | 'E'
+              'Also: What is left of your subscriptions. The upper one of the two works, and the other where that has nothing to do.'
                 'Show this thread later'
-                small
+                small | 'Also: What is left of your subscriptions. The upper one of the two works, and the other where that has nothing to do.'
               button | label=No key for Show this thread later
               button | label=Key for Show this thread later: l
                 kbd | 'L'
@@ -1699,6 +1700,12 @@
               button | label=Key for What it took: mod+u
                 kbd | '⌘/Ctrl'
                 kbd | 'U'
+              'Also: Show this thread later. The upper one of the two works, and the other where that has nothing to do.'
+                'What is left of your subscriptions'
+                small | 'Also: Show this thread later. The upper one of the two works, and the other where that has nothing to do.'
+              button | label=No key for What is left of your subscriptions
+              button | label=Key for What is left of your subscriptions: l
+                kbd | 'L'
               'Also: Choose the crew. The upper one of the two works, and the other where that has nothing to do.'
                 'What it took, in dollars'
                 small | 'Also: Choose the crew. The upper one of the two works, and the other where that has nothing to do.'

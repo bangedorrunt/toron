@@ -62,6 +62,7 @@ fn commands() -> Vec<Command> {
         ("health", "How your machines are", "")
         ("newer", "Look for a newer toron", "")
         ("usage", "What it took", "mod+u")
+        ("limits", "What is left of your subscriptions", "l")
         ("cost", "What it took, in dollars", "c")
         ("tokens", "What it took, in tokens", "t")
         ("took_1", "What it took in 24 hours", "mod+shift+1")
@@ -102,6 +103,7 @@ fn Model.does(m: Model, id: str, who: (str, u64)) -> Option<Msg> {
         "settings" => .Some(.Go(.Settings { tab: "general" }))
         "newer" => .Some(.Newer("looks"))
         "usage" | "health" => .Some(.Go(.Settings { tab: id.clone() }))
+        "limits" => if m.at is .Home { .. } | .Settings { .. } { .Some(.Go(.Settings { tab: "usage" })) } else { .None }
         "cost" | "tokens" => if m.at is .Settings { tab: "usage", .. } { .Some(.Put { spot: .Here, key: "took/by", value: id.clone() }) } else { .None }
         "took_1" | "took_7" | "took_30" | "took_90" => if m.at is .Settings { tab: "usage", .. } { .Some(.Put { spot: .Here, key: "took/days", value: id["took_".len()..].clone() }) } else { .None }
         "colors" => .Some(.Go(.Settings { tab: "look" }))
@@ -173,6 +175,11 @@ pub fn Model.key(m: Model, key: str) -> Option<Msg> {
     if key == "recent_cancel" { return .Some(.RecentCancel) }
     if key == "hold" { return if m.find is .None && m.dialog is .None { .Some(.Hold) } else { .None } }
     if key == "Escape" { return if m.recent_at is .Some(_) { .Some(.RecentCancel) } else if m.menu is .None && m.dialog is .None && m.find is .None && (m.choosing || !m.several.is_empty()) { .Some(.Unchoose) } else if m.find is .Some(_) { .Some(.Find) } else if m.dialog is .Some(_) || m.menu is .Some(_) { .Some(.Shut) } else if m.within is .Some(_) { .Some(.Hunt) } else if m.panel_beside() { .Some(.Panel) } else if m.row_lift != "" { .Some(.RowBack) } else if m.at is .Settings { .. } && m.sift != "" { .Some(.Sift("")) } else if m.at is .Settings { .. } { .Some(.Back) } else { .None } }
+    // Cmd or Ctrl and Enter sends with the opposite of the `busy` choice.
+    if key == "mod+Enter" && !(m.at is .Settings { .. }) {
+        let to = m.aside_to()
+        return if m.blank(to) { .None } else { .Some(.Other(to)) }
+    }
     // The menu of models has numbers for the models it shows, and arrows for whose they are.
     if m.menu is .Some(.Runs) && m.slot.clone() is .Some(slot) {
         let offered = m.offered(m.slot(slot).0)
