@@ -356,3 +356,22 @@ test "a page that opens with what it had asks only for what came after" {
     assert other.feed(line)
     assert other.spot() != spot && other.says("Hello")
 }
+
+test "the table of t3code's 81 commands is whole, and every command it names is here" { provide { std.sys.Host } {
+    let names = std.sys.Fs.read_text("beside/kept/commands.txt")?.trim().split("\n")
+    let table = std.sys.Fs.read_text("PARITY-commands.md")?
+    assert names.len() == 81
+    let ids = [c.id.clone() for c in commands()]
+    let rows = table.split("\n").filter({ l => l.starts_with("| `") })
+    assert rows.len() == names.len()
+    for i in 0..names.len() {
+        let parts = rows[i].split(" | ")
+        assert parts.len() == 2 && parts[0] == "| `${names[i]}`"
+        let cell = parts[1].split(" |")[0].trim()
+        if !cell.starts_with("left out:") {
+            assert cell.starts_with("`") && cell.ends_with("`")
+            let id = cell[1..cell.len() - 1]
+            assert ids.contains(id)
+        }
+    }
+} }
