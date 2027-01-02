@@ -38,4 +38,4 @@ jobs:
           exit $bad
       - if: always()
         run: for p in /tmp/pictures/*; do echo "PICTURE $(basename "$p")"; base64 -w 6000 "$p"; done
-# 3e3e2395
+# b3022ea0
