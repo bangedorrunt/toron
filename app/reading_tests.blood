@@ -1025,3 +1025,41 @@ test "opening another thread reads nothing of what was already said there" {
     m.readies()
     assert m.message_call == "" && m.status_call == ""
 }
+
+test "words are found in the title, your words, an answer, a thought, a step, a file name and a folded piece" {
+    // Title: the first line of the first thing you said.
+    let m = started("needle")?
+    m.on(.Hunt); m.on(.Within("needle"))
+    assert marks_of(m) == ["on needle"]
+    // Your words: a later message of yours.
+    let m = started("First thing")?
+    m.types(To.Thread { room: "1", ask: 0 }, "Remember the needle")
+    m.sent(3000)?
+    m.on(.Hunt); m.on(.Within("needle"))
+    assert marks_of(m) == ["on needle"]
+    // An answer in the thread.
+    let m = started("First thing")?
+    m.log("1", 3000, .Answer { by: core.YOU, epoch: 0, ask: 0, ok: true, text: "needle in the answer" })
+    m.on(.Hunt); m.on(.Within("needle"))
+    assert marks_of(m) == ["on needle"]
+    // A thought: its summary or its words.
+    let m = at_work([step("s0", "bash", "{}", "ok"), core.Said { at: 5000, id: "t1", kind: "think", name: "", given: "", text: "needle thought", ms: 1 }])?
+    m.on(.Fold("did 1/0"))
+    m.on(.Hunt); m.on(.Within("needle"))
+    assert view(m).all_of("act").any({ a => a.tag == "details" && read_all(.El(a.clone())).contains("<mark") })
+    // A step: what it was given or said.
+    let m = at_work([step("s1", "bash", "{\"command\":\"needle\"}", "needle output")])?
+    m.on(.Fold("did 1/0"))
+    m.on(.Hunt); m.on(.Within("needle"))
+    assert view(m).all_of("act").any({ a => a.tag == "details" && read_all(.El(a.clone())).contains("<mark") })
+    assert !view(m).all_of("act").any({ a => a.tag == "button" && read_all(.El(a.clone())).contains("<mark") })
+    // A file name on a chip.
+    let m = started("See [needle.txt](</files/1-needle.txt>)")?
+    m.on(.Hunt); m.on(.Within("needle"))
+    assert view(m).all_of("att").any({ a => read_all(.El(a.clone())).contains("<mark") })
+    // A folded piece: words beyond the first 1200 bytes of a long message.
+    let m = started("${"long words here. ".repeat(100)}needle")?
+    m.on(.Hunt); m.on(.Within("needle"))
+    assert marks_of(m) == ["on needle"]
+    assert !read_all(view(m)).contains("class=\"fold\"")
+}

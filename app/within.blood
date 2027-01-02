@@ -87,16 +87,29 @@ fn marked(f: Finder, html: str, what: str, mut seen: u64, at: u64) -> str {
     out
 }
 
-/// The same in all that is said in `n`.
-priv fn mark_in(f: Finder, n: Node, what: str, mut seen: u64, at: u64) -> Node {
+/// The same in all that is said in `n`. Plain words are marked where they stand in a step, a thought
+/// or a file chip, and never in the label of a button that does something.
+priv fn mark_in(f: Finder, n: Node, what: str, mut seen: u64, at: u64, content: bool) -> Node {
     let .El(e) = n else { return n.clone() }
     let out = e.clone()
+    let cls = " ${e.attr("class") ?? ""} "
     if e.attr("html") is .Some(inner) {
-        if e.tag != "code" && !" ${e.attr("class") ?? ""} ".contains(" md ") { return n.clone() }
+        if e.tag != "code" && !cls.contains(" md ") { return n.clone() }
         for i in 0..out.attrs.len() { if out.attrs[i].0 == "html" { out.attrs[i].1 = marked(f, inner, what, mut seen, at) } }
         return .El(out)
     }
-    for i in 0..out.kids.len() { out.kids[i] = mark_in(f, e.kids[i], what, mut seen, at) }
+    if e.tag == "button" { return .El(out) }
+    let here = content || cls.contains(" act ") || cls.contains(" att ")
+    for i in 0..out.kids.len() {
+        match e.kids[i] {
+            .Text(s) if here => {
+                let plain = escaped(s)
+                let hit = marked(f, plain.clone(), what, mut seen, at)
+                if hit != plain { out.kids[i] = .El(El { tag: "span", attrs: [("html", hit)], kids: [], on: [] }) }
+            }
+            _ => out.kids[i] = mark_in(f, e.kids[i], what, mut seen, at, here)
+        }
+    }
     .El(out)
 }
 
@@ -105,7 +118,7 @@ fn mark_all(mut rows: Vec<Node>, what: str, at: u64) -> Vec<u64> {
     let f = Finder.new()
     let seen: u64 = 0
     let ends: Vec<u64> = []
-    for i in 0..rows.len() { rows[i] = mark_in(f, rows[i], what, mut seen, at); ends.push(seen) }
+    for i in 0..rows.len() { rows[i] = mark_in(f, rows[i], what, mut seen, at, false); ends.push(seen) }
     ends
 }
 
