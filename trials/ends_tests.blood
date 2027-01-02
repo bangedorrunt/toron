@@ -1,0 +1,33 @@
+/// Nothing of a play is left running once it is over.
+namespace trials
+
+test "ending a play leaves nothing of it running, not the app it started nor its terminal" { provide { std.sys.Host } {
+    let h = House.bare(toron()?)?
+    defer h.end()
+    let _ = h.git(["commit", "-q", "--allow-empty", "-m", "start"])
+    let a = h.app()?
+    assert until(20_000, { => a.says("/ready").0 == 200 })
+    h.end()
+    assert until(10_000, { => h.pids("").is_empty() })
+} }
+
+test "an app whose home is thrown away ends and frees its port, but not for one moment's silence" { provide { std.sys.Host } {
+    let h = House.bare(toron()?)?
+    defer h.end()
+    let _ = h.git(["commit", "-q", "--allow-empty", "-m", "start"])
+    let a = h.app()?
+    assert until(20_000, { => a.says("/ready").0 == 200 })
+    let home = "${h.top}/home/.toron"
+    let port = a.house.port
+    // A disk that is away for one look is not the end.
+    let _ = h.run(["mv", home.clone(), "${h.top}/home/away"])
+    rest(200)
+    let _ = h.run(["mv", "${h.top}/home/away", home.clone()])
+    rest(1200)
+    assert a.says("/ready").0 == 200
+    // Gone for good: it ends, and the port is free again.
+    let _ = h.run(["rm", "-r", "-f", "--", home.clone()])
+    assert until(15_000, { => h.pids("toron app").is_empty() })
+    let fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(port), .{}) catch { e => fail broken("port $port is still held: $e") }
+    let _ = try std.sys.Net.close(move fd)
+} }
