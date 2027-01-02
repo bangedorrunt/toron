@@ -163,3 +163,34 @@ test "the machine's key is a screen when it says so, and a tool or a guest still
         assert screen.last is .Some(l) && l.screen == "w" && l.from == "Mac window"
     }
 } }
+
+test "500 threads written in and sent leave a state no longer than 50 would" { provide { std.sys.Host } {
+    let dir = "/tmp/toron-draft-prune"
+    let h = std.sync.Shared.new_mutex<Hub>(draft_hub(dir.clone())?)
+    defer h.release_mutex_with({ move h => { let _ = h } })
+    provide { Hall(h, "web"), http.WorkerLane.None, http.SseHub.None, Care(h), http.LiteralLookup } {
+        for i in 0..500 {
+            let to = "{\"Thread\":{\"room\":\"1\",\"ask\":$i}}"
+            let word = std.json.encode(core.Word { to: to.clone(), screen: "p", seq: i * 2 + 1, n: 0, words: core.Sentence { text: "word $i" } })
+            assert says_draft("phone-key", word).0 == 200
+            let gone = std.json.encode(core.Word { to: to.clone(), screen: "p", seq: i * 2 + 2, n: 1, gone: .Some(core.Sentence { text: "word $i" }) })
+            assert says_draft("phone-key", gone).0 == 200
+        }
+        let state = Hub.state(h.with_mutex({ mut h => h.clone() }), now_ms())
+        assert state.drafts.len() <= 40
+        assert std.json.encode(state).len() < 50_000
+        let shelf = std.json.decode<Shelf>(std.sys.Fs.read_text("$dir/projects") ?? "") ?? Shelf {}
+        assert shelf.drafts.len() == 40 && shelf.draft_empty.len() == 40
+        assert shelf.draft_empty[0] == "{\"Thread\":{\"room\":\"1\",\"ask\":460}}"
+        assert shelf.draft_empty[39] == "{\"Thread\":{\"room\":\"1\",\"ask\":499}}"
+        // A word that comes late for a forgotten thread is heard by a screen that knew a greater v.
+        let before = shelf.draft_v
+        let late = std.json.encode(core.Word { to: "{\"Thread\":{\"room\":\"1\",\"ask\":0}}", screen: "q", seq: 1000, n: 0, words: core.Sentence { text: "late word" } })
+        let said = says_draft("phone-key", late)
+        assert said.0 == 200
+        let held = std.json.decode<core.Held>(said.1) ?? core.Held { to: "" }
+        assert held.words.text == "late word" && held.v > before
+        let again = std.json.decode<Shelf>(std.sys.Fs.read_text("$dir/projects") ?? "") ?? Shelf {}
+        assert again.draft_v == held.v && again.draft_n >= 500
+    }
+} }

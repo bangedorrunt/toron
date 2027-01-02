@@ -7,7 +7,7 @@ namespace app
 
 struct Screen { m: Model, up: Vec<(u64, u64, str)> = [], down: Vec<(u64, str)> = [], feed: Vec<str> = [], page: u64 = 0, online: bool = true, asleep: bool = false, sent: Vec<(To, str)> = [] }
 
-struct Storm { screens: Vec<Screen>, hub: Vec<core.Held> = [], now: i64 = 1_000_000, typed: Vec<str> = [], gone: Vec<str> = [], luck: u64, alone: bool = false }
+struct Storm { screens: Vec<Screen>, hub: Vec<core.Held> = [], v: u64 = 0, n: u64 = 0, now: i64 = 1_000_000, typed: Vec<str> = [], gone: Vec<str> = [], luck: u64, alone: bool = false }
 
 fn Storm.roll(mut s: Storm, n: u64) -> u64 { s.luck = (s.luck % 2_147_483_647 * 48_271 + 11) % 2_147_483_647; s.luck % n }
 
@@ -53,7 +53,11 @@ fn Storm.hub_takes(mut s: Storm, i: u64, body: str) -> str {
     let at = s.hub.len()
     for k in 0..s.hub.len() { if s.hub[k].to == w.to { at = k } }
     if at == s.hub.len() { s.hub.push(core.Held { to: w.to.clone() }) }
+    let (was_v, was_n) = (s.hub[at].v, s.hub[at].n)
     s.hub[at].takes(w, "device $i")
+    // The hub's own counts never go back, so a forgotten one begins above what any screen heard.
+    if s.hub[at].v != was_v { s.v += 1; s.hub[at].v = std.num.max(s.hub[at].v, s.v) }
+    if s.hub[at].n != was_n { s.n += 1; s.hub[at].n = std.num.max(s.hub[at].n, s.n) }
     std.json.encode(s.hub[at])
 }
 
@@ -168,10 +172,14 @@ fn Storm.step(mut s: Storm) -> str {
             else { s.hub = std.json.decode<Vec<core.Held>>(std.json.encode(s.hub)) ?? return "the hub did not come up again" }
         }
     }
+    s.forgets()
     s.collects(i)
     if !mine && what != 20 && s.under_hands(i) != before && before is .Some(_) && s.under_hands(i) is .Some(_) { return "a box changed under screen $i that typed, by what happened: $what" }
     ""
 }
+
+/// The hub forgets any empty one at any time, so words that come late find a fresh one.
+fn Storm.forgets(mut s: Storm) { s.hub.retain({ h => !(h.words.blank() && h.others.is_empty()) }) }
 
 /// Every line is whole again, and everything is said and heard until nothing is on the way.
 fn Storm.settles(mut s: Storm) -> str {
