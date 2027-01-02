@@ -74,7 +74,7 @@ pub fn House.open(dir: str, repo: str, by: str, now: i64) -> House needs { std.s
                 let s = std.json.decode<core.Snapshot>(renewed(text)?)?
                 w = s.world
                 w.count()
-                times = core.Times.new(s.raised, s.ended)
+                times = core.Times.new(w, s.raised, s.ended, s.since, s.asked, s.answered)
                 times.see(w, s.at)
                 hand = s.by
                 since = 0
@@ -85,8 +85,7 @@ pub fn House.open(dir: str, repo: str, by: str, now: i64) -> House needs { std.s
             if e.once != "" { let _ = once.insert(e.once.clone()) }
             // Another build may have allowed what this one refuses; its own lines must all fit.
             for x in e.all() { ends.hear(x) }
-            if w.steps(e.all()) is .Some(no) { if hand == by { bad = .Some(.Replay { line: n, why: "$no" }) } else { let _ = void.insert(n) } }
-            times.see(w, e.at)
+            if times.takes(mut w, e) is .Some(no) { if hand == by { bad = .Some(.Replay { line: n, why: "$no" }) } else { let _ = void.insert(n) } }
         } catch { std.json.Bad { .. } => bad = .Some(.Replay { line: n, why: "not an entry" }) }
     } catch { e => fail .Log(e) }
     if bad is .Some(why) {
@@ -107,7 +106,7 @@ pub fn House.open(dir: str, repo: str, by: str, now: i64) -> House needs { std.s
 /// Writes down the whole world.
 priv fn House.snapshot(mut h: House, now: i64) needs { std.sys.Fs } fails { HouseError } {
     h.whole.push(h.log.lines())
-    h.log.commit(std.bytes.of_str(std.json.encode(core.Snapshot { by: h.by.clone(), at: now, world: h.world.clone(), raised: h.times.raised.clone(), ended: h.times.ended.clone() }))) catch { e => fail .Log(e) }
+    h.log.commit(std.bytes.of_str(std.json.encode(core.Snapshot { by: h.by.clone(), at: now, world: h.world.clone(), raised: h.times.raised.clone(), ended: h.times.ended.clone(), since: h.times.since.clone(), asked: h.times.asked.clone(), answered: h.times.answered.clone() }))) catch { e => fail .Log(e) }
 }
 
 /// The line from which the world can be followed: far enough back to show what was done lately.
@@ -155,12 +154,12 @@ pub fn House.tell(mut h: House, now: i64, x: core.In) needs { std.sys.Fs } fails
 fn House.tells(mut h: House, now: i64, xs: Vec<core.In>) needs { std.sys.Fs } fails { HouseError } { h.tell_once(now, xs, "")? }
 
 /// The same from far away, where a reply can get lost: what was said as `once` before is not said again.
-pub fn House.tell_once(mut h: House, now: i64, xs: Vec<core.In>, once: str) needs { std.sys.Fs } fails { HouseError } {
+pub fn House.tell_once(mut h: House, now: i64, xs: Vec<core.In>, once: str, who: str = "") needs { std.sys.Fs } fails { HouseError } {
     if h.failed { fail .Io("the log failed") }
     if h.heard_once(once) { return }
-    if h.world.steps(xs) is .Some(no) { fail .No(no) }
-    h.times.see(h.world, now)
-    let text = std.json.encode(core.Entry { at: now, x: xs[0].clone(), once: once.clone(), also: xs[1..].to_vec() })
+    let e = core.Entry { at: now, x: xs[0].clone(), once: once.clone(), also: xs[1..].to_vec(), who: tidy_name(who, 120) }
+    if h.times.takes(mut h.world, e) is .Some(no) { fail .No(no) }
+    let text = std.json.encode(e)
     h.failed = true
     h.log.commit(std.bytes.of_str(text)) catch { e => fail .Log(e) }
     h.failed = false

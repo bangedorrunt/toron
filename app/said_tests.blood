@@ -1,0 +1,49 @@
+/// Which device said it: under each message of yours and each yes, and only where there are two to tell apart.
+namespace app
+
+/// A line as toron writes it for what you said on `who`.
+priv fn Model.by(mut m: Model, at: i64, x: core.In, who: str) { assert m.feed("1 ${std.json.encode(core.Entry { at, x: x.clone(), who: who.clone() })}") }
+
+priv fn yours(text: str, after: Vec<u64> = []) -> core.In { .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: text.clone(), after: after.clone() } }
+
+priv fn Model.thread_says(mut m: Model, ask: u64, what: str) -> bool { m.on(.Go(.Thread { room: "1", ask })); m.says(what) }
+
+test "each message and each yes shows the device that said it, once there are two to tell apart" {
+    let m = started()?
+    m.by(2000, yours("First"), "iPhone")
+    // One device: its name says nothing.
+    assert !m.thread_says(0, "from iPhone")
+    m.by(3000, yours("Second"), "the terminal")
+    assert m.thread_says(0, "from iPhone") && m.thread_says(1, "from the terminal")
+    let ada = m.wakes(1)
+    m.log("1", 4000, .Ask { by: 1, epoch: ada, parent: .Some(0), to: .Some(core.YOU), kind: .Reply { choices: [] }, text: "Ship?", after: [] })
+    m.by(5000, .Answer { by: core.YOU, epoch: 0, ask: 2, ok: true, text: "Ship it" }, "Pixel")
+    assert m.thread_says(0, "You said:") && m.thread_says(0, "from Pixel")
+    // A page that opens late knows it too.
+    let late = Model {}
+    late.set_state("", state(["lantern"]))
+    for line in m.saved().split("\n") { assert late.feed(line) }
+    assert late.thread_says(0, "from iPhone") && late.thread_says(0, "from Pixel") && late.thread_says(1, "from the terminal")
+}
+
+test "words that wait their turn keep their device when they are moved, and take the new one when they are said again" {
+    let m = started()?
+    m.by(2000, yours("First"), "iPhone")
+    m.by(3000, yours("Second", [0]), "Pixel")
+    m.by(4000, yours("Third", [1]), "the terminal")
+    m.by(5000, .Ask { by: core.YOU, epoch: 0, parent: .Some(2), to: .None, kind: .Note, text: "", after: [] }, "iPad")
+    let w = m.w()
+    let asked = m.rooms[0].times.asked.clone()
+    let said: Vec<str> = []
+    for a in 0..w.asks.len() { said.push("${w.asks[a].text}: ${asked[a]}") }
+    assert std.text.join(said, ", ") == "First: iPhone, Third: the terminal, Second: Pixel"
+    m.by(6000, .Ask { by: core.YOU, epoch: 0, parent: .Some(2), to: .None, kind: .Note, text: "Second again", after: [] }, "iPad")
+    assert m.rooms[0].times.asked[2] == "iPad"
+}
+
+test "a plan that you let start says from where" {
+    let m = started()?
+    m.by(2000, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "Plan it", after: [], plan: true }, "iPhone")
+    m.by(3000, .Go(0), "Pixel")
+    assert m.thread_says(0, "started from Pixel")
+}

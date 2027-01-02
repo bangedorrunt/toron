@@ -9,6 +9,8 @@
       button | label=Add project
       button | label=New thread
       button
+        'Inbox'
+      button
         'Automations'
       button
         'Settled without you'
@@ -49,6 +51,9 @@
       button | 'Search'
       button | label=Add project
       button | label=New thread
+      button
+        'Inbox'
+        '3'
       button
         'Automations'
         '1'
@@ -136,6 +141,9 @@
       button | label=Add project
       button | label=New thread
       button
+        'Inbox'
+        '3'
+      button
         'Automations'
         '1'
       button
@@ -221,6 +229,9 @@
       button | 'Search'
       button | label=Add project
       button | label=New thread
+      button
+        'Inbox'
+        '3'
       button
         'Automations'
         '1'
@@ -308,6 +319,9 @@
       button | 'Search'
       button | label=Add project
       button | label=New thread
+      button
+        'Inbox'
+        '3'
       button
         'Automations'
         '1'
@@ -477,8 +491,6 @@
                         'Full'
                       select | label=Move Project
                         option | 'Move…'
-                        option | value=earlier | 'Earlier'
-                        option | value=later | 'Later'
                         option | value=middle | 'To Middle'
                         option | value=bottom | 'To Bottom'
                         option | value=hidden | 'To Hidden'
@@ -492,8 +504,6 @@
                         'Full'
                       select | label=Move Thread title
                         option | 'Move…'
-                        option | value=earlier | 'Earlier'
-                        option | value=later | 'Later'
                         option | value=top | 'To Top'
                         option | value=bottom | 'To Bottom'
                         option | value=form:truncate | 'Show as Full'
@@ -504,7 +514,6 @@
                         'Captain'
                       select | label=Move Captain
                         option | 'Move…'
-                        option | value=earlier | 'Earlier'
                         option | value=later | 'Later'
                         option | value=top | 'To Top'
                         option | value=middle | 'To Middle'
@@ -514,7 +523,6 @@
                       select | label=Move Machine
                         option | 'Move…'
                         option | value=earlier | 'Earlier'
-                        option | value=later | 'Later'
                         option | value=top | 'To Top'
                         option | value=middle | 'To Middle'
                         option | value=hidden | 'To Hidden'
@@ -524,7 +532,6 @@
                         'Model'
                       select | label=Move Model
                         option | 'Move…'
-                        option | value=earlier | 'Earlier'
                         option | value=later | 'Later'
                         option | value=top | 'To Top'
                         option | value=middle | 'To Middle'
@@ -543,7 +550,6 @@
                       select | label=Move When something last happened
                         option | 'Move…'
                         option | value=earlier | 'Earlier'
-                        option | value=later | 'Later'
                         option | value=top | 'To Top'
                         option | value=middle | 'To Middle'
                         option | value=bottom | 'To Bottom'
@@ -686,6 +692,9 @@
       button | 'Search'
       button | label=Add project
       button | label=New thread
+      button
+        'Inbox'
+        '3'
       button
         'Automations'
         '1'
@@ -925,6 +934,9 @@
       button | label=Add project
       button | label=New thread
       button
+        'Inbox'
+        '3'
+      button
         'Automations'
         '1'
       button
@@ -1110,6 +1122,9 @@
       button | label=Add project
       button | label=New thread
       button
+        'Inbox'
+        '3'
+      button
         'Automations'
         '1'
       button
@@ -1260,6 +1275,9 @@
       button | 'Search'
       button | label=Add project
       button | label=New thread
+      button
+        'Inbox'
+        '3'
       button
         'Automations'
         '1'
@@ -1739,6 +1757,9 @@
       button | label=Add project
       button | label=New thread
       button
+        'Inbox'
+        '3'
+      button
         'Automations'
         '1'
       button
@@ -1860,6 +1881,9 @@
       button | 'Search'
       button | label=Add project
       button | label=New thread
+      button
+        'Inbox'
+        '3'
       button
         'Automations'
         '1'
@@ -2021,6 +2045,9 @@
       button | 'Search'
       button | label=Add project
       button | label=New thread
+      button
+        'Inbox'
+        '3'
       button
         'Automations'
         '1'
@@ -2200,6 +2227,9 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
       button | label=Add project
       button | label=New thread
       button
+        'Inbox'
+        '3'
+      button
         'Automations'
         '1'
       button
@@ -2333,6 +2363,9 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
       button | 'Search'
       button | label=Add project
       button | label=New thread
+      button
+        'Inbox'
+        '3'
       button
         'Automations'
         '1'
@@ -2471,6 +2504,9 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
       button | label=Add project
       button | label=New thread
       button
+        'Inbox'
+        '3'
+      button
         'Automations'
         '1'
       button
@@ -2592,6 +2628,9 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
       button | 'Search'
       button | label=Add project
       button | label=New thread
+      button
+        'Inbox'
+        '3'
       button
         'Automations'
         '1'
@@ -2715,6 +2754,9 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
       button | label=Add project
       button | label=New thread
       button
+        'Inbox'
+        '3'
+      button
         'Automations'
         '1'
       button
@@ -2836,6 +2878,9 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
       button | 'Search'
       button | label=Add project
       button | label=New thread
+      button
+        'Inbox'
+        '3'
       button
         'Automations'
         '1'
@@ -2966,6 +3011,9 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
       button | label=Add project
       button | label=New thread
       button
+        'Inbox'
+        '3'
+      button
         'Automations'
         '1'
       button
@@ -3055,6 +3103,7 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
               '1 h ago'
                 time
               button | label=Copy what you said
+          name=ask 4
             'adacaptain'
               'A'
               b | 'ada'
@@ -3100,6 +3149,9 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
       button | 'Search'
       button | label=Add project
       button | label=New thread
+      button
+        'Inbox'
+        '3'
       button
         'Automations'
         '1'
@@ -3190,6 +3242,7 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
               '1 h ago'
                 time
               button | label=Copy what you said
+          name=ask 4
             'adacaptain'
               'A'
               b | 'ada'
@@ -3259,6 +3312,9 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
       button | label=Add project
       button | label=New thread
       button
+        'Inbox'
+        '3'
+      button
         'Automations'
         '1'
       button
@@ -3348,6 +3404,7 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
               '1 h ago'
                 time
               button | label=Copy what you said
+          name=ask 4
             'adacaptain'
               'A'
               b | 'ada'
@@ -3405,6 +3462,9 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
       button | label=Add project
       button | label=New thread
       button
+        'Inbox'
+        '3'
+      button
         'Automations'
         '1'
       button
@@ -3494,6 +3554,7 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
               '1 h ago'
                 time
               button | label=Copy what you said
+          name=ask 4
             'adacaptain'
               'A'
               b | 'ada'
@@ -3556,6 +3617,9 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
       button | label=Add project
       button | label=New thread
       button
+        'Inbox'
+        '3'
+      button
         'Automations'
         '1'
       button
@@ -3640,6 +3704,7 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
               '1 h ago'
                 time
               button | label=Copy what you said
+          name=ask 3
             'junecaptain'
               'J'
               b | 'june'
@@ -3696,6 +3761,9 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
       button | label=Add project
       button | label=New thread
       button
+        'Inbox'
+        '3'
+      button
         'Automations'
         '1'
       button
@@ -3780,6 +3848,7 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
               '1 h ago'
                 time
               button | label=Copy what you said
+          name=ask 3
             'junecaptain'
               'J'
               b | 'june'
@@ -3819,6 +3888,9 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
       button | 'Search'
       button | label=Add project
       button | label=New thread
+      button
+        'Inbox'
+        '3'
       button
         'Automations'
         '1'
@@ -3904,6 +3976,7 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
               '1 h ago'
                 time
               button | label=Copy what you said
+          name=ask 3
             'junecaptain'
               'J'
               b | 'june'
@@ -3955,6 +4028,9 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
       button | label=Add project
       button | label=New thread
       button
+        'Inbox'
+        '3'
+      button
         'Automations'
         '1'
       button
@@ -4039,6 +4115,7 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
               '1 h ago'
                 time
               button | label=Copy what you said
+          name=ask 3
             'junecaptain'
               'J'
               b | 'june'
@@ -4095,6 +4172,9 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
       button | label=Add project
       button | label=New thread
       button
+        'Inbox'
+        '3'
+      button
         'Automations'
         '1'
       button
@@ -4184,6 +4264,7 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
               '1 h ago'
                 time
               button | label=Copy what you said
+          name=ask 3
             'ottocaptain'
               'O'
               b | 'otto'
@@ -4239,6 +4320,9 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
       button | 'Search'
       button | label=Add project
       button | label=New thread
+      button
+        'Inbox'
+        '3'
       button
         'Automations'
         '1'
@@ -4329,6 +4413,7 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
               '1 h ago'
                 time
               button | label=Copy what you said
+          name=ask 3
             'ottocaptain'
               'O'
               b | 'otto'
@@ -4368,6 +4453,9 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
       button | 'Search'
       button | label=Add project
       button | label=New thread
+      button
+        'Inbox'
+        '3'
       button
         'Automations'
         '1'
@@ -4458,6 +4546,7 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
               '1 h ago'
                 time
               button | label=Copy what you said
+          name=ask 3
             'ottocaptain'
               'O'
               b | 'otto'
@@ -4509,6 +4598,9 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
       button | label=Add project
       button | label=New thread
       button
+        'Inbox'
+        '3'
+      button
         'Automations'
         '1'
       button
@@ -4598,6 +4690,7 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
               '1 h ago'
                 time
               button | label=Copy what you said
+          name=ask 3
             'ottocaptain'
               'O'
               b | 'otto'
@@ -4653,6 +4746,9 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
       button | 'Search'
       button | label=Add project
       button | label=New thread
+      button
+        'Inbox'
+        '3'
       button
         'Automations'
         '1'
@@ -4743,6 +4839,7 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
               '1 h ago'
                 time
               button | label=Copy what you said
+          name=ask 4
             'adacaptain'
               'A'
               b | 'ada'
@@ -4832,6 +4929,9 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
       button | label=Add project
       button | label=New thread
       button
+        'Inbox'
+        '3'
+      button
         'Automations'
         '1'
       button
@@ -4921,6 +5021,7 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
               '1 h ago'
                 time
               button | label=Copy what you said
+          name=ask 4
             'adacaptain'
               'A'
               b | 'ada'
@@ -5007,6 +5108,9 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
       button | label=Add project
       button | label=New thread
       button
+        'Inbox'
+        '3'
+      button
         'Automations'
         '1'
       button
@@ -5096,6 +5200,7 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
               '1 h ago'
                 time
               button | label=Copy what you said
+          name=ask 4
             'adacaptain'
               'A'
               b | 'ada'
@@ -5171,6 +5276,9 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
       button | label=Add project
       button | label=New thread
       button
+        'Inbox'
+        '3'
+      button
         'Automations'
         '1'
       button
@@ -5260,6 +5368,7 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
               '1 h ago'
                 time
               button | label=Copy what you said
+          name=ask 4
             'adacaptain'
               'A'
               b | 'ada'
@@ -5322,6 +5431,9 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
       button | label=Add project
       button | label=New thread
       button
+        'Inbox'
+        '3'
+      button
         'Automations'
         '1'
       button
@@ -5411,6 +5523,7 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
               '1 h ago'
                 time
               button | label=Copy what you said
+          name=ask 4
             'adacaptain'
               'A'
               b | 'ada'
@@ -5477,6 +5590,9 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
       button | label=Add project
       button | label=New thread
       button
+        'Inbox'
+        '3'
+      button
         'Automations'
         '1'
       button
@@ -5566,6 +5682,7 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
               '1 h ago'
                 time
               button | label=Copy what you said
+          name=ask 4
             'adacaptain'
               'A'
               b | 'ada'
@@ -5647,6 +5764,9 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
       button | label=Add project
       button | label=New thread
       button
+        'Inbox'
+        '3'
+      button
         'Automations'
         '1'
       button
@@ -5736,6 +5856,7 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
               '1 h ago'
                 time
               button | label=Copy what you said
+          name=ask 4
             'adacaptain'
               'A'
               b | 'ada'
@@ -5819,6 +5940,9 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
       button | label=Add project
       button | label=New thread
       button
+        'Inbox'
+        '3'
+      button
         'Automations'
         '1'
       button
@@ -5908,6 +6032,7 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
               '1 h ago'
                 time
               button | label=Copy what you said
+          name=ask 4
             'adacaptain'
               'A'
               b | 'ada'
@@ -5972,6 +6097,9 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
       button | label=Add project
       button | label=New thread
       button
+        'Inbox'
+        '3'
+      button
         'Automations'
         '1'
       button
@@ -6061,6 +6189,7 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
               '1 h ago'
                 time
               button | label=Copy what you said
+          name=ask 4
             'adacaptain'
               'A'
               b | 'ada'
@@ -6124,6 +6253,9 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
       button | label=Add project
       button | label=New thread
       button
+        'Inbox'
+        '3'
+      button
         'Automations'
         '1'
       button
@@ -6213,6 +6345,7 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
               '1 h ago'
                 time
               button | label=Copy what you said
+          name=ask 4
             'adacaptain'
               'A'
               b | 'ada'
@@ -6281,6 +6414,9 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
       button | label=Add project
       button | label=New thread
       button
+        'Inbox'
+        '3'
+      button
         'Automations'
         '1'
       button
@@ -6370,6 +6506,7 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
               '1 h ago'
                 time
               button | label=Copy what you said
+          name=ask 4
             'adacaptain'
               'A'
               b | 'ada'
@@ -6471,6 +6608,9 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
       button | label=Add project
       button | label=New thread
       button
+        'Inbox'
+        '3'
+      button
         'Automations'
         '1'
       button
@@ -6560,6 +6700,7 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
               '1 h ago'
                 time
               button | label=Copy what you said
+          name=ask 4
             'adacaptain'
               'A'
               b | 'ada'
@@ -6637,6 +6778,9 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
       button | label=Add project
       button | label=New thread
       button
+        'Inbox'
+        '3'
+      button
         'Automations'
         '1'
       button
@@ -6726,6 +6870,7 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
               '1 h ago'
                 time
               button | label=Copy what you said
+          name=ask 4
             'adacaptain'
               'A'
               b | 'ada'
@@ -6827,6 +6972,9 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
       button | label=Add project
       button | label=New thread
       button
+        'Inbox'
+        '3'
+      button
         'Automations'
         '1'
       button
@@ -6916,6 +7064,7 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
               '1 h ago'
                 time
               button | label=Copy what you said
+          name=ask 4
             'adacaptain'
               'A'
               b | 'ada'
@@ -6982,6 +7131,9 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
       button | label=Add project
       button | label=New thread
       button
+        'Inbox'
+        '3'
+      button
         'Automations'
         '1'
       button
@@ -7107,6 +7259,7 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
               '1 h ago'
                 time
               button | label=Copy what you said
+          name=ask 4
             'adacaptain'
               'A'
               b | 'ada'
@@ -7173,6 +7326,9 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
       button | label=Add project
       button | label=New thread
       button
+        'Inbox'
+        '3'
+      button
         'Automations'
         '1'
       button
@@ -7298,6 +7454,7 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
               '1 h ago'
                 time
               button | label=Copy what you said
+          name=ask 4
             'adacaptain'
               'A'
               b | 'ada'
@@ -7363,6 +7520,9 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
       button | 'Search'
       button | label=Add project
       button | label=New thread
+      button
+        'Inbox'
+        '3'
       button
         'Automations'
         '1'
@@ -7469,6 +7629,9 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
       button | 'Search'
       button | label=Add project
       button | label=New thread
+      button
+        'Inbox'
+        '3'
       button | +on
         'Automations'
         '1'
@@ -7603,6 +7766,9 @@ tracker: https://example.com/mcp Authorization: Bearer $TRACKER_KEY
       button | label=Add project
       button | label=New thread
       button
+        'Inbox'
+        '3'
+      button
         'Automations'
         '1'
       button
@@ -7725,6 +7891,9 @@ Words for your captain, or a script between ```sh and ```.
       button | label=Add project
       button | label=New thread
       button
+        'Inbox'
+        '3'
+      button
         'Automations'
         '1'
       button
@@ -7839,6 +8008,9 @@ Words for your captain, or a script between ```sh and ```.
       button | 'Search'
       button | label=Add project
       button | label=New thread
+      button
+        'Inbox'
+        '3'
       button
         'Automations'
         '1'
@@ -7962,6 +8134,9 @@ Words for your captain, or a script between ```sh and ```.
       button | label=Add project
       button | label=New thread
       button
+        'Inbox'
+        '3'
+      button
         'Automations'
         '1'
       button
@@ -8073,6 +8248,9 @@ Words for your captain, or a script between ```sh and ```.
       button | label=Add project
       button | label=New thread
       button
+        'Inbox'
+        '3'
+      button
         'Automations'
         '1'
       button
@@ -8198,6 +8376,7 @@ Words for your captain, or a script between ```sh and ```.
               '1 h ago'
                 time
               button | label=Copy what you said
+          name=ask 4
             'adacaptain'
               'A'
               b | 'ada'
@@ -8260,6 +8439,9 @@ Words for your captain, or a script between ```sh and ```.
       button | label=Add project
       button | label=New thread
       button
+        'Inbox'
+        '3'
+      button
         'Automations'
         '1'
       button
@@ -8385,6 +8567,7 @@ Words for your captain, or a script between ```sh and ```.
               '1 h ago'
                 time
               button | label=Copy what you said
+          name=ask 4
             'adacaptain'
               'A'
               b | 'ada'
@@ -8447,6 +8630,9 @@ Words for your captain, or a script between ```sh and ```.
       button | label=Add project
       button | label=New thread
       button
+        'Inbox'
+        '3'
+      button
         'Automations'
         '1'
       button
@@ -8572,6 +8758,7 @@ Words for your captain, or a script between ```sh and ```.
               '1 h ago'
                 time
               button | label=Copy what you said
+          name=ask 4
             'adacaptain'
               'A'
               b | 'ada'
@@ -8634,6 +8821,9 @@ Words for your captain, or a script between ```sh and ```.
       button | label=Add project
       button | label=New thread
       button
+        'Inbox'
+        '3'
+      button
         'Automations'
         '1'
       button
@@ -8759,6 +8949,7 @@ Words for your captain, or a script between ```sh and ```.
               '1 h ago'
                 time
               button | label=Copy what you said
+          name=ask 4
             'adacaptain'
               'A'
               b | 'ada'
@@ -8821,6 +9012,9 @@ Words for your captain, or a script between ```sh and ```.
       button | label=Add project
       button | label=New thread
       button
+        'Inbox'
+        '3'
+      button
         'Automations'
         '1'
       button
@@ -8946,6 +9140,7 @@ Words for your captain, or a script between ```sh and ```.
               '1 h ago'
                 time
               button | label=Copy what you said
+          name=ask 4
             'adacaptain'
               'A'
               b | 'ada'
@@ -9008,6 +9203,9 @@ Words for your captain, or a script between ```sh and ```.
       button | label=Add project
       button | label=New thread
       button
+        'Inbox'
+        '3'
+      button
         'Automations'
         '1'
       button
@@ -9133,6 +9331,7 @@ Words for your captain, or a script between ```sh and ```.
               '1 h ago'
                 time
               button | label=Copy what you said
+          name=ask 4
             'adacaptain'
               'A'
               b | 'ada'

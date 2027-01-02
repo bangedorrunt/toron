@@ -262,3 +262,11 @@ test "what somebody elsewhere wrote is no review of theirs" {
     does(mut w, .Send { by: 1, epoch: 2, asks: [1], patch: "p" })
     assert w.asks[2].kind is .Review { .. } && w.asks[2].to == .Some(YOU)
 }
+
+test "a name with its project, and with its machine or the way there, names one abroad" {
+    let far = Found { place: Place { place: "p1", name: "lantern", captains: ["ada"] }, id: 1, way: "rex:studio", machine: "studio" }
+    for (who, fits) in [("ada@lantern", true), ("ada@lantern@studio", true), ("ada@lantern@rex:studio", true), ("ada", false), ("bob@lantern", false), ("ada@attic", false), ("ada@lantern@attic", false)] {
+        assert "$who ${named([far.clone()], "here", who).len()}" == "$who ${if fits { 1u64 } else { 0u64 }}"
+    }
+    assert named([far.clone()], "p1", "ada@lantern").is_empty()
+}

@@ -1,0 +1,165 @@
+/// The laws of the two lists, over many made-up worlds.
+namespace core
+
+struct Dice { n: u64 }
+priv fn Dice.below(mut d: Dice, most: u64) -> u64 { d.n = d.n * 48_271 % 2_147_483_647; d.n / 97 % most }
+
+priv struct Made { w: World, times: Times, now: i64 }
+
+priv fn Made.adds(mut m: Made, mut d: Dice, parent: Option<u64>, to: Option<u64>, move kind: Kind) -> u64 {
+    let a = m.w.add(Ask { parent, to, kind, text: "x" })
+    m.now += d.below(3).to_i64()
+    m.times.see(m.w, m.now)
+    a
+}
+priv fn question() -> Kind { .Reply { choices: [] } }
+priv fn work_kind() -> Kind { .Work { check: "", review: false } }
+
+/// A captain and two of a crew, a few things of yours and what hangs below them.
+priv fn made(seed: u64) -> Made {
+    let d = Dice { n: seed * 2_654_435 + 1 }
+    let w = World.new()
+    w.seats.push(Seat { name: "ada", role: .Captain, model: "a", at: .Idle })
+    for name in ["kim", "lou"] { w.seats.push(Seat { name: name.clone(), role: .Crew, model: "a", at: .Busy }) }
+    let m = Made { w, times: Times {}, now: 1 }
+    for _ in 0..1 + d.below(4) {
+        // Some things are the captain's own question, which is an agent's and no thing of yours to wait for.
+        let top = m.adds(mut d, .None, .Some(1), question())
+        m.w.asks[top].held = d.below(4) == 0
+        for _ in 0..d.below(4) {
+            let to: Option<u64> = match d.below(3) { 0 => .None, 1 => .Some(2), _ => .Some(3) }
+            let work = m.adds(mut d, .Some(top), to, work_kind())
+            for _ in 0..d.below(3) { let _ = m.adds(mut d, .Some(work), .Some(YOU), question()) }
+            if d.below(4) == 0 && !m.w.has_open_child(work) { m.w.asks[work].end = .Paid("done"); m.w.asks[top].below -= 1 }
+        }
+        if d.below(3) == 0 { let _ = m.adds(mut d, .Some(top), .Some(YOU), question()) }
+        if d.below(6) == 0 { m.w.halt = "the disk is full" }
+    }
+    // Some of it changes hands later.
+    for a in 0..m.w.asks.len() {
+        if m.w.open(a) && m.w.asks[a].to is .Some(s) && s != YOU && d.below(4) == 0 { m.w.asks[a].to = .Some(if s == 3 { 2 } else { 3 }); m.now += 1; m.times.see(m.w, m.now) }
+    }
+    m
+}
+
+priv fn things(rows: Vec<Owing>) -> Vec<u64> { [o.thing ?? 9_999 for o in rows] }
+priv fn but(rows: Vec<Owing>, thing: Option<u64>) -> Vec<u64> { [o.thing ?? 9_999 for o in rows if o.thing != thing] }
+
+priv const WORLDS: u64 = 600
+
+test "everything that waits for you is in exactly one row, and nothing else is" {
+    let plans: u64 = 0
+    for seed in 0..WORLDS {
+        let m = made(seed)
+        let rows = m.w.owing(m.times)
+        let waiting = m.w.duties(YOU)
+        for a in 0..m.w.asks.len() { if m.w.planned(a) { waiting.push(a); plans += 1 } }
+        let listed: Vec<u64> = []
+        let blocks: u64 = 0
+        for o in rows {
+            if o.thing is .Some(top) { assert !o.asks.is_empty() || !o.steps.is_empty(); for a in o.asks { assert m.w.root(a) == top; listed.push(a) } } else { blocks += 1; assert o.asks.is_empty() && o.why == m.w.blocked() }
+        }
+        waiting.sort()
+        listed.sort()
+        assert listed == waiting && blocks == if m.w.blocked() != "" { 1 } else { 0 }
+        let seen = Set<u64>.new()
+        for t in things(rows) { assert seen.insert(t) }
+    }
+    assert plans > 20
+}
+
+test "what stands still comes first, and within each the longest waiting: a later question never stands above an earlier one" {
+    let (still, going) = (0u64, 0u64)
+    for seed in 0..WORLDS {
+        let m = made(seed)
+        let rows = m.w.owing(m.times)
+        for i in 0..rows.len() {
+            let o = rows[i]
+            if o.still { still += 1 } else { going += 1 }
+            if !o.asks.is_empty() { assert o.since == m.times.raised[o.asks[0]]; for a in o.asks { assert m.times.raised[a] >= o.since } }
+            if i + 1 < rows.len() { assert rows[i + 1].still == o.still && rows[i + 1].since >= o.since || o.still && !rows[i + 1].still }
+            if o.thing is .Some(top) {
+                let goes = [a for a in 0..m.w.asks.len() if m.w.open(a) && m.w.root(a) == top && m.w.asks[a].to != .Some(YOU) && m.w.ready(a) && !m.w.planned(a)]
+                assert o.still == goes.is_empty()
+            }
+        }
+    }
+    assert still > 100 && going > 100
+}
+
+test "more questions in a thing never raise its row unless nothing goes on in it any more, and never move the others" {
+    let tried: u64 = 0
+    for seed in 0..WORLDS {
+        let m = made(seed)
+        let before = m.w.owing(m.times)
+        for o in before {
+            if o.thing is .None || o.asks.is_empty() { continue }
+            let first = o.asks[0]
+            let Some(parent) = m.w.asks[first].parent else { continue }
+            let again = made(seed)
+            let d = Dice { n: seed + 7 }
+            for _ in 0..5 { let _ = again.adds(mut d, .Some(parent), .Some(YOU), question()) }
+            let after = again.w.owing(again.times)
+            assert but(after, o.thing) == but(before, o.thing)
+            let was = things(before)
+            let now = things(after)
+            let from = [i for i in 0..was.len() if was[i] == (o.thing ?? 0)][0]
+            let to = [i for i in 0..now.len() if now[i] == (o.thing ?? 0)][0]
+            let row = after[to].clone()
+            assert row.since == o.since && row.asks.len() == o.asks.len() + 5
+            // The asker of the first waits already: its five more stop nothing that went on.
+            assert row.still == o.still && to == from
+            tried += 1
+        }
+    }
+    assert tried > 100
+}
+
+test "answering one of five leaves the row by its next oldest, and answering all takes it away" {
+    let m = made(0)
+    m.w = World.new()
+    m.w.seats.push(Seat { name: "ada", role: .Captain, model: "a", at: .Idle })
+    m.times = Times {}
+    let d = Dice { n: 5 }
+    let top = m.adds(mut d, .None, .Some(1), question())
+    let other = m.adds(mut d, .None, .Some(1), question())
+    let mine: Vec<u64> = []
+    for _ in 0..5 { m.now += 10; mine.push(m.adds(mut d, .Some(top), .Some(YOU), question())) }
+    m.now += 10
+    let _ = m.adds(mut d, .Some(other), .Some(YOU), question())
+    for i in 0..5u64 {
+        let rows = m.w.owing(m.times)
+        assert rows.len() == 2 && rows[0].thing == .Some(top) && rows[0].asks.len() == 5 - i && rows[0].since == m.times.raised[mine[i]]
+        m.w.seats[1].at = .Busy
+        assert m.w.step(.Answer { by: YOU, epoch: 0, ask: mine[i], ok: true, text: "yes" }) is .None
+        m.times.see(m.w, m.now)
+    }
+    assert things(m.w.owing(m.times)) == [other]
+}
+
+test "what others owe you is every open ask of yours once, with whoever has it now and since when" {
+    let moved: u64 = 0
+    for seed in 0..WORLDS {
+        let m = made(seed)
+        // One of yours changes hands at a known moment.
+        let yours = [a for a in 0..m.w.asks.len() if m.w.open(a) && m.w.asker(a) == .Some(YOU) && m.w.asks[a].to != .Some(YOU)]
+        if !yours.is_empty() { m.w.asks[yours[0]].to = .Some(2); m.times.see(m.w, m.now + 100); moved += 1 }
+        let owed = m.w.owed(m.times)
+        let listed = [o.ask for o in owed]
+        listed.sort()
+        assert listed == yours
+        for i in 0..owed.len() {
+            assert owed[i].to == m.w.asks[owed[i].ask].to
+            if i + 1 < owed.len() { assert owed[i].since <= owed[i + 1].since }
+            if !yours.is_empty() && owed[i].ask == yours[0] { assert owed[i].since == m.now + 100 }
+        }
+    }
+    assert moved > 100
+}
+
+test "when it came to whoever has it is kept over a snapshot" {
+    let m = made(3)
+    let again = Times.new(m.w, m.times.raised, m.times.ended, m.times.since)
+    again.see(m.w, m.now + 50)
+    assert again.since == m.times.since && m.w.owed(again) == m.w.owed(m.times)
+}

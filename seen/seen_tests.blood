@@ -1072,17 +1072,18 @@ test "four waiting words move with their picture, fold and unfold, and take back
         let b = Browser.filled(if phone { PHONE.0 } else { DESK.0 }, if phone { PHONE.1 } else { DESK.1 }, phone)?
         defer b.close()
         // Open the long thread from the list, then put four words behind it, one with a picture.
+        // The filled world has said all it had to: no note still waits for the answer that would move the thread.
+        assert b.js("return JSON.parse(await (await fetch('p/1/world')).text()).asks.filter(a => a.end === 'Open' && a.text.startsWith('Note ')).length")? == "0"
         b.opens("Notes from the offline work")?
         let added = b.js("const world = async () => JSON.parse(await (await fetch('p/1/world')).text()); let prev = 7; const ids = []; for (const t of ['First wait', 'Second wait ![shot](data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20width=%2764%27%20height=%2764%27%3E%3Crect%20width=%2764%27%20height=%2764%27%20fill=%27%2338b6ff%27/%3E%3C/svg%3E)', 'Third wait', 'Fourth wait']) { const r = await fetch('p/1/tell', { method: 'POST', body: JSON.stringify({ Ask: { by: 0, epoch: 0, parent: null, to: 1, kind: { Reply: { choices: [] } }, text: t, after: [prev], plan: false } }) }); if (r.status !== 200) return 'REFUSED ' + r.status; prev = (await world()).asks.length - 1; ids.push(prev) } return ids.join(',')")?
         assert !added.contains("REFUSED") && added.split(",").len() == 4
         // Wait until the button and the first two queued rows are drawn, so the press does not land
         // before the rest of the four words arrive and move the button down.
         b.waits("[...document.querySelectorAll('button')].some(e => e.innerText.includes('Show all 4 queued')) && document.querySelectorAll('.bubble.waits').length === 2")?
-        // Waiting words stand at the foot of the thread and scroll with it. Wait for the played
-        // answer to land and the thread to stand still before pressing by hand.
+        // Waiting words stand at the foot of the thread and scroll with it: it stands still before a press.
         b.waits("document.querySelector('.chat')?.innerText.includes('I have told whom it concerns')")?
         let _ = b.calm("document.querySelector('.chat')")?
-        b.insists("[...document.querySelectorAll('button')].find(e => e.innerText.includes('Show all 4 queued'))", "document.querySelectorAll('.bubble.waits').length === 4")?
+        b.press("[...document.querySelectorAll('button')].find(e => e.innerText.includes('Show all 4 queued'))")?
         b.waits("document.querySelectorAll('.bubble.waits').length === 4")?
         b.picture("queue")?
         // Tab to "Move up" on the last of four, press Enter three times: focus stays with the words.
@@ -1099,7 +1100,7 @@ test "four waiting words move with their picture, fold and unfold, and take back
         assert b.js("return document.querySelector('[aria-posinset=\"1\"]')?.innerText.includes('Fourth wait')")? == "true"
         assert b.js("return document.querySelector('[aria-posinset=\"3\"]')?.innerText.includes('Second wait')")? == "true"
         // Taking back the first row takes the words that stand there now.
-        b.insists("[...document.querySelectorAll('[aria-posinset=\"1\"] button')].find(e => e.innerText.trim() === 'Take it back')", "!document.querySelector('[aria-posinset=\"1\"]')?.innerText.includes('Fourth wait')")?
+        b.press("[...document.querySelectorAll('[aria-posinset=\"1\"] button')].find(e => e.innerText.trim() === 'Take it back')")?
         b.waits("!document.querySelector('[aria-posinset=\"1\"]')?.innerText.includes('Fourth wait')")?
         b.looks(if phone { "queue-phone" } else { "queue-desk" }, mut wrong)?
     }
@@ -1438,3 +1439,20 @@ test "a link to a thread in an answer shows its name and how it stands, and open
 test "words that wrap over two lines are pressed in the middle of their first line" {
     assert first_line([(10, 20, 30, 12), (10, 32, 30, 12)]) == (25, 26)
 }
+
+test "five questions of one agent don't climb in the Inbox, and a press on the row leads to the oldest of them" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    b.press("document.querySelector('.owes button')")?
+    let rows = "[...document.querySelectorAll('[aria-label=\"Waits for you\"] .card')]"
+    b.waits("$rows.length > 1")?
+    let titles = "return $rows.map(e => e.querySelector('.t').innerText).join('|')"
+    let before = b.js(titles)?
+    // Five more of ada's, under the first thing of lantern.
+    assert b.js("const w = JSON.parse(await (await fetch('p/1/world')).text()); for (let i = 0; i < 5; i++) { const r = await fetch('p/1/tell', { method: 'POST', body: JSON.stringify({ Ask: { by: 1, epoch: w.seats[1].epoch, parent: 0, to: 0, kind: { Reply: { choices: [] } }, text: 'And ' + i + '?', after: [], plan: false } }) }); if (r.status !== 200) return 'REFUSED ' + r.status } return 'told'")? == "told"
+    let row = "$rows.find(e => e.querySelector('.t').innerText.startsWith('Queue edits made'))"
+    b.waits("/[6-9] questions/.test($row.innerText)")?
+    assert b.js(titles)? == before
+    b.press(row)?
+    b.waits("(r => r && r.top >= 0 && r.top < innerHeight)(document.querySelector('.chat [data-name=\"ask 4\"]')?.getBoundingClientRect())")?
+} }

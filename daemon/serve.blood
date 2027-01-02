@@ -270,7 +270,8 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
                     if words != "" && !words_still(h.world, xs.clone(), words) { fail Refused { why: "The order changed just now. Look again." } }
                     let all: Vec<core.In> = []
                     for x in xs { for y in h.comes_to(now, x)? { all.push(y.clone()) } }
-                    h.tell_once(now, all, once)?
+                    // Whoever holds this key says who it speaks for: the app over the projects, and the terminal.
+                    h.tell_once(now, all, once, unpercent(req.header("toron-who") ?? ""))?
                 } }) } catch {
                     Refused { why } => return .Reply(http.Response.text(409, why))
                     HouseError.No(why) => return .Reply(http.Response.text(409, sorry(why)))

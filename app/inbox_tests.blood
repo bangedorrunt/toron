@@ -1,0 +1,147 @@
+/// The Inbox: what you owe and what others owe you.
+namespace app
+
+/// ada has three things of yours: "First" has one question from 5000 and nothing else goes on in it; "Second" has
+/// an older one from 4000 and a piece of work that still waits for its crew; "Third" is simply hers.
+priv fn asked() -> Model fails { std.json.Bad } {
+    let m = started()?
+    for (at, text) in [(1100i64, "First"), (1200, "Second"), (1300, "Third")] { m.log("1", at, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: text.clone(), after: [] }) }
+    let ada = m.wakes(1)
+    m.log("1", 4000, .Ask { by: 1, epoch: ada, parent: .Some(1), to: .Some(core.YOU), kind: .Reply { choices: [] }, text: "Older?", after: [] })
+    m.log("1", 4500, .Ask { by: 1, epoch: ada, parent: .Some(1), to: .None, kind: .Work { check: "", review: false }, text: "Build it", after: [] })
+    m.log("1", 5000, .Ask { by: 1, epoch: ada, parent: .Some(0), to: .Some(core.YOU), kind: .Reply { choices: [] }, text: "One?", after: [] })
+    m.now = 600_000
+    m
+}
+
+priv fn titles(rows: Vec<Due>) -> Vec<str> { [x.sample.title.clone() for x in rows] }
+
+test "five questions of one agent don't climb, and a press on the row leads to the oldest of them" {
+    let m = asked()?
+    assert titles(m.waits_for_you()) == ["First", "Second"]
+    let ada = m.rooms[0].world.seats[1].epoch
+    for i in 0..4i64 { m.log("1", 6000 + i, .Ask { by: 1, epoch: ada, parent: .Some(0), to: .Some(core.YOU), kind: .Reply { choices: [] }, text: "More?", after: [] }) }
+    for i in 0..4i64 { m.log("1", 7000 + i, .Ask { by: 1, epoch: ada, parent: .Some(1), to: .Some(core.YOU), kind: .Reply { choices: [] }, text: "And?", after: [] }) }
+    let rows = m.waits_for_you()
+    assert titles(rows) == ["First", "Second"] && rows[0].count == 5 && rows[0].sample.captain == "ada" && rows[0].sample.project == "lantern" && rows[0].sample.age == "9 min"
+    m.on(.Go(.Inbox))
+    assert m.says("Waits for you") && m.says("5 questions") && m.says("You wait for") && m.says("Third") && m.says("Inbox")
+    m.on(.Due { place: rows[0].place.clone(), see: rows[0].see.clone() })
+    assert m.at == .Thread { room: "1", ask: 0 } && m.hand == "see ask 5"
+    // The keys go on through the Inbox from there, and not down the list of threads.
+    m.on(.Step(1))
+    assert m.at == .Thread { room: "1", ask: 1 } && m.hand == "see ask 3"
+    m.on(.Step(1))
+    assert m.at == .Thread { room: "1", ask: 2 } && m.hand == "see ask 2"
+    m.on(.Step(-1))
+    assert m.at == .Thread { room: "1", ask: 1 }
+}
+
+test "the count on the title and the badge is the rows of what waits for you, no more and no less" {
+    let m = asked()?
+    m.on(.Go(.Inbox))
+    assert m.waiting() == 2 && m.waits_for_you().len() == 2 && !m.says("1 question")
+    // A project in which nothing goes on is a row of its own, and stands first.
+    m.rooms[0].world.halt = "main cannot move"
+    assert m.waiting() == 3 && m.waits_for_you().len() == 3 && titles(m.waits_for_you())[0] == "Nothing goes on: main cannot move"
+    m.rooms[0].world.halt = ""
+    // What you put off is out until it is back.
+    let s = state(["lantern"])
+    s.marks = [core.Mark { key: "1/0/later", value: "${m.now + 86_400_000} ${std.text.join(m.rooms[0].calls([0]), " ")}" }]
+    assert m.feed("0 ${std.json.encode(s)}")
+    assert m.waiting() == 1 && m.waits_for_you().len() == 1 && titles(m.waits_for_you()) == ["Second"]
+    m.now += 90_000_000
+    assert m.waiting() == 2 && m.waits_for_you().len() == 2
+}
+
+test "each list says in one sentence that it is empty" {
+    let m = started()?
+    m.on(.Go(.Inbox))
+    assert m.says("Nothing waits for you.") && m.says("You wait for nobody.") && m.waiting() == 0
+}
+
+test "what an older toron wrote down keeps since when you wait for it, and takes what comes after" {
+    let m = started()?
+    let w = core.World.new()
+    let times = core.Times {}
+    let _ = w.step(.Join { name: "ada", role: .Captain, model: "claude" })
+    let _ = w.step(.Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "Old", after: [] })
+    times.see(w, 1_000)
+    let was = std.json.encode(core.Snapshot { by: "old", at: 2_000, world: w, raised: times.raised.clone(), ended: times.ended.clone() }).replace(",\"since\":[]", "")
+    assert !was.contains("since") && m.feed("1 $was")
+    m.now = 600_000
+    assert m.you_wait_for()[0].sample.age == "9 min"
+    m.log("1", 300_000, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .None, kind: .Work { check: "", review: false }, text: "New", after: [] })
+    m.log("1", 540_000, .Join { name: "bob", role: .Crew, model: "claude" })
+    let _ = m.wakes(2)
+    assert titles(m.you_wait_for()) == ["Old", "New"] && m.rooms[0].times.since[0] == 1_000
+}
+
+priv struct Dice { n: u64 }
+priv fn Dice.below(mut d: Dice, most: u64) -> u64 { d.n = d.n * 48_271 % 2_147_483_647; d.n / 97 % most }
+
+/// What the first element of this class says, empty when there is none.
+priv fn Model.says_at(m: Model, class: str) -> str { if stands_there(view(m), { e => e.attr("class") == .Some(class.clone()) }) is .Some(e) { read_all(.El(e)).trim().clone() } else { "" } }
+
+/// Three projects in which some things of yours wait, some are put off and some nothing can go on.
+priv fn crowd(seed: u64) -> Model fails { std.json.Bad } {
+    let d = Dice { n: seed * 2_654_435 + 1 }
+    let m = Model {}
+    let s = state(["lantern", "kite", "moss"])
+    assert m.feed("0 ${std.json.encode(s)}")
+    let off: Vec<(str, u64)> = []
+    for id in ["1", "2", "3"] {
+        assert m.feed("$id @0")
+        assert m.feed("$id ${std.json.encode(core.Snapshot { by: "toron", at: 1000, world: core.World.new() })}")
+        m.log(id.clone(), 1000, .Lead { seat: .None, post: core.Post { name: "ada", model: "claude:opus" } })
+        let things = d.below(4)
+        for a in 0..things { m.log(id.clone(), 2000, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "Thing $a", after: [] }) }
+        if things == 0 { continue }
+        m.log(id.clone(), 2500, .Called(1))
+        m.log(id.clone(), 2500, .TurnStart { seat: 1, epoch: m.room_of(id).world.seats[1].epoch })
+        for a in 0..things {
+            if d.below(3) == 0 { continue }
+            m.log(id.clone(), 3000, .Ask { by: 1, epoch: m.room_of(id).world.seats[1].epoch, parent: .Some(a), to: .Some(core.YOU), kind: .Reply { choices: [] }, text: "Which?", after: [] })
+            if d.below(3) == 0 { off.push((id.clone(), a)) }
+        }
+    }
+    for i in 0..m.rooms.len() { if d.below(3) == 0 { m.rooms[i].world.halt = "main cannot move" } }
+    for (id, a) in off { s.marks.push(core.Mark { key: "$id/$a/later", value: "${m.now + 86_400_000} ${std.text.join(m.room_of(id).calls([a]), " ")}" }) }
+    assert m.feed("0 ${std.json.encode(s)}")
+    m.now = 600_000
+    m
+}
+
+test "the title, the badge, the buttons and the Inbox's rows are one number" {
+    let (put_off, blocked) = (0u64, 0u64)
+    for seed in 0..80u64 {
+        let m = crowd(seed)?
+        let n = m.waits_for_you().len()
+        for r in m.rooms { if r.world.blocked() != "" { blocked += 1 } }
+        for r in m.rooms { for o in r.world.owing(r.times) { if o.thing is .Some(top) && m.is_later(r, [top]) { put_off += 1 } } }
+        let said = if n == 0 { "" } else { "$n" }
+        assert m.waiting() == n
+        assert m.says_at("badge") == said
+        m.on(.Put { spot: .Here, key: "order", value: "new" })
+        assert m.says_at("need") == said
+        m.on(.Put { spot: .Here, key: "bare", value: "yes" })
+        m.on(.Go(.Inbox))
+        assert m.says_at("need") == said
+        // What is filtered out is counted as elsewhere.
+        m.on(.Put { spot: .Here, key: "bare", value: "no" })
+        m.on(.Put { spot: .Here, key: "only", value: "room 1" })
+        let elsewhere = n - [o.clone() for o in m.rooms[0].world.owing(m.rooms[0].times) if !(o.thing is .Some(top) && m.is_later(m.rooms[0], [top]))].len()
+        assert m.says_at("need") == if n > 0 && elsewhere == n { "$n elsewhere" } else { said }
+    }
+    assert put_off > 10 && blocked > 10
+}
+
+test "the button leads to a thread that needs you, and to the Inbox when only a project stands" {
+    let m = asked()?
+    m.on(.Urgent)
+    assert m.at is .Thread { .. }
+    let m = started()?
+    m.rooms[0].world.halt = "main cannot move"
+    m.on(.Urgent)
+    assert m.at is .Inbox
+}

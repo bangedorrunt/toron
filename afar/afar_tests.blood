@@ -329,13 +329,16 @@ test "what an agent writes shows while it writes it, a paragraph at a time, and 
     assert std.text.join(s.b.complaints()?, "\n") == ""
 } }
 
+/// The moment so many hours from now, as a harness writes it.
+priv fn soon(hours: i64) -> str needs { std.sys.Host } { std.time.format_rfc3339(std.time.Timestamp { ns: (trials.now() + hours * 3_600_000) * 1_000_000 }) }
+
 test "the app's own page shows what is left of a harness in the panel and above the box" { provide { std.sys.Host } {
     let h = trials.House.new()?
     defer h.end()
     let _ = trials.runs(".", [], ["cp", "-r", "web", "${h.top}/bin/web"])
     let _ = trials.runs("/", [], ["mkdir", "-p", "${h.top}/home/.toron"])
     trials.write("${h.top}/home/.toron/door", "${trials.free_port()?} -")?
-    let answer = "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"toron-limits\",\"response\":{\"rate_limits_available\":true,\"rate_limits\":{\"five_hour\":{\"utilization\":54,\"resets_at\":\"2027-01-01T00:00:00Z\"},\"seven_day\":{\"utilization\":91,\"resets_at\":\"2027-01-08T00:00:00Z\"}}}}}"
+    let answer = "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"toron-limits\",\"response\":{\"rate_limits_available\":true,\"rate_limits\":{\"five_hour\":{\"utilization\":54,\"resets_at\":\"${soon(3)}\"},\"seven_day\":{\"utilization\":91,\"resets_at\":\"${soon(6 * 24)}\"}}}}}"
     let _ = trials.program("${h.top}/bin/claude", "#!/bin/sh\nread -r l\nprintf '%s\\n' '$answer'\n")?
     let app = h.app()?
     let _ = h.now_at().join("ada", .Captain, "claude:opus")?

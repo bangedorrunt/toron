@@ -1,0 +1,30 @@
+/// What the daemon remembers of the agents' programs.
+namespace toron
+
+test "a program is the one of its seat and its turn, and what was held against a seat goes with the next" {
+    let d = Hands {}
+    d.lives.push(Life { request: 1, seat: 1, epoch: 2 })
+    assert d.alive(1, 2) && !d.alive(1, 3) && !d.alive(2, 2)
+    d.unseen(1, 100)
+    d.unseen(2, 100)
+    assert d.rests == [(1, 100 + UNSEEN_MS), (2, 100 + UNSEEN_MS)]
+    d.lulls = [(1, 5), (2, 6)]
+    d.begun(1, 3)
+    assert d.rests == [(2, 100 + UNSEEN_MS)] && d.lulls == [(2, 6)] && d.green == [(1, 3, .None)]
+    d.bereft(2, 1000)
+    assert d.rests == [(2, 1000 + BRING_MS)]
+    d.found(2)
+    assert d.rests.is_empty()
+    d.since = [(1, 5), (2, 6)]
+    d.forget(1)
+    assert d.since == [(2, 6)]
+}
+
+test "a sleep of the machine, or a clock set back, counts against nobody" {
+    for (looked, now, moved) in [(0i64, 900_000i64, false), (1000, 1000, false), (1000, 5999, false), (1000, 6000, true), (1000, 999, true)] {
+        let d = Hands { looked_at: looked }
+        d.since = [(1, 10)]
+        d.slept(now)
+        assert "$looked $now ${d.since[0].1 != 10}" == "$looked $now $moved"
+    }
+}

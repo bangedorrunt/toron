@@ -231,7 +231,9 @@ fn row_chip(m: Model, tok: RowToken, at: u64, count: u64, lane: str) -> Node {
             .with("aria-label", "Show $name as").when("click", .RowForm { key: key.clone() }))
     }
     // On a phone or a tablet, where dragging in a scrolled page is hard, this menu moves the part.
-    let acts: Vec<Node> = [words("option", "", "Move…").with("value", ""), words("option", "", "Earlier").with("value", "earlier"), words("option", "", "Later").with("value", "later")]
+    let acts: Vec<Node> = [words("option", "", "Move…").with("value", "")]
+    if at > 0 { acts.push(words("option", "", "Earlier").with("value", "earlier")) }
+    if at + 1 < count { acts.push(words("option", "", "Later").with("value", "later")) }
     for (other, label) in LANES { if other != lane && !(other == "hidden" && tok.id == "title") { acts.push(words("option", "", "To $label").with("value", other.clone())) } }
     for form in row_forms(tok.id.clone()) { acts.push(words("option", "", "Show as ${row_form_name(form.clone())}").with("value", "form:$form")) }
     kids.push(.El(El { tag: "select", attrs: [("class", "chip-move"), ("aria-label", "Move $name")], on: [("input", .RowAct { key: key.clone(), what: "" })], kids: acts }))

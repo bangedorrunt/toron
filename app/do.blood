@@ -246,6 +246,8 @@ pub enum Msg {
     FoldProject { room: str }
     /// To the next thread that needs you.
     Urgent
+    /// From a row of the Inbox, to what it is about.
+    Due { place: Place, see: str }
     /// Back or forth through what you looked at, and through the threads among it, which open once you let go.
     Walk { by: i64 }
     Recent { by: i64 }
@@ -467,14 +469,25 @@ pub fn Msg.saying(move msg: Msg, value: str) -> Msg {
     }
 }
 
+/// Whether the words of a field that takes a number can be read. Where not, they stay in it for you to mend.
+fn Model.reads(mut m: Model, field: str, words: str, good: bool) -> bool {
+    m.unread.retain({ x => x.0 != field })
+    if !good { m.unread.push((field.clone(), words.clone())) }
+    good
+}
+
+/// What you typed in `field` that could not be read.
+fn Model.misread(m: Model, field: str) -> Option<str> { m.unread.find({ x => x.0 == field }).map({ move x => x.1.clone() }) }
+
 fn Model.go(mut m: Model, move place: Place) {
     let same = m.at == place
-    if !same { m.leaves(m.at.clone()) }
+    if !same { m.leaves(m.at.clone()); m.unread = [] }
     m.coming = .None
     // A thread you follow by link or back-history is in view, whatever the saved scope was.
     if place.clone() is .Thread { room, .. } && !m.in_view(m.room_of(room)) {
         m.on(.Put { spot: .Here, key: "only", value: "" })
     }
+    m.leading = m.at is .Inbox
     m.at = place
     if m.at is .Thread { .. } { m.recent.retain({ p => p != m.at }); let _ = try m.recent.insert(0, m.at.clone()); if m.recent.len() > 9 { let _ = try m.recent.pop() } }
     m.rest = .None
@@ -533,7 +546,7 @@ fn Model.go(mut m: Model, move place: Place) {
             if m.now - r.took_at > 60_000 { m.takes_in(room) }
             if r.thread(ask) is .Some(t) { for s in r.seats_of(t) { m.lists_of(r.hub, post_of(r.world.seats[s])) } }
         }
-        .Agents(_) | .Routines(_) | .Settled(_) => {}
+        .Agents(_) | .Routines(_) | .Settled(_) | .Inbox => {}
         .Routine { room, id } => m.plot_of(room, id)
         .Recipe { room, id } => { m.keys_of(room); m.dish_of(room, id) }
     }
@@ -702,7 +715,12 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         }
         .Health(clear) => m.looks_after(clear, clear is .None)
         .Column(slot) => m.column = slot
-        .Price { model, part, value } => { let all = m.prices_with(model, part, value); for h in m.hubs.clone() { m.put(h.label, 0, "prices", if all == "" { .None } else { .Some(all.clone()) }, .Repriced) } }
+        .Price { model, part, value } => {
+            let all = m.prices_with(model, part, value)
+            // The fifth is the name of a model, the others are money.
+            let money = m.priced_as(value)
+            if m.reads("price $model $part", value, part == 4 || money == "" || core.dollars(money) is .Some(_)) { for h in m.hubs.clone() { m.put(h.label, 0, "prices", if all == "" { .None } else { .Some(all.clone()) }, .Repriced) } }
+        }
         .Well { night, key, color } => {
             let of = if night { "own_night" } else { "own_day" }
             let p = Paint.of(m.pref(of))
@@ -920,7 +938,9 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             if !m.pref("folded").split(" ").contains(room) { all.push(room) }
             m.on(.Put { spot: .Here, key: "folded", value: std.text.join(all, " ") })
         }
-        .Urgent => if m.next_need() is .Some(p) { m.go(p) }
+        // Where only a project stands there is no thread to lead to, and the Inbox says why.
+        .Urgent => if m.next_need() is .Some(p) { m.go(p) } else if m.waiting() > 0 { m.go(.Inbox) }
+        .Due { place, see } => { m.go(place); if see != "" { m.on(.See(see)) } }
         .Walk(by) => m.walks(by)
         .Recent(by) => m.recent_step(by)
         .Lifted => { m.numbers = [] }
@@ -976,9 +996,8 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             m.sift = ""
             m.rail = ""
             for h in m.offered(hub) {
-                m.list(hub, h.clone())
                 // Ask for a fresh catalog, but keep what we had until the new answer comes.
-                m.wish(hub.clone(), .Models(h.clone()))
+                if !m.list(hub, h.clone()) { m.wish(hub.clone(), .Models(h.clone())) }
             }
         }
         .Took { slot, on } => {
@@ -1153,13 +1172,19 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         }
         .Unread { room, ask } => { m.menu = .None; m.row = .None; let r = m.room_of(room).to_owned(); let here = m.at == .Thread { room: room.clone(), ask }; if here { m.go(.Home { room: "", seat: 0 }) }; m.remember(r.hub, "${r.id}/$ask", "") }
         .Step(by) => {
-            // As the list has them.
-            let all = m.row_places()
+            // As the list has them, or the Inbox where you came from there.
+            let leading = m.leading || m.at is .Inbox
+            let rows = if leading { m.inbox_rows() } else { [] }
+            let all = if leading { [x.place.clone() for x in rows] } else { m.row_places() }
             let at: Option<u64> = .None
             for i in 0..all.len() { if all[i] == m.at { at = .Some(i) } }
             if all.is_empty() { return }
             let to = if at is .Some(i) { i.to_i64() + by } else { 0 }
-            if to >= 0 && to < all.len().to_i64() { m.go(all[to.to_u64()].clone()) }
+            if to < 0 || to >= all.len().to_i64() { return }
+            let to = to.to_u64()
+            m.go(all[to].clone())
+            m.leading = leading
+            if leading && rows[to].see != "" { m.on(.See(rows[to].see.clone())) }
         }
         .Boot { hub, on } => m.wish(hub, .Boot { on })
         .Act { room, name } => {
@@ -1265,6 +1290,7 @@ fn Model.about(m: Model) -> (str, u64) {
         .Thread { room, ask } => { let r = m.room_of(room); (room.clone(), if r.thread(ask) is .Some(t) { r.heir(t) ?? 0 } else { 0 }) }
         .Home { room, seat } => m.chosen(room, seat)
         .Captain { room, seat } => (room.clone(), seat)
+        .Inbox => ("", 0)
         .Fresh(room) | .Agents(room) | .Routines(room) | .Settled(room) | .File { room, .. } | .Landed { room, .. } | .Routine { room, .. } | .Recipe { room, .. } => (room.clone(), 0)
         .Settings { room, .. } => (room.clone(), 0)
     }

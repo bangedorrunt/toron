@@ -551,8 +551,12 @@ priv const H_LIMITS: u32 = 116
 priv const H_LIMITS_LOOK: u32 = 117
 /// Somebody at this machine; the others count from 1.
 priv const HOST: u64 = 0
+const APP_HERE: str = "the app on this machine"
 
 priv fn same(a: str, b: str) -> bool { std.crypto.ct_eq(std.bytes.of_str(a), std.bytes.of_str(b)) }
+
+/// The name as a toron that is reached from here hears it: the device and the way. Nothing where there is no name.
+fn by_way(who: str, here: str) -> str { if who == "" { "" } else { "${if who == APP_HERE { "the app" } else { who }}, by way of $here" } }
 
 priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.Exchange needs { std.sys.Host } {
     let limits: std.sync.Mutex<core.LimitBook> = std.sync.Mutex.new(core.LimitBook {})
@@ -629,6 +633,9 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
             for g in guests { if same(g.seal, seal) && !g.lapsed(now_ms()) { by = g.id; if now_ms() - g.used > SEEN_MS { hub.with_mutex({ mut h => h.met(by, now_ms()) }) } } }
             if by == HOST { return .Reply(http.Response.text(401, "who are you?")) }
         }
+        // Who speaks is known from the key that was shown, never from what a page or a guest says about itself. Only
+        // the key itself, shown as no page can, speaks for another: the terminal, or a toron that reaches here.
+        let who = if by != HOST { std.text.join([g.name.clone() for g in guests if g.id == by], "") } else if req.bearer() is .None { APP_HERE.clone() } else { unpercent(req.header("toron-who") ?? "") }
         // Who may come in is said at the machine itself.
         let doors = req.route_id() == H_PAIR || req.route_id() == H_DOWN || req.route_id() == H_SAID || req.route_id() == H_GONE && (try std.json.decode_bytes<core.Part>(req.body_bytes())) is .Ok(.Guest(_) | .Guests) || req.route_id() == H_WISH && (try std.json.decode_bytes<core.Wish>(req.body_bytes())) is .Ok(.Way { open: .Some(_) })
         if by != HOST && doors { return .Reply(http.Response.text(403, "That is done in toron on the machine itself.")) }
@@ -777,7 +784,7 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
                 if req.route_id() == H_MACHINE + 100 && (req.param(1) ?? "").ends_with("/tell") && query_value(query, "once") is .Some(once) && folder_name(once) == .Some(once.clone()) {
                     let body = std.text.from_utf8_lossy(req.body_bytes())
                     let path = "/${req.param(1) ?? ""}?$query"
-                    let (home, me, name) = hub.with_mutex({ mut h => (h.home.clone(), h.me.clone(), keep_word(h.home, whose, path, once, body) ?? "") })
+                    let (home, me, name) = hub.with_mutex({ mut h => (h.home.clone(), h.me.clone(), keep_word(h.home, whose, path, once, body, by_way(who, h.name)) ?? "") })
                     let w = word_kept(home, name) ?? return .Reply(http.Response.status(503))
                     // With nothing before it for that project it goes at once, and you hear what comes of it.
                     if !words_kept(home).any({ f => f < name && word_kept(home, f) is .Some(x) && x.place == w.place }) {
@@ -796,6 +803,10 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
                 }
                 let to = http.ClientRequest.new(req.method(), "http://127.0.0.1:${c.port}/${req.param(1) ?? ""}${if query == "" { "" } else { "?$query" }}")
                 to.headers.set("Authorization", "Bearer ${c.key}") catch { _ => return .Reply(http.Response.status(500)) }
+                let who = if req.route_id() % 100 == H_MACHINE { by_way(who, hub.with_mutex({ mut h => h.name.clone() })) } else { who }
+                let named = ""
+                std.url.encode_component(mut named, who)
+                if who != "" { to.headers.set("toron-who", named) catch { _ => return .Reply(http.Response.status(500)) } }
                 if !req.body_bytes().is_empty() { to.body = .Bytes(req.body_bytes().to_vec()) }
                 // What an agent says goes on for as long as somebody looks.
                 to.timeout = http.ClientTimeout { connect_ms: 5000, headers_ms: 60_000, total_ms: 0, idle_ms: 0 }

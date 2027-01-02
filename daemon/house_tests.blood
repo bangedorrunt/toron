@@ -362,3 +362,53 @@ test "a word counts only once its line is on the disk, and deciding touches noth
         assert h2.heard_once("once") && h2.world.asks.len() == before
     }
 }
+
+test "a log of a toron that did not keep since when each was somebody's goes on" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        let w = core.World.new()
+        let times = core.Times {}
+        assert w.step(.Join { name: "bob", role: .Crew, model: "x:" }) is .None
+        let work = core.In.Ask { by: core.YOU, epoch: 0, parent: .None, to: .None, kind: .Work { check: "", review: false }, text: "do it", after: [] }
+        assert w.step(work) is .None
+        times.see(w, 10)
+        let was = std.json.encode(core.Snapshot { by: "old", at: 20, world: w.clone(), raised: times.raised.clone(), ended: times.ended.clone() }).replace(",\"since\":[]", "")
+        assert !was.contains("since")
+        house_dir("/since")?
+        let (l, _) = log.Log.open("/since/log") { _, _ => {} }?
+        let _ = try l.commit(std.bytes.of_str(was))
+        l.close()
+        let h = House.open("/since", "/repo", "new", 30)?
+        defer House.close(move h)
+        h.tell(40, work)?
+        let _ = h.look(50)?
+        assert h.world.asks[0].to == .Some(1) && h.times.since == [50i64, 50]
+    }
+}
+
+/// What you say on `who` as `once`, and the names the house then knows what you asked by.
+priv fn says_on(dir: str, said: Vec<(str, str, str)>) -> Vec<str> needs { std.sys.Fs, std.sys.Random } fails { HouseError } {
+    let h = House.open(dir, "/repo", "x", 1)?
+    defer House.close(move h)
+    for (text, once, who) in said { h.tell_once(2, [.Ask { by: core.YOU, epoch: 0, parent: .None, to: .None, kind: .Work { check: "", review: false }, text: text.clone(), after: [] }], once.clone(), who.clone())? }
+    h.times.asked.clone()
+}
+
+test "the log holds which device said each word, and over a restart, and the first of two that said the same" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        assert says_on("/who", [("a", "1", "iPhone"), ("b", "2", "the terminal"), ("a", "1", "Pixel")])? == ["iPhone", "the terminal"]
+        assert says_on("/who", [("a", "1", "Pixel")])? == ["iPhone", "the terminal"]
+        // Who it is comes from whoever takes the words, whatever is in them.
+        let text = "c\"}}},\"who\":\"Eve"
+        assert says_on("/who", [(text.clone(), "3", "")])? == ["iPhone", "the terminal", ""]
+        let h = House.open("/who", "/repo", "x", 3)?
+        defer House.close(move h)
+        assert h.world.asks[2].text == text
+    }
+}
+
+test "a device's name is kept with no line ends, nothing that turns the line round, and not much of it" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        let long = std.text.repeat("x", 10_000)
+        assert says_on("/name", [("a", "1", "iPh\r\none \u{202e}gnp.exe\u{2069}\u{1b}[2J"), ("b", "2", long.clone()), ("c", "3", "${long[..60]} ${long[..70]}")])? == ["iPh one gnp.exe [2J", "", long[..60].clone()]
+    }
+}

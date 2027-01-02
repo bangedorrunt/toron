@@ -4,7 +4,7 @@ namespace app
 
 pub fn view(m: Model) -> Node {
     let bare = m.rooms.is_empty()
-    let beside = m.panel && m.at is .Thread { .. }
+    let beside = m.panel_beside()
     let class = "app"
     if beside { class.push(if m.full { " panel full" } else { " panel" }) }
     if bare { class.push(" bare in") } else if m.inside { class.push(" in") }
@@ -49,7 +49,7 @@ priv fn vars(m: Model) -> str {
 priv fn page_key(at: Place) -> str {
     match at {
         .Home { .. } => "home", .Thread { room, ask } => "t$room/$ask", .Captain { room, seat } => "c$room/$seat", .Fresh(room) => "f$room"
-        .Agents(room) => "a$room", .Routines(_) => "routines", .Settled(_) => "settled", .Routine { room, id } => "r$room/${id ?? 0}", .Recipe { room, id } => "w$room/${id ?? 0}", .File { room, path, .. } => "$room $path", .Landed { room, id } => "l$room/$id", .Settings { .. } => "settings"
+        .Agents(room) => "a$room", .Routines(_) => "routines", .Settled(_) => "settled", .Inbox => "inbox", .Routine { room, id } => "r$room/${id ?? 0}", .Recipe { room, id } => "w$room/${id ?? 0}", .File { room, path, .. } => "$room $path", .Landed { room, id } => "l$room/$id", .Settings { .. } => "settings"
     }
 }
 
@@ -61,6 +61,7 @@ priv fn page(m: Model) -> Vec<Node> {
         .Agents(room) => agents_page(m, m.room_of(room))
         .Routines(room) => routines_page(m, room)
         .Settled(room) => settled_page(m, room)
+        .Inbox => inbox_page(m)
         .Routine { room, id } => routine_page(m, m.room_of(room), id)
         .Recipe { room, id } => recipe_page(m, m.room_of(room), id)
         .File { room, path, line } => file_page(m, m.room_of(room), path, line)
@@ -227,6 +228,9 @@ fn composer(m: Model, to: To, hint: str, big: bool) -> Node {
     kids.push(el("div", "bar", bar).keyed("bar"))
     el("div", if big { "comp" } else { "comp g lit" }, kids).keyed("comp")
 }
+
+/// Whether the panel stands beside what is on the page.
+fn Model.panel_beside(m: Model) -> bool { m.panel && m.at is .Thread { .. } }
 
 // Menus
 

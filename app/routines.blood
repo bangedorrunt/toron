@@ -37,7 +37,7 @@ fn Plot.when(p: Plot) -> str {
             if t.len() < 2 || p.days == "" { return "days" }
             "${std.text.parse_u64(t[1]) ?? 0} ${std.text.parse_u64(t[0]) ?? 0} * * ${if p.days.len() == 7 { "*" } else { let all: Vec<str> = []; for d in 0..7u64 { if p.days.contains("$d") { all.push("$d") } }; std.text.join(all, ",") }}"
         }
-        "each" => "every ${(std.text.parse_u64(p.n.trim()) ?? 0) % 100_000 * match p.unit { "hours" => 60u64, "days" => 1440, _ => 1 }}"
+        "each" => "every ${std.num.min(std.text.parse_u64(p.n.trim()) ?? 0, 1_000_000) * match p.unit { "hours" => 60u64, "days" => 1440, _ => 1 }}"
         "once" => "at ${p.date} ${p.time}"
         "line" => if p.line.trim() == "" { "line" } else { p.line.trim() }
         "github" => "on ${p.cue}${if p.takes() { " ${p.word.trim()}" } else { "" }}"
@@ -171,7 +171,14 @@ fn Model.replot(mut m: Model, field: str, value: str) {
     let .Some(p) = m.plot.clone() else { return }
     let (was, zone) = (p.when(), p.set.zone.clone())
     match field {
-        "room" => { m.go(.Routine { room: value.clone(), id: .None }); if m.plot is .Some(q) { let set = p.set.clone(); set.to = q.set.to; m.plot = .Some(Plot { room: value.clone(), set, ..p.clone() }) }; m.foresee(); return }
+        "room" => {
+            m.go(.Routine { room: value.clone(), id: .None })
+            let asked = if m.plot is .Some(q) { q.when() == was && q.set.zone == zone } else { false }
+            if m.plot is .Some(q) { let set = p.set.clone(); set.to = q.set.to; m.plot = .Some(Plot { room: value.clone(), set, ..p.clone() }) }
+            // The page that came has asked for its own times already.
+            if !asked { m.foresee() }
+            return
+        }
         "name" => p.set.name = value.clone()
         "words" => p.set.words = value.clone()
         "gate" => p.set.gate = value.clone()
@@ -360,7 +367,7 @@ fn routine_page(m: Model, r: Room, id: Option<u64>) -> Vec<Node> {
         _ => kids.push(words("p", "mute", "It comes only when you press Run now."))
     }
     if p.how != "hand" && p.how != "github" {
-        if p.why != "" { kids.push(el("p", "bad", [text(if p.how == "once" && p.date == "" { "Pick the day." } else if p.how == "days" && p.days == "" { "Pick at least one day." } else { sentence(p.why) })])) } else if !p.times.is_empty() && !(there is .Some(x) && x.on && x.when == p.when() && x.zone == set.zone) {
+        if p.why != "" { kids.push(el("p", "bad", [text(if p.how == "once" && p.date == "" { "Pick the day." } else if p.how == "days" && p.days == "" { "Pick at least one day." } else if p.how == "each" && (p.n.trim() == "" || !std.bytes.of_str(p.n.trim()).all({ b => b >= '0' && b <= '9' })) { "Say how many as a number, like 2." } else { sentence(p.why) })])) } else if !p.times.is_empty() && !(there is .Some(x) && x.on && x.when == p.when() && x.zone == set.zone) {
             let next: Vec<Node> = [text(if p.how == "once" { "It comes " } else { "Next: " })]
             for i in 0..p.times.len() { if i > 0 { next.push(text(", ")) }; next.push(moment(p.times[i])) }
             kids.push(el("p", "mute", next))
@@ -382,7 +389,9 @@ fn routine_page(m: Model, r: Room, id: Option<u64>) -> Vec<Node> {
     }
     if p.how != "hand" {
         if p.how != "github" { kids.push(set_line("Make up for a missed time", "Once, however many were missed while the machine slept or toron was down", flip("Make up for a missed time", set.late, .Plot { field: "late", value: if set.late { "no" } else { "yes" } }))) }
-        kids.push(set_line("At most in a day", if set.most == 0 { "As many as come up" } else { "Any more in the same 24 hours are skipped" }, el("span", "num3", [words("button", "", "−").with("aria-label", "One less").when("click", .Plot { field: "most", value: "${if set.most > 0 { set.most - 1 } else { 0 }}" }), words("span", "num", if set.most == 0 { "∞" } else { "${set.most}" }), words("button", "", "+").with("aria-label", "One more").when("click", .Plot { field: "most", value: "${set.most + 1}" })])))
+        let less = words("button", "", "−").with("aria-label", "One less").when("click", .Plot { field: "most", value: "${if set.most > 0 { set.most - 1 } else { 0 }}" })
+        if set.most == 0 { less = less.with("disabled", "") }
+        kids.push(set_line("At most in a day", if set.most == 0 { "As many as come up" } else { "Any more in the same 24 hours are skipped" }, el("span", "num3", [less, words("span", "num", if set.most == 0 { "∞" } else { "${set.most}" }), words("button", "", "+").with("aria-label", "One more").when("click", .Plot { field: "most", value: "${set.most + 1}" })])))
     }
     let fits = set.words.trim() != "" && (p.how == "hand" || p.why == "" && (p.how == "github" || !p.times.is_empty()))
     let changed = there is .None || there is .Some(x) && m.differs(r, x, p)

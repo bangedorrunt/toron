@@ -98,6 +98,8 @@ pub enum Place {
     Routine { room: str, id: Option<u64> }
     /// What agents settled without you, in one project or in all.
     Settled { room: str }
+    /// What you owe and what others owe you.
+    Inbox
     /// A workflow, or a new one.
     Recipe { room: str, id: Option<u64> }
     /// A page of the settings, of one project where it is `project`; without one, on a phone, the list of them.
@@ -159,6 +161,8 @@ priv const STALE: i64 = 86_400_000
 priv const SEEN: i64 = 700
 
 pub struct Model {
+    /// Fields whose words could not be read, with those words.
+    pub unread: Vec<(str, str)> = []
     pub hubs: Vec<Hub> = [Hub { label: "" }]
     pub rooms: Vec<Room> = []
     /// The file last opened in the changes panel, for find in one file.
@@ -174,6 +178,8 @@ pub struct Model {
     at: Place = .Home { room: "", seat: 0 }
     /// On a phone: whether the page lies over the list, and what the list shows.
     inside: bool = false
+    /// The keys lead through the Inbox: you came here from there.
+    leading: bool = false
     list: str = "threads"
     /// What stands beside a thread, and which piece of work of it.
     panel: bool = false
@@ -452,7 +458,7 @@ pub fn Model.feed(mut m: Model, line: str) -> bool {
         let .Ok(s) = (try std.json.decode<core.Snapshot>(rest)) else { m.rooms[i].odd = true; m.rooms[i].torn = true; return true }
         m.rooms[i].odd = false
         m.rooms[i].torn = false
-        m.rooms[i].takes(s.world, core.Times.new(s.raised, s.ended), s.at)
+        m.rooms[i].takes(s.world, core.Times.new(s.world, s.raised, s.ended, s.since, s.asked, s.answered), s.at)
         // What is over by now is no news.
         if s.at >= m.rooms[i].news { let _ = m.rooms[i].told.over(s.world); m.rooms[i].news = s.at }
         m.tidy(s.at)
@@ -464,7 +470,7 @@ pub fn Model.feed(mut m: Model, line: str) -> bool {
     if !m.rooms[i].here { return true }
     let .Ok(e) = (try std.json.decode<core.Entry>(rest)) else { m.rooms[i].odd = true; m.rooms[i].torn = true; return true }
     if e.once != "" { m.arrived(e.once) }
-    if m.rooms[i].world.steps(e.all()) is .Some(_) { m.rooms[i].odd = true; m.rooms[i].torn = true; return true }
+    if m.rooms[i].times.takes(mut m.rooms[i].world, e) is .Some(_) { m.rooms[i].odd = true; m.rooms[i].torn = true; return true }
     if m.edits is .Some((room, _, _)) && room == who && e.x is .Ask { parent: .Some(_), to: .None, kind: .Note, text: "", .. } { m.follows_dialog(who) }
     m.rooms[i].see(e.at)
     if e.at >= m.rooms[i].news {
@@ -496,7 +502,7 @@ pub fn Model.saved(m: Model) -> str {
     for r in m.rooms {
         if !r.here || r.odd { continue }
         out.push("${r.who} @${r.at - 1}")
-        out.push("${r.who} ${std.json.encode(core.Snapshot { by: "page", at: r.news, world: r.world.clone(), raised: r.times.raised.clone(), ended: r.times.ended.clone() })}")
+        out.push("${r.who} ${std.json.encode(core.Snapshot { by: "page", at: r.news, world: r.world.clone(), raised: r.times.raised.clone(), ended: r.times.ended.clone(), since: r.times.since.clone(), asked: r.times.asked.clone(), answered: r.times.answered.clone() })}")
     }
     std.text.join(out, "\n")
 }
@@ -549,7 +555,7 @@ fn Model.set_state(mut m: Model, label: str, state: core.State) {
         for r in m.rooms.clone() { if r.hub == hub && r.path == path { m.coming = .None; m.dialog = .None; m.go(if r.captains().is_empty() { .Fresh { room: r.who.clone() } } else { .Home { room: r.who.clone(), seat: r.captains()[0] } }) } }
     }
     // What is on screen may be gone.
-    let gone = match m.at { .Home { .. } | .Settings { .. } => false, .Routines(room) | .Settled(room) => room != "" && m.room(room) is .None && m.knows(room), .Thread { room, .. } | .Captain { room, .. } | .Fresh { room } | .Agents { room } | .File { room, .. } | .Landed { room, .. } | .Routine { room, .. } | .Recipe { room, .. } => m.room(room) is .None && m.knows(room) }
+    let gone = match m.at { .Home { .. } | .Settings { .. } | .Inbox => false, .Routines(room) | .Settled(room) => room != "" && m.room(room) is .None && m.knows(room), .Thread { room, .. } | .Captain { room, .. } | .Fresh { room } | .Agents { room } | .File { room, .. } | .Landed { room, .. } | .Routine { room, .. } | .Recipe { room, .. } => m.room(room) is .None && m.knows(room) }
     if gone { m.at = .Home { room: "", seat: 0 } }
 }
 
@@ -1049,12 +1055,13 @@ fn Model.reach(mut m: Model, label: str) {
     m.uncover(.Dialog(Dialog { kind: .On, hub: label.clone() }))
 }
 
-/// Asks for a list of models once.
-fn Model.list(mut m: Model, hub: str, harness: str) {
+/// Asks for a list of models once, and says whether this was that time.
+fn Model.list(mut m: Model, hub: str, harness: str) -> bool {
     let h = m.hub(hub)
-    if harness == "sh" || m.hubs[h].lists.any({ l => l.harness == harness }) { return }
+    if harness == "sh" || m.hubs[h].lists.any({ l => l.harness == harness }) { return false }
     m.hubs[h].lists.push(List { harness: harness.clone() })
     m.wish(hub, .Models(harness.clone()))
+    true
 }
 
 // What is yours
@@ -1287,16 +1294,12 @@ fn Room.calls(r: Room, t: Vec<u64>) -> Vec<str> {
 }
 
 /// What you asked that waits for you now, for looking at many threads at once.
-fn Room.waits(r: Room) -> Vec<u64> {
-    let out: Vec<u64> = []
-    for a in r.world.duties(core.YOU) { let top = r.world.root(a); if !out.contains(top) { out.push(top) } }
-    out
-}
+fn Room.waits(r: Room) -> Vec<u64> { [o.thing ?? 0 for o in r.world.owing(r.times) if o.thing is .Some(_)] }
 
 fn Room.stands(r: Room, t: Vec<u64>, waits: Vec<u64>) -> How {
     // Between two steps of a workflow nothing may be open.
-    if r.job(t) is .Some(j) && r.world.jobs[j].run.over is .None { return if !r.world.jobs[j].run.stuck().is_empty() || t.any({ a => waits.contains(a) }) { .Ask } else { .Work } }
-    if t.any({ a => waits.contains(a) || r.world.planned(a) }) { .Ask } else if t.any({ a => r.world.open(a) }) { .Work } else { .Done }
+    let running = r.job(t) is .Some(j) && r.world.jobs[j].run.over is .None
+    if t.any({ a => waits.contains(a) }) { .Ask } else if running || t.any({ a => r.world.open(a) }) { .Work } else { .Done }
 }
 
 /// When something last happened in it.
@@ -1416,20 +1419,6 @@ fn Model.woke(m: Model, r: Room, t: Vec<u64>) -> Option<i64> {
 /// Whether you do not want to see it now.
 fn Model.is_later(m: Model, r: Room, t: Vec<u64>) -> bool { m.notes(r, t[0]).later != 0 && m.woke(r, t) is .None }
 
-/// How many threads wait for you, and projects in which nothing goes on.
-pub fn Model.waiting(m: Model) -> u64 {
-    let n: u64 = 0
-    for (i, t, how) in m.threads() { if how is .Ask && !m.is_later(m.rooms[i], t) { n += 1 } }
-    for r in m.rooms { if r.blocked() != "" { n += 1 } }
-    n
-}
-
-/// Why nothing goes on there, empty when it does.
-fn Room.blocked(r: Room) -> str {
-    for s in 1..r.world.seats.len() { if r.world.unseen(s) { return r.world.seats[s].why.clone() } }
-    r.world.halt.clone()
-}
-
 /// How much of what you asked for is over by now, for telling you when there is more; and the last of it: where, and what.
 pub fn Model.over(m: Model) -> u64 { m.dones.len() }
 pub fn Model.ended(m: Model) -> Vec<str> { if m.dones.is_empty() { ["toron", ""] } else { m.dones[m.dones.len() - 1].clone() } }
@@ -1445,7 +1434,7 @@ pub fn Model.call(m: Model) -> Vec<str> {
         let who = r.name_of(if r.world.planned(a) { r.world.asks[a].to } else { r.world.asker(a) })
         return ["$who in ${r.name}", if r.world.planned(a) { "The plan is there: ${title_of(r.world.asks[a].text)}" } else if r.world.asks[a].kind is .Review { .. } { "A change waits for your look: ${title_of(r.world.asks[t[0]].text)}" } else { first_line(r.world.asks[a].text) }]
     }
-    for r in m.rooms { if r.blocked() != "" { return ["Nothing goes on in ${r.name}", r.blocked()] } }
+    for r in m.rooms { if r.world.blocked() != "" { return ["Nothing goes on in ${r.name}", r.world.blocked()] } }
     ["toron", "Nothing needs you"]
 }
 

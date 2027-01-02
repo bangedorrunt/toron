@@ -1,0 +1,93 @@
+/// What you owe and what others owe you, of every project at once (`core/owing.blood`).
+namespace app
+
+/// A row of either list: where a press leads, what of the thread it shows there, and what it says.
+struct Due { place: Place, see: str, sample: RowSample, count: u64 = 1 }
+
+/// What you owe, each with the number of its project, in the order you should get to it. What you put off is out
+/// until it is back.
+fn Model.owing(m: Model) -> Vec<(u64, core.Owing)> {
+    let out: Vec<(u64, core.Owing)> = []
+    for i in 0..m.rooms.len() {
+        let r = m.rooms[i]
+        for o in r.world.owing(r.times) {
+            if o.thing is .Some(top) && r.thread(top) is .Some(t) && m.is_later(r, t) { continue }
+            out.push((i, o.clone()))
+        }
+    }
+    out.sort_by_key() { x => (x.1.rank(), x.0, x.1.thing ?? 0) }
+    out
+}
+
+/// How many things wait for you, and projects in which nothing goes on.
+pub fn Model.waiting(m: Model) -> u64 { m.owing().len() }
+
+fn Model.row(m: Model, r: Room, place: Place, see: str, title: str, who: str, at: i64) -> Due {
+    let age = if at == 0 { "" } else { ago(m.now, at) }
+    Due { place: place.clone(), see: see.clone(), sample: RowSample { hub: r.hub.clone(), id: r.id, project: r.name.clone(), captain: who.clone(), model: "", plus: 0, minus: 0, machine: if r.hub != "" { m.machine(r.hub) } else { "" }, age: age.clone(), title: title.clone(), pin: false } }
+}
+
+fn Model.waits_for_you(m: Model) -> Vec<Due> {
+    let out: Vec<Due> = []
+    for (i, o) in m.owing() {
+        let r = m.rooms[i]
+        let w = r.world
+        let Some(top) = o.thing else {
+            let captains = r.captains()
+            let seat = if captains.is_empty() { 0 } else { captains[0] }
+            out.push(m.row(r, .Home { room: r.who.clone(), seat }, "", "Nothing goes on: ${o.why}", if seat == 0 { "toron" } else { w.seats[seat].name.clone() }, o.since))
+            continue
+        }
+        let t = r.thread(top) ?? [top]
+        let (see, who) = if o.asks.is_empty() { ("", "a workflow") } else {
+            let a = o.asks[0]
+            ("ask $a", r.name_of(if w.planned(a) { w.asks[a].to } else { w.asker(a) }))
+        }
+        let row = m.row(r, .Thread { room: r.who.clone(), ask: t[0] }, see, m.title(r, t), who, o.since)
+        row.count = o.asks.len() + o.steps.len()
+        out.push(row)
+    }
+    out
+}
+
+fn Model.you_wait_for(m: Model) -> Vec<Due> {
+    let all: Vec<(i64, Due)> = []
+    for r in m.rooms {
+        for o in r.world.owed(r.times) {
+            let t = r.thread(r.world.root(o.ask)) ?? continue
+            if m.is_later(r, t) { continue }
+            all.push((o.since, m.row(r, .Thread { room: r.who.clone(), ask: t[0] }, "ask ${o.ask}", title_of(r.world.asks[o.ask].text), r.name_of(o.to), o.since)))
+        }
+    }
+    all.sort_by_key() { x => x.0 }
+    [x.1.clone() for x in all]
+}
+
+/// The places of both lists as the keys lead through them, each once.
+fn Model.inbox_rows(m: Model) -> Vec<Due> {
+    let out: Vec<Due> = []
+    for list in [m.waits_for_you(), m.you_wait_for()] { for row in list { if !out.any({ x => x.place == row.place }) { out.push(row.clone()) } } }
+    out
+}
+
+/// The way there from the list at the side.
+fn inbox_row(m: Model, n: u64) -> Node {
+    let kids: Vec<Node> = [icon("list-checks"), words("span", "grow", "Inbox")]
+    if n > 0 { kids.push(words("span", "num", "$n")) }
+    el("button", if m.at is .Inbox { "row on" } else { "row" }, kids).when("click", .Go(.Inbox))
+}
+
+priv fn owed_card(m: Model, row: Due) -> Node {
+    let more = if row.count > 1 { el("div", "below", [words("span", "cut", "${row.count} questions")]) } else { text("") }
+    el("button", "card", row_body(m, row_default(), row.sample.clone(), words("span", "num", row.sample.age.clone()), more)).when("click", .Due { place: row.place.clone(), see: row.see.clone() })
+}
+
+fn inbox_page(m: Model) -> Vec<Node> {
+    let kids: Vec<Node> = [words("h1", "", "Inbox")]
+    for (name, rows, none, key) in [("Waits for you", m.waits_for_you(), "Nothing waits for you.", "yours"), ("You wait for", m.you_wait_for(), "You wait for nobody.", "theirs")] {
+        kids.push(words("h2", "", name).keyed(key))
+        if rows.is_empty() { kids.push(words("p", "faint", none)) }
+        else { kids.push(el("div", "inbox", [owed_card(m, row.clone()) for row in rows]).with("aria-label", name).keyed("$key rows")) }
+    }
+    paper(top(m, [icon("list-checks"), words("span", "cut", "Inbox")], []), kids, "form")
+}

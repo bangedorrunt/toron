@@ -313,6 +313,8 @@ pub struct Entry {
     pub once: str = ""
     /// What happened with it: all of it or nothing.
     pub also: Vec<In> = []
+    /// Which device of yours said it, as it was called then. Only who takes what you say writes it; no rule reads it.
+    pub who: str = ""
 }
 pub fn Entry.all(e: Entry) -> Vec<In> { let out = [e.x.clone()]; for x in e.also { out.push(x.clone()) }; out }
 
@@ -333,7 +335,7 @@ pub fn World.steps(mut w: World, xs: Vec<In>) -> Option<No> {
 /// The world as it stood, and which build of toron says so. The first line of a log, and written
 /// again whenever a daemon starts: rules may change between builds, and what happened may not.
 @derive(std.Json)
-pub struct Snapshot { pub by: str, pub at: i64, pub world: World, pub raised: Vec<i64> = [], pub ended: Vec<i64> = [] }
+pub struct Snapshot { pub by: str, pub at: i64, pub world: World, pub raised: Vec<i64> = [], pub ended: Vec<i64> = [], pub since: Vec<i64> = [], pub asked: Vec<str> = [], pub answered: Vec<str> = [] }
 
 pub const SNAPSHOT_MARK: str = "{\"by\":"
 

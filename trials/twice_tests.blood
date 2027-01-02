@@ -142,7 +142,7 @@ test "words that are too long for toron are refused, with a word on why" { provi
 } }
 
 /// Lets a device in with a code, and answers what it shows from then on.
-priv fn App.lets_in(a: App, name: str) -> str needs { std.sys.Stdio, std.sys.Net, std.sys.Fs } fails { Broken } {
+fn App.lets_in(a: App, name: str) -> str needs { std.sys.Stdio, std.sys.Net, std.sys.Fs } fails { Broken } {
     let code = (std.json.decode<core.Invited>(a.says("/pair", .Some("")).1) catch { std.json.Bad { .. } => fail broken("no code") }).code
     let body = "{\"code\":${std.json.encode(code)},\"name\":${std.json.encode(name)}}"
     let said = a.house.whole("/enter", .Some(body), "nobody") catch { _ => fail broken("no way in") }

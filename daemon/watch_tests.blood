@@ -38,3 +38,47 @@ test "the terminal inbox shows what needs you, and a key answers it" {
     told(mut p, 7, .Answer { by: 1, epoch: 1, ask: 0, ok: true, text: "gone" })
     assert p.page(8, 80).contains("Done today") && !p.page(90_000_000, 80).contains("Done today")
 }
+
+test "a choice counts once it was on top long enough to be read, to the millisecond" {
+    let p = Watch {}
+    told(mut p, 1, .Join { name: "ada", role: .Captain, model: "claude" })
+    told(mut p, 2, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "go", after: [] })
+    told(mut p, 3, .Called { seat: 1 })
+    told(mut p, 3, .TurnStart { seat: 1, epoch: 1 })
+    told(mut p, 4, .Ask { by: 1, epoch: 1, parent: .Some(0), to: .Some(core.YOU), kind: .Reply { choices: ["left", "right"] }, text: "which", after: [] })
+    p.now = 1000
+    p.seen()
+    p.now = 1000 + SEEN - 1
+    assert p.key("2") is .None
+    p.now = 1000 + SEEN
+    assert p.key("2") is .Some(_) && p.key("1") is .Some(_)
+}
+
+test "watch shows what you owe in the order the Inbox has it, and a key answers the oldest question of the first" {
+    let p = Watch {}
+    told(mut p, 1, .Join { name: "ada", role: .Captain, model: "claude" })
+    for (at, text) in [(2i64, "First"), (3, "Second")] { told(mut p, at, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: text.clone(), after: [] }) }
+    told(mut p, 4, .Called(1))
+    told(mut p, 4, .TurnStart { seat: 1, epoch: 1 })
+    // "Second" stands still and waits longest; "First" still has work that waits for a crew.
+    told(mut p, 5, .Ask { by: 1, epoch: 1, parent: .Some(0), to: .None, kind: .Work { check: "", review: false }, text: "Build it", after: [] })
+    told(mut p, 6, .Ask { by: 1, epoch: 1, parent: .Some(0), to: .Some(core.YOU), kind: .Reply { choices: [] }, text: "Of the first?", after: [] })
+    told(mut p, 7, .Ask { by: 1, epoch: 1, parent: .Some(1), to: .Some(core.YOU), kind: .Reply { choices: ["yes"] }, text: "Of the second?", after: [] })
+    let page = p.page(8, 80)
+    assert (std.text.find(page, "Of the second?") ?? 9_999) < (std.text.find(page, "Of the first?") ?? 0)
+    p.now = 100
+    p.seen()
+    p.now = 100 + SEEN
+    assert p.key("1") is .Some(.Answer { ask, .. }) && ask == 4
+}
+
+test "watch names the device by what you asked, once there are two" {
+    let p = Watch {}
+    p.fold(std.json.encode(core.Entry { at: 1, x: .Join { name: "bo", role: .Crew, model: "pi" } }))
+    p.fold(asked_on("Sort it", "iPhone"))
+    assert p.page(10, 80).contains("Sort it") && !p.page(10, 80).contains("iPhone")
+    p.fold(asked_on("Count it", "Pixel"))
+    assert p.page(10, 80).contains("Pixel: Count it")
+}
+
+priv fn asked_on(text: str, who: str) -> str { std.json.encode(core.Entry { at: 5, x: .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Work { check: "", review: false }, text: text.clone(), after: [] }, who: who.clone() }) }

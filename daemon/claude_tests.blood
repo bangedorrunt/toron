@@ -133,3 +133,10 @@ test "a system line of another kind is not a compaction" {
     let two = said_in("{\"type\":\"system\",\"subtype\":\"compact_boundary\",$at,\"content\":\"Conversation compacted\",\"compactMetadata\":{\"preTokens\":2,\"postTokens\":2530}}")?
     assert two.len() == 1 && two[0].name == "compact"
 }
+
+test "a call that Claude Code made fast is counted as fast, and another as plain" {
+    for (speed, pace) in [("fast", "fast"), ("standard", "")] {
+        let one = said_in("{\"type\":\"assistant\",\"timestamp\":\"2026-12-23T20:00:00.000Z\",\"message\":{\"id\":\"m\",\"model\":\"opus\",\"usage\":{\"input_tokens\":1,\"output_tokens\":2,\"speed\":\"$speed\"}}}")?
+        assert one.len() == 1 && one[0].text == pace
+    }
+}

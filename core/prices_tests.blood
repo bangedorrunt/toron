@@ -103,3 +103,16 @@ test "twenty public lists are priced as t3code prices them" {
 }
 
 priv fn billionths(x: f64) -> str { "${(x * 1_000_000_000.0 + 0.5).floor().to_i64()}" }
+
+test "a price of nothing is a price, and a tier is read by any digits and counts all that was read" {
+    let free = Prices.of("home/m 0 0")
+    assert !free.cost(Use { model: "home/m", fresh: 5, kept: 0, put: 0, wrote: 5 }).none
+    for n in ["9", "90", "200"] {
+        let p = Prices.of("")
+        p.learn(std.json.Value.parse("{\"m\":{\"input_cost_per_token\":1,\"output_cost_per_token\":1,\"input_cost_per_token_above_${n}k_tokens\":2}}") catch { _ => { std.test.fail_msg("no list"); return } })
+        let long = (std.text.parse_u64(n) ?? 0) * 1000
+        // No part of it alone is longer than the tier.
+        assert p.cost(Use { model: "m", fresh: long / 2, kept: long / 2, put: 1, wrote: 0 }).sum == (long + 1).to_f64() * 2.0
+        assert p.cost(Use { model: "m", fresh: long / 2, kept: long / 2, put: 0, wrote: 0 }).sum == long.to_f64()
+    }
+}

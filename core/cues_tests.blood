@@ -1,0 +1,11 @@
+namespace core
+
+test "what no eye would see is left out of a stranger's words, to the first and last of each kind, and what is next to it stays" {
+    for unseen in ["\u{0}", "\u{8}", "\u{b}", "\u{1f}", "\u{7f}", "\u{9f}", "\u{ad}", "\u{34f}", "\u{61c}", "\u{115f}", "\u{1160}", "\u{3164}", "\u{ffa0}", "\u{feff}",
+        "\u{17b4}", "\u{17b5}", "\u{180b}", "\u{180f}", "\u{200b}", "\u{200f}", "\u{2028}", "\u{202e}", "\u{2060}", "\u{206f}", "\u{fe00}", "\u{fe0f}", "\u{fff0}", "\u{fffb}", "\u{1d173}", "\u{1d17a}", "\u{e0000}", "\u{e0fff}"] {
+        assert fenced("a${unseen}b") == "~~~\nab\n~~~"
+    }
+    for seen in ["\t", "\n", " ", "~", "\u{a0}", "\u{ac}", "\u{ae}", "\u{17b3}", "\u{17b6}", "\u{180a}", "\u{1810}", "\u{200a}", "\u{2010}", "\u{2027}", "\u{202f}", "\u{205f}", "\u{2070}", "\u{fdff}", "\u{fe10}", "\u{ffef}", "\u{fffc}", "\u{1d172}", "\u{1d17b}", "\u{dffff}", "\u{e1000}"] {
+        assert fenced("a${seen}b") == "~~~\na${seen}b\n~~~"
+    }
+}
