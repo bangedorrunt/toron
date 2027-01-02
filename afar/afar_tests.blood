@@ -409,13 +409,13 @@ test "a second device shows the sentence of the first, and when both write both 
     let one = seen.Browser.at(at, 1280, 800, false)?
     defer one.close()
     one.waits("document.querySelector('.comp textarea')")?
-    one.press(".comp textarea")?
+    one.press("document.querySelector('.comp textarea')")?
     one.types("ship the queue")?
     let two = seen.Browser.at(at, 390, 844, true)?
     defer two.close()
     two.waits("document.querySelector('.comp textarea')?.value === 'ship the queue'")?
-    one.press(".comp textarea")?
-    two.press(".comp textarea")?
+    one.press("document.querySelector('.comp textarea')")?
+    two.press("document.querySelector('.comp textarea')")?
     one.types(" tonight")?
     two.types(" tomorrow")?
     for b in [one.clone(), two.clone()] { b.waits("(s => s.includes('ship the queue tonight') && s.includes('ship the queue tomorrow'))($BOX)")? }
