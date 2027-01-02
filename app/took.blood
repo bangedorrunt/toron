@@ -108,18 +108,22 @@ priv fn gather(mut all: Vec<Share>, name: str, harness: str, t: core.Took) {
     sum.adds(t)
     all.push(Share { name: name.clone(), harness: harness.clone(), sum })
 }
-/// Landed work and work that came back, for the model that actually ran each program.
-fn Model.work_counts(m: Model, move models: Vec<Share>) -> Vec<Share> {
+/// Landed work and work that came back in the stretch shown, for the model that wrote each program.
+fn Model.work_counts(m: Model, move models: Vec<Share>, first: i64, last: i64, hours: bool, only: Option<i64>) -> Vec<Share> {
     for r in m.rooms {
-        for s in 1..r.world.seats.len() {
-            let on = if r.world.seats[s].runs != "" { r.world.seats[s].runs.clone() } else { r.world.seats[s].model.clone() }
-            let ran = core.runs_of(on.clone())
+        for p in r.world.programs {
+            if p.asks.is_empty() { continue }
+            let a = p.asks[0]
+            if a >= r.times.ended.len() { continue }
+            let at = r.times.ended[a]
+            let slot = m.stretch(if at == 0 { m.now } else { at }, hours)
+            if slot < first || slot > last || only is .Some(c) && slot != c { continue }
+            let ran = core.runs_of(p.by.clone())
             let i = 0
             while i < models.len() && (models[i].name != ran.model || models[i].harness != ran.harness) { i += 1 }
             if i < models.len() {
-                let (landed, back) = r.world.record(on.clone())
-                models[i].landed += landed
-                models[i].back += back
+                if p.stage is .Landed { models[i].landed += p.asks.len() }
+                else if p.stage is .Back { models[i].back += p.asks.len() }
             }
         }
     }
@@ -202,7 +206,7 @@ fn Model.took_page(m: Model) -> Vec<Node> {
         let r = m.rooms[i]
         gather(mut threads, if t.ask < r.world.asks.len() { "$i ${r.world.root(t.ask)}" } else { "$i" }, "", t)
     }
-    let models = m.work_counts(move models)
+    let models = m.work_counts(move models, first, last, hours, only)
     let when = if only is .Some(c) { m.stretch_name(c, hours, true) } else { "The last ${if hours { "24 hours" } else { "$count days" }}" }
     let without = [p.name.clone() for p in models if p.sum.blank > 0]
     kids.push(el("div", "took-sum", [

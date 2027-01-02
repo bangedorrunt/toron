@@ -31,3 +31,16 @@ test('an afresh page drops what the hub kept of the words that broke it', async 
   assert.equal(afresh_line('0 ' + state), '0 ' + state)
   assert.equal(calls.length, 1)
 })
+
+test('another line first, or a line that is not the state, keeps the afresh mark', () => {
+  const data = { 'toron afresh': 'yes', 'toron screen': 'fresh-2' }
+  globalThis.sessionStorage = { getItem: k => data[k] ?? null, removeItem: k => { delete data[k] } }
+  const calls = []
+  globalThis.fetch = async (url, opts) => { calls.push([url, opts]); return { ok: true } }
+  assert.equal(afresh_line('1 @0'), '1 @0')
+  assert.equal(afresh_line('0 not json'), '0 not json')
+  assert.equal(data['toron afresh'], 'yes')
+  assert.equal(calls.length, 0)
+  assert.equal(afresh_line('0 ' + JSON.stringify({ name: 'this page', drafts: [], last: null })), '0 ' + JSON.stringify({ name: 'this page', drafts: [], last: null }))
+  assert.equal(data['toron afresh'], undefined)
+})
