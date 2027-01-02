@@ -172,21 +172,61 @@ priv fn took_model_row(m: Model, who: str) -> str {
     ""
 }
 
-test "landed and came back stand beside the numbers of each model, also for a cheap one" {
+/// A usage page with pieces of work by `by` that landed or came back `ago` milliseconds ago, and these seats now.
+priv fn took_work(pieces: Vec<(str, i64, core.Stage, u64)>, seats: Vec<(str, str)>) -> Model fails { std.json.Bad } {
     let m = eaten()?
     let w = m.rooms[0].world.clone()
-    w.seats[1].runs = "claude:opus"
-    w.seats[2].model = "pi:p/quiet"
-    w.seats[2].runs = "pi:p/quiet"
-    w.programs.push(core.Program { asks: [0], patch: "a", stage: .Landed, by: "claude:opus" })
-    w.programs.push(core.Program { asks: [0], patch: "b", stage: .Back, by: "pi:p/quiet" })
-    w.programs.push(core.Program { asks: [0], patch: "c", stage: .Back, by: "pi:p/quiet" })
-    assert m.feed("1 ${std.json.encode(core.Snapshot { by: "x", at: m.now, world: w })}")
+    for k in 0..seats.len() {
+        if k + 1 < w.seats.len() { w.seats[k + 1].model = seats[k].0.clone(); w.seats[k + 1].runs = seats[k].1.clone() }
+    }
+    let raised: Vec<i64> = []
+    let ended: Vec<i64> = []
+    for p in pieces {
+        let from = w.asks.len()
+        for i in 0..p.3 {
+            w.asks.push(core.Ask { parent: .None, to: .Some(1), kind: .Work { check: "", review: false }, text: "piece $from", end: if p.2 is .Landed { .Paid("ok") } else { .Dropped("") }, after: [] })
+            raised.push(m.now - p.1)
+            ended.push(m.now - p.1)
+        }
+        w.programs.push(core.Program { asks: [from + i for i in 0..p.3], patch: "", stage: p.2, by: p.0.clone() })
+    }
+    assert m.feed("1 ${std.json.encode(core.Snapshot { by: "x", at: m.now, world: w, raised, ended })}")
+    m
+}
+
+test "landed and came back stand beside each model's numbers, counted once for all its agents" {
+    // No seat stands on opus now, yet its pieces count once; a cheap model's came-back work shows beside its numbers.
+    let m = took_work([
+        ("claude:opus", 1_000, .Landed, 1u64),
+        ("claude:opus", 2_000, .Landed, 1),
+        ("claude:opus", 3_000, .Back, 1),
+        ("pi:p/quiet", 4_000, .Back, 2),
+        ("opencode:no-call", 5_000, .Landed, 1),
+    ], [("pi:cheap", "pi:cheap"), ("pi:cheap", "pi:cheap")])?
     let opus = took_model_row(m, "opus")
     let cheap = took_model_row(m, "quiet")
-    assert opus.contains("1 landed, 0 came back") && opus.contains("$$1.50")
-    assert cheap.contains("0 landed, 2 came back")
-    assert cheap.contains("8k tokens")
+    assert opus.contains("2 landed, 1 came back") && opus.contains("$$1.50")
+    assert cheap.contains("0 landed, 2 came back") && cheap.contains("8k tokens")
+    // A model whose work landed but had no call in this stretch has no row of its own.
+    assert took_model_row(m, "no-call") == ""
+}
+
+test "landed and came back belong to the stretch shown, a chosen column too" {
+    let m = took_work([
+        ("claude:opus", 1_000, .Landed, 1u64),
+        ("claude:opus", 60 * 86_400_000, .Landed, 1),
+        ("pi:p/quiet", 2_000, .Back, 1),
+    ], [("claude:opus", "claude:opus"), ("pi:p/quiet", "pi:p/quiet")])?
+    assert took_model_row(m, "opus").contains("1 landed, 0 came back")
+    assert took_model_row(m, "quiet").contains("0 landed, 1 came back")
+    m.sets("took/days", "90")
+    assert took_model_row(m, "opus").contains("2 landed, 0 came back")
+    // One column, 60 days ago: only the piece that landed then.
+    let day = m.stretch_name(m.stretch(m.now - 60 * 86_400_000, false), false, false)
+    let msg = [e.on[0].1.clone() for e in view(m).all_of("tcol") if (e.attr("aria-label") ?? "").starts_with(day.clone())][0].clone()
+    m.on(msg)
+    assert took_model_row(m, "opus").contains("1 landed, 0 came back")
+    assert took_model_row(m, "quiet") == ""
 }
 
 test "each machine says how far its usage is, totals warn while scanning, and you can pin machines and keep the window" {
