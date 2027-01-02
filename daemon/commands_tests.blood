@@ -1,0 +1,39 @@
+/// The four things you can ask of an agent, on each of the three harnesses: what works, and what says it can't.
+namespace toron
+
+test "your own skills, the harness's own commands, a shorter memory and a fresh session: each on Claude Code, OpenCode and Pi" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.SystemEnv, std.sys.Net.Live } {
+        // Your own skills and commands, from the folders of all three harnesses.
+        for (at, text) in [
+            (".claude/skills/tidy/SKILL.md", "x"), (".claude/commands/ship.md", "x"),
+            (".config/opencode/commands/review.md", "x"), (".pi/agent/skills/draw/SKILL.md", "x"),
+        ] {
+            std.sys.Fs.make_dir_all("/h/${at[..std.text.rfind(at, "/") ?? 0]}")?
+            std.sys.Fs.write_atomic("/h/$at", std.bytes.of_str(text))?
+        }
+        let own = own_notes("/h")
+        assert own.len() == 4 && own.contains("~/.pi/agent/skills/draw/SKILL.md")
+        // The harness's own command for a shorter memory, as the real programs answered it.
+        let claude = "{\"parentUuid\":null,\"logicalParentUuid\":\"36b3c3bd-fcd4-41a3-a592-c3f0d1386111\",\"isSidechain\":false,\"type\":\"system\",\"subtype\":\"compact_boundary\",\"content\":\"Conversation compacted\",\"isMeta\":false,\"timestamp\":\"2027-01-01T04:22:41.001Z\",\"uuid\":\"0b963252-6f54-40a0-812b-7c1215cc979b\",\"level\":\"info\",\"compactMetadata\":{\"trigger\":\"manual\",\"preTokens\":2,\"preCompactOrganizationsCoverStart\":false,\"durationMs\":79,\"postTokens\":2530,\"cumulativeDroppedTokens\":0},\"userType\":\"external\",\"entrypoint\":\"sdk-cli\",\"version\":\"2.1.358\"}"
+        let c = said_in(claude)?
+        assert c.len() == 1 && c[0].name == "compact" && c[0].read == 2 && c[0].wrote == 2530
+        assert PLUGIN.contains("session.compact({ sessionID: root })") && EXTENSION.contains("ctx.compact({")
+        let i: u64 = 0
+        for (model, can_rest) in [("claude:opus", false), ("opencode:script/script", true), ("pi:script/script", true)] {
+            let h = House.open("/c$i", "/repo", "x", 1)?
+            i += 1
+            defer House.close(move h)
+            rested(mut h, model)?
+            // A shorter memory: all three take it; Claude says it can't while resting, and uses /compact as it starts again.
+            assert h.minds(5, 1, "less")?
+            assert h.shortens(1) == can_rest
+            if !can_rest {
+                h.watch_minds(6)?
+                h.tell(7, .Called(1))?
+                assert h.launch(1, 7717, "toron").argv.contains("/compact")
+            }
+            // A fresh session: all three let their session go.
+            assert h.minds(8, 1, "fresh")? && !std.sys.Fs.exists(h.session_file(1))?
+        }
+    }
+}
