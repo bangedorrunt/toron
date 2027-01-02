@@ -51,9 +51,9 @@ test "a line cut at random keeps every word once and in order" {
             m.on(.Sends)
             for _ in 0..20 { if m.out.is_empty() { break }; once = cut_some(mut m, mut r, once) }
         }
-        assert done || "kept=${m.kept.out.len()} said=${[a.text.clone() for a in m.w().asks if a.text.starts_with("Word ")].len()} asked=${m.asked.len()} out=${m.out.len()} once=${once.len()} round=$round" == ""
+        assert done
         let said = [a.text.clone() for a in m.w().asks if a.text.starts_with("Word ")]
-        assert std.text.join(said, ",") == "Word 0,Word 1,Word 2,Word 3,Word 4,Word 5,Word 6,Word 7,Word 8,Word 9,Word 10,Word 11" || "kept=${m.kept.out.len()} once=${once.len()} asked=${m.asked.len()} out=${m.out.len()} round=$round" == ""
+        assert std.text.join(said, ",") == "Word 0,Word 1,Word 2,Word 3,Word 4,Word 5,Word 6,Word 7,Word 8,Word 9,Word 10,Word 11"
         assert once.len() == 12 && once.all({ x => x != "" }) && m.kept.out.is_empty() && view(m).all_of("unheard").is_empty()
     }
 }

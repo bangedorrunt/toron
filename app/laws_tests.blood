@@ -279,7 +279,7 @@ test "a question that waits for you stays in sight or counted, in every order of
         let m = started("One")?
         let epoch = m.wakes(1)
         m.log("1", m.now + 1000, .Ask { by: 1, epoch, parent: .Some(0), to: .Some(core.YOU), kind: .Reply { choices: [] }, text: "Approve?", after: [] })
-        assert m.waiting() == 1 || "asks=${m.w().asks.len()} epoch=$epoch duties=${m.w().duties(core.YOU).len()}" == ""
+        assert m.waiting() == 1
         for step in 0..20u64 {
             match r.below(7) {
                 0 => m.on(.Fold("later"))

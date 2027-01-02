@@ -55,7 +55,7 @@ test "what is found in files agrees with git grep, same options, on random littl
                     if w.len() < 3 { continue }
                     want.push("${w[1]}:${w[2]}")
                 }
-                assert "${seed} $text exact=$exact word=$word pattern=$pattern" == "${seed} $text exact=$exact word=$word pattern=$pattern" && [ "${p.path.clone()}:${p.line}" for p in mine.all ] == want
+                assert [ "${p.path.clone()}:${p.line}" for p in mine.all ] == want
             }
         }
     }

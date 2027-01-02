@@ -156,7 +156,10 @@ test "what an agent writes can look like a question or a button, and never becom
         let h = html_of(word, "p/1", [], "p/1/shown/7")
         // Nothing an agent writes makes a toron button, a form or a script of its own.
         let want_iframe = word.contains("```page")
-        assert "$word ${h.contains("<form")} ${h.contains("<button data-do")} ${h.contains("<script")} ${h.contains("<iframe")}" == "$word false false false $want_iframe"
+        assert !h.contains("<form")
+        assert !h.contains("<button data-do")
+        assert !h.contains("<script")
+        assert h.contains("<iframe") == want_iframe
         if !word.starts_with("```") { assert h.contains("Approve") }
     }
     // A small page and a diagram stay behind a wall.
