@@ -1,0 +1,16 @@
+/// The shelf of drafts: the counts of the hub never go back, so a forgotten draft begins above what any screen heard.
+namespace core
+
+test "a shelf with a draft ahead of its own count still gives every draft a higher count" {
+    let d = Drafts { all: [Held { to: "\"New\"", n: 50, v: 50 }] }
+    let first = d.takes(Word { to: "{\"Thread\":{\"room\":\"1\",\"ask\":0}}", screen: "p", seq: 1, words: Sentence { text: "one" } }, "phone", 0)
+    assert first.v > 50 && first.n > 50
+    let second = d.takes(Word { to: "{\"Thread\":{\"room\":\"1\",\"ask\":0}}", screen: "q", seq: 1, words: Sentence { text: "two" } }, "Mac window", 0)
+    assert second.v > first.v && second.n >= first.n
+    assert d.all.len() == 1 && d.all[0].to == "{\"Thread\":{\"room\":\"1\",\"ask\":0}}"
+    // The forgotten draft comes back above the counts that any screen heard.
+    let late = d.takes(Word { to: "\"New\"", screen: "r", seq: 1, n: 50, words: Sentence { text: "late" } }, "phone", 0)
+    assert late.v > second.v && late.n > second.n
+    let again = d.takes(Word { to: "\"New\"", screen: "r", seq: 2, n: late.n, words: Sentence { text: "late again" } }, "phone", 40)
+    assert again.v > late.v && again.n > late.n && again.words.text == "late again"
+}

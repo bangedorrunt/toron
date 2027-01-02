@@ -24,6 +24,15 @@ fn says_here(key: str, body: str) -> u16 needs { std.sys.Host, http.Exchange } {
     http.call_exchange(http.TestReq.post("/here").bearer(key.clone()).body_text(body.clone())).status
 }
 
+fn screen_draft(key: str, over: str, body: str) -> (u16, str) needs { std.sys.Host, http.Exchange } {
+    let res = http.call_exchange(http.TestReq.post("/draft").bearer(key.clone()).header("toron-screen", over.clone()).header("toron-who", "Mac%20window").body_text(body.clone()))
+    (res.status, res.body_text() ?? "")
+}
+
+fn screen_here(key: str, over: str, body: str) -> u16 needs { std.sys.Host, http.Exchange } {
+    http.call_exchange(http.TestReq.post("/here").bearer(key.clone()).header("toron-screen", over.clone()).header("toron-who", "Mac%20window").body_text(body.clone())).status
+}
+
 fn draft_state(pump: bool, h: Hub) -> core.State needs { std.sys.Net } {
     let out = std.bytes.Bytes.new()
     let told = 0u64
@@ -43,13 +52,14 @@ test "a draft word said twice, and an old word after a new one, change nothing m
         let two = says_draft("phone-key", first.clone())
         assert one.0 == 200 && two.0 == 200 && one.1 == two.1
         let held = std.json.decode<core.Held>(one.1) ?? core.Held { to: "" }
-        assert held.words.text == "ship" && held.from == "iPhone" && held.v == 1
+        assert held.words.text == "ship" && held.from == "iPhone" && held.v > 0
+        let was_v = held.v
         let next = says_draft("phone-key", draft_word("p", 2, 1, "ship it"))
         assert next.0 == 200
         assert says_draft("phone-key", first.clone()).1 == next.1
         let held = std.json.decode<core.Held>(next.1) ?? core.Held { to: "" }
-        assert held.words.text == "ship it" && held.v == 2
-        assert h.with_mutex({ mut h => h.shelf.drafts.len() }) == 1
+        assert held.words.text == "ship it" && held.v > was_v
+        assert h.with_mutex({ mut h => h.shelf.drafts_kept.all.len() }) == 1
     }
 } }
 
@@ -62,7 +72,7 @@ test "a guest that was put out sends no more draft, and what it wrote stays for 
         assert gone.status == 200
         assert says_draft("phone-key", draft_word("p", 2, 1, "ship the queue")).0 == 401
         assert says_here("phone-key", draft_here("p", "\"New\"")) == 401
-        let kept = h.with_mutex({ mut h => (h.shelf.drafts.len(), h.shelf.drafts[0].words.text.clone()) })
+        let kept = h.with_mutex({ mut h => (h.shelf.drafts_kept.all.len(), h.shelf.drafts_kept.all[0].words.text.clone()) })
         assert kept == (1u64, "ship the")
     }
 } }
@@ -73,11 +83,11 @@ test "a hub started again between keeps the drafts and where you were" { provide
     let word = std.json.decode<core.Word>(draft_word("p", 1, 0, "ship the")) ?? core.Word { to: "" }
     let _ = try Hub.drafts(mut first, word, "iPhone")
     let again = std.json.decode<Shelf>(std.sys.Fs.read_text("$dir/projects") ?? "") ?? Shelf {}
-    assert again.drafts.len() == 1 && again.drafts[0].words.text == "ship the"
+    assert again.drafts_kept.all.len() == 1 && again.drafts_kept.all[0].words.text == "ship the"
     let restarted = Hub { shelf: again.clone(), ..draft_hub(dir.clone())? }
     let _ = try Hub.here(mut restarted, core.Last { screen: "p", from: "iPhone", at: "\"New\"" })
     let again = std.json.decode<Shelf>(std.sys.Fs.read_text("$dir/projects") ?? "") ?? Shelf {}
-    assert again.drafts.len() == 1 && again.drafts[0].n == 1
+    assert again.drafts_kept.all.len() == 1 && again.drafts_kept.all[0].n > 0
     assert again.last is .Some(l) && l.screen == "p" && l.from == "iPhone"
 } }
 
@@ -89,10 +99,10 @@ test "two hundred drafts stay apart, and one more does not move the others" { pr
             let body = std.json.encode(core.Word { to: "{\"Thread\":{\"room\":\"1\",\"ask\":$i}}", screen: "p", seq: i + 1, n: 0, words: core.Sentence { text: "word $i" } })
             assert says_draft("phone-key", body).0 == 200
         }
-        let kept = h.with_mutex({ mut h => (h.shelf.drafts.len(), h.shelf.drafts[0].words.text.clone(), h.shelf.drafts[199].words.text.clone()) })
+        let kept = h.with_mutex({ mut h => (h.shelf.drafts_kept.all.len(), h.shelf.drafts_kept.all[0].words.text.clone(), h.shelf.drafts_kept.all[199].words.text.clone()) })
         assert kept == (200u64, "word 0", "word 199")
         let again = std.json.decode<Shelf>(std.sys.Fs.read_text("/tmp/toron-draft-many/projects") ?? "") ?? Shelf {}
-        assert again.drafts.len() == 200 && again.drafts[199].words.text == "word 199"
+        assert again.drafts_kept.all.len() == 200 && again.drafts_kept.all[199].words.text == "word 199"
     }
 } }
 
@@ -102,7 +112,7 @@ test "a draft of 1 MB is refused with the word the page shows, and nothing is ke
     provide { Hall(h, "web"), http.WorkerLane.None, http.SseHub.None, Care(h), http.LiteralLookup } {
         let (code, said) = says_draft("phone-key", draft_word("p", 1, 0, "x".repeat(1_000_000)))
         assert code == 413 && said == core.TOO_LONG
-        assert h.with_mutex({ mut h => h.shelf.drafts.is_empty() })
+        assert h.with_mutex({ mut h => h.shelf.drafts_kept.all.is_empty() })
         assert says_draft("phone-key", draft_word("p", 2, 0, "small")).0 == 200
     }
 } }
@@ -122,5 +132,83 @@ test "a terminal or another machine hears no drafts and cannot send one" { provi
         let screen = draft_state(false, now.clone())
         assert screen.drafts.len() == 1 && screen.drafts[0].words.text == "ship the"
         assert screen.last is .Some(l) && l.screen == "p" && l.from == "iPhone"
+    }
+} }
+
+test "the machine's key is a screen when it says so, and a tool or a guest still is not" { provide { std.sys.Host } {
+    let h = std.sync.Shared.new_mutex<Hub>(draft_hub("/tmp/toron-draft-screen")?)
+    defer h.release_mutex_with({ move h => { let _ = h } })
+    provide { Hall(h, "web"), http.WorkerLane.None, http.SseHub.None, Care(h), http.LiteralLookup } {
+        let word = draft_word("w", 1, 0, "from the Mac window")
+        assert says_draft("host-key", word.clone()).0 == 403
+        assert says_here("host-key", draft_here("w", "\"New\"")) == 403
+        assert screen_draft("host-key", "0", word.clone()).0 == 403
+        let borrow = std.json.encode(core.Word { to: "{\"Thread\":{\"room\":\"1\",\"ask\":99}}", screen: "g", seq: 1, n: 0, words: core.Sentence { text: "borrowed" } })
+        assert screen_draft("phone-key", "1", borrow).0 == 200
+        let guest = h.with_mutex({ mut h => h.clone() })
+        assert guest.shelf.drafts_kept.all.len() == 1 && guest.shelf.drafts_kept.all[0].from == "iPhone"
+        let said = screen_draft("host-key", "1", word.clone())
+        assert said.0 == 200
+        let held = std.json.decode<core.Held>(said.1) ?? core.Held { to: "" }
+        assert held.words.text == "from the Mac window" && held.from == "Mac window"
+        assert screen_here("host-key", "1", draft_here("w", "\"New\"")) == 200
+        // The feed of a screen has the drafts and where you were; the feed of a tool has neither.
+        let now = h.with_mutex({ mut h => h.clone() })
+        let tool = draft_state(true, now.clone())
+        assert tool.drafts.is_empty()
+        assert tool.last is .None
+        let screen = draft_state(false, now.clone())
+        assert screen.drafts.len() == 2
+        let mine = screen.drafts.find({ d => d.to == "\"New\"" }) ?? core.Held { to: "" }
+        assert mine.words.text == "from the Mac window" && mine.from == "Mac window"
+        assert screen.last is .Some(l) && l.screen == "w" && l.from == "Mac window"
+    }
+} }
+
+test "a projects file from before kept drafts still opens with its projects" { provide { std.sys.Host } {
+    let dir = "/tmp/toron-draft-old-shelf"
+    let _ = try std.sys.Fs.make_dir_all(dir.clone())
+    let old = "{\"next\":3,\"projects\":[{\"id\":1,\"path\":\"~/one\",\"name\":\"one\"}],\"machines\":[],\"marks\":[],\"guests\":[],\"drafts\":[{\"to\":\"\\\"New\\\"\",\"n\":2,\"v\":50,\"words\":{\"text\":\"old note\"},\"from\":\"iPhone\",\"others\":[],\"heard\":[]}],\"last\":null}"
+    let _ = try std.sys.Fs.write_atomic("$dir/projects", std.bytes.of_str(old))
+    let shelf = std.json.decode<Shelf>(std.sys.Fs.read_text("$dir/projects") ?? "") ?? Shelf {}
+    assert shelf.projects.len() == 1 && shelf.projects[0].path == "~/one"
+    assert shelf.drafts_kept.all.is_empty()
+    let h = Hub { shelf: shelf.clone(), ..draft_hub(dir.clone())? }
+    let word = core.Word { to: "\"New\"", screen: "p", seq: 1, n: 0, words: core.Sentence { text: "new note" } }
+    let said = Hub.drafts(mut h, word, "iPhone")?
+    let now = std.json.decode<core.Held>(said) ?? core.Held { to: "" }
+    assert now.words.text == "new note" && now.v > 0
+    let again = std.json.decode<Shelf>(std.sys.Fs.read_text("$dir/projects") ?? "") ?? Shelf {}
+    assert again.projects.len() == 1 && again.drafts_kept.all.len() == 1
+} }
+
+test "500 threads written in and sent leave a state no longer than 50 would" { provide { std.sys.Host } {
+    let dir = "/tmp/toron-draft-prune"
+    let h = std.sync.Shared.new_mutex<Hub>(draft_hub(dir.clone())?)
+    defer h.release_mutex_with({ move h => { let _ = h } })
+    provide { Hall(h, "web"), http.WorkerLane.None, http.SseHub.None, Care(h), http.LiteralLookup } {
+        for i in 0..500 {
+            let to = "{\"Thread\":{\"room\":\"1\",\"ask\":$i}}"
+            let word = std.json.encode(core.Word { to: to.clone(), screen: "p", seq: i * 2 + 1, n: 0, words: core.Sentence { text: "word $i" } })
+            assert says_draft("phone-key", word).0 == 200
+            let gone = std.json.encode(core.Word { to: to.clone(), screen: "p", seq: i * 2 + 2, n: 1, gone: .Some(core.Sentence { text: "word $i" }) })
+            assert says_draft("phone-key", gone).0 == 200
+        }
+        let state = Hub.state(h.with_mutex({ mut h => h.clone() }), now_ms())
+        assert state.drafts.len() <= 40
+        assert std.json.encode(state).len() < 50_000
+        let shelf = std.json.decode<Shelf>(std.sys.Fs.read_text("$dir/projects") ?? "") ?? Shelf {}
+        assert shelf.drafts_kept.all.len() == 40 && shelf.drafts_kept.empty.len() == 40
+        assert shelf.drafts_kept.empty[0] == "{\"Thread\":{\"room\":\"1\",\"ask\":460}}"
+        assert shelf.drafts_kept.empty[39] == "{\"Thread\":{\"room\":\"1\",\"ask\":499}}"
+        // A word that comes late for a forgotten thread is heard by a screen that knew a greater v.
+        let before = shelf.drafts_kept.v
+        let late = std.json.encode(core.Word { to: "{\"Thread\":{\"room\":\"1\",\"ask\":0}}", screen: "q", seq: 1000, n: 0, words: core.Sentence { text: "late word" } })
+        let said = says_draft("phone-key", late)
+        assert said.0 == 200
+        let held = std.json.decode<core.Held>(said.1) ?? core.Held { to: "" }
+        assert held.words.text == "late word" && held.v > before
+        let again = std.json.decode<Shelf>(std.sys.Fs.read_text("$dir/projects") ?? "") ?? Shelf {}
+        assert again.drafts_kept.v == held.v && again.drafts_kept.n >= 500
     }
 } }

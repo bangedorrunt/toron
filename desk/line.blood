@@ -19,6 +19,8 @@ struct Talk { what: What, sock: i32, got: std.bytes.Bytes, body: Option<u64> = .
 pub struct Line {
     pub port: u16 = 0
     key: str = ""
+    /// This window's own id, kept across times, by which your other screens know it.
+    screen: str = ""
     talks: Vec<Talk> = []
     /// What goes there again, and when.
     later: Vec<(i64, What)> = []
@@ -41,8 +43,9 @@ pub fn door() -> Option<(u16, str)> needs { std.sys.Env, std.sys.Fs } {
 
 priv fn Line.dial(l: Line, method: str, path: str, body: [u8]) -> Option<i32> needs { std.sys.Net } {
     let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(l.port), .Some(std.os.Timespec { sec: 2, nsec: 0 })) catch { _ => return .None }
-    // HTTP/1.0: the answer ends when the connection does.
-    let head = "$method /$path HTTP/1.0\r\nHost: localhost\r\nAuthorization: Bearer ${l.key}\r\nContent-Length: ${body.len()}\r\n\r\n"
+    // HTTP/1.0: the answer ends when the connection does. This line is a screen of yours, not a tool:
+    // `toron-screen` says so, and `toron-who` names this window on your other screens.
+    let head = "$method /$path HTTP/1.0\r\nHost: localhost\r\nAuthorization: Bearer ${l.key}\r\ntoron-screen: 1\r\ntoron-who: Mac%20window\r\nContent-Length: ${body.len()}\r\n\r\n"
     let sent = (try std.sys.Net.send(fd, std.bytes.of_str(head))) is .Ok(_) && (body.is_empty() || (try std.sys.Net.send(fd, body)) is .Ok(_))
     if !sent || (try std.sys.Net.set_nonblocking(fd, true)) is .Err(_) { let _ = try std.sys.Net.close(move fd); return .None }
     .Some(std.os.into_raw(move fd))
@@ -97,9 +100,21 @@ pub fn Line.socks(l: Line) -> Vec<i32> { [t.sock for t in l.talks] }
 pub fn Line.soonest(l: Line) -> Option<i64> { let out: Option<i64> = .None; for (at, _) in l.later { if out is .None || out is .Some(o) && at < o { out = .Some(at) } }; out }
 
 /// Goes to the door that is there now, and begins again.
-pub fn Line.open(mut l: Line, port: u16, key: str) needs { std.sys.Net } {
+pub fn Line.open(mut l: Line, port: u16, key: str, screen: str) needs { std.sys.Net } {
     for t in l.talks { t.end() }
-    l = Line { port, key: key.clone(), later: [(0, What.Feed)] }
+    l = Line { port, key: key.clone(), screen: screen.clone(), later: [(0, What.Feed)] }
+}
+
+/// Sends what waits before the window goes away, waiting for each answer.
+pub fn Line.flush(mut l: Line, mut m: app.Model) needs { std.sys.Net, std.sys.Clock, std.sys.Random } {
+    m.drafts_go()
+    for o in m.out {
+        let once = ""
+        if o.once != "" { once = o.once.clone() } else { for b in std.sys.Random.bytes(12) ?? [] { once.push("$b") } }
+        let path = if o.path.ends_with("/tell") { "${o.path}?once=$once" } else { o.path.clone() }
+        let _ = l.ask(if o.body is .Some(_) { "POST" } else { "GET" }, path, std.bytes.of_str(o.body ?? ""))
+    }
+    m.out = []
 }
 
 priv fn Line.start(mut l: Line, what: What, m: app.Model, now: i64) needs { std.sys.Net } {

@@ -1456,3 +1456,22 @@ test "five questions of one agent don't climb in the Inbox, and a press on the r
     b.press(row)?
     b.waits("(r => r && r.top >= 0 && r.top < innerHeight)(document.querySelector('.chat [data-name=\"ask 4\"]')?.getBoundingClientRect())")?
 } }
+
+test "reading aloud begins at the word you chose" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    // Turn on reading aloud as a person does, so the app's Model and the page agree.
+    b.press(named("Settings"))?
+    b.waits("document.body.textContent.includes('Conversations')")?
+    b.press("[...document.querySelectorAll('.setnav .row')].find(e => e.innerText.includes('Conversations'))")?
+    b.waits("document.body.textContent.includes('Read answers aloud')")?
+    b.press(named("Read answers aloud"))?
+    b.waits("document.querySelector('[role=switch][aria-label=\"Read answers aloud\"]')?.getAttribute('aria-checked') === 'true'")?
+    b.opens("Limit public search")?
+    // A browser sets only a voice of its own on its own utterance, and this one has none: both are played.
+    let _ = b.js("window.said = []; const s = speechSynthesis; s.cancel(); s.getVoices = () => [{ localService: true, default: true, lang: 'en' }]; s.speak = u => { window.said.push(u.text); u.onend?.() }; window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text } }; const p = [...document.querySelectorAll('.chat .md p')].find(e => e.textContent.includes('The counting is in')); const t = [...p.childNodes].find(n => n.nodeType === 3 && n.data.includes('counting')); const r = document.createRange(); const at = t.data.indexOf('counting'); r.setStart(t, at); r.setEnd(t, at + 8); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); return document.querySelector('.app').dataset.aloud")? == "yes"
+    b.waits("!!document.querySelector('.marks')")?
+    b.press("[...document.querySelectorAll('.marks button')].find(e => e.innerText.includes('Read from here'))")?
+    b.waits("window.said.length > 0")?
+    assert b.js("return window.said[0]")?.contains("The counting is in")
+} }

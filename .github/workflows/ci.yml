@@ -95,6 +95,11 @@ jobs:
       - run: /tmp/trials storm /tmp/toron 30 1
       - run: /tmp/trials landing /tmp/toron 8 1
       - run: /tmp/trials letters /tmp/toron 18 1
+      - name: No plays left running
+        run: |
+          pat="toron""-trial-"
+          left=$(ps -Awwo pid=,command= | grep "$pat" | grep -v "grep " || true)
+          if [ -n "$left" ]; then echo "$left"; exit 1; fi
       - name: Starts when you sign in, and stays down when it was shut down
         run: |
           there() { read -r port key < ~/.toron/door || true; curl -fs -H "Authorization: Bearer $key" "http://localhost:$port/ready"; }

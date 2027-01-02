@@ -420,6 +420,26 @@ test "the changes of a turn that you watch come up when it ends, if you want tha
     }
 }
 
+test "the panel waits until you stop typing before it comes up by itself" {
+    let m = at_work([])?
+    m.on(.Put { spot: .Here, key: "comes_up", value: "yes" })
+    m.look()
+    m.comes_up()
+    let i = m.room("1") ?? 0
+    let ask = if m.at is .Thread { ask, .. } { ask } else { 0 }
+    let lines = "+x\n".repeat(60)
+    m.rooms[i].world.programs.push(core.Program { asks: [ask], patch: "diff --git a/a b/a\nnew file mode 100644\n--- /dev/null\n+++ b/a\n@@ -0,0 +1,60 @@\n$lines" })
+    for a in 0..m.rooms[i].world.asks.len() { m.rooms[i].world.asks[a].end = .Paid { said: "ok" } }
+    m.rooms[i].see(m.now)
+    m.hand = ""
+    m.on(.Draft { to: .Thread { room: "1", ask }, text: "still typing" })
+    m.comes_up()
+    assert m.hand != "side" && !m.panel && m.turn is .Some(_)
+    m.now += PAUSE + 100
+    m.comes_up()
+    assert m.hand == "side"
+}
+
 test "what stands beside a thread is as wide as you draw it, or takes the whole page" {
     let m = altered(TWO)?
     m.on(.Put { spot: .Here, key: "beside", value: "700" })

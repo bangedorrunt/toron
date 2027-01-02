@@ -4,6 +4,7 @@ Package {
     name: "desk"
     entry: "desk.main"
     test_caps: [.Clock, .Fs, .Net, .Stdio]
+    test_deps: [Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }]
     deps: [
         Dep { name: "app", source: .Path { path: "../app" } }
         Dep { name: "core", source: .Path { path: "../core" } }

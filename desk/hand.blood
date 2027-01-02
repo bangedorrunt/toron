@@ -79,8 +79,8 @@ priv fn Desk.meant_by(mut d: Desk, say: Say) needs { std.sys.Clock, std.sys.Fs, 
         .Mark { text } => { if d.typing is .Some(t) { let t = t.clone(); t.mark = text.clone(); d.typing = .Some(t); d.stale = true } }
         .Beat => {}
         .Turn => { let now = std.time.wall_ns() / 1_000_000; d.page.turn = (now % 1000).to_f32() / 1000.0; d.moved(now); if d.model.waits_out(now) { d.stale = true } }
-        .Sized { w, h, front } => { if w != d.wide || h != d.tall { d.wide = w; d.tall = h; d.stale = true; d.sized = true }; if front != d.front { d.front = front; d.model.sight(front) } }
-        .Close => { d.quit = true }
+        .Sized { w, h, front } => { if w != d.wide || h != d.tall { d.wide = w; d.tall = h; d.stale = true; d.sized = true }; if front != d.front { d.front = front; d.model.now = std.time.wall_ns() / 1_000_000; d.wait_typed = 0; d.model.sight(front) } }
+        .Close => { d.quit = true; d.wait_typed = 0; d.model.now = std.time.wall_ns() / 1_000_000; d.model.sight(false) }
     }
 }
 
@@ -258,6 +258,8 @@ fn Desk.typed(mut d: Desk, move t: Typing) needs { std.sys.Clock } {
     d.typing = .Some(t)
     d.stale = true
     if d.page.at(way) is .Some(i) { let _ = d.tell(i, "input", text) }
+    // As in the page: a moment after the last key, what waits goes out.
+    d.wait_typed = std.time.wall_ns() / 1_000_000 + 1600
 }
 
 fn Desk.letters(mut d: Desk, text: str) needs { std.sys.Clock, std.sys.Fs, std.sys.Net, ui.WindowHost, ui.desktop.Host } {
