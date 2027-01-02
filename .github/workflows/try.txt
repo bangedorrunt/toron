@@ -22,3 +22,4 @@ afar.of two windows of one browser each keeps what you type there, and both know
 afar.of two windows of one browser each keeps what you type there, and both know of it
 afar.of two windows of one browser each keeps what you type there, and both know of it
 afar.of two windows of one browser each keeps what you type there, and both know of it
+afar.the field keeps the focus and the cursor while another window's news comes in
