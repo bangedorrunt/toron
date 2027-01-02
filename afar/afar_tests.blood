@@ -413,6 +413,9 @@ test "a second device shows the sentence of the first, and when both write both 
     one.types("ship the queue")?
     let two = seen.Browser.at(at, 390, 844, true)?
     defer two.close()
+    // On a phone the list is shown first; the plus in the dock opens the composer.
+    two.waits("document.querySelector('.dock [aria-label=\"New thread\"]')")?
+    two.press("document.querySelector('.dock [aria-label=\"New thread\"]')")?
     two.waits("document.querySelector('.comp textarea')?.value === 'ship the queue'")?
     one.press("document.querySelector('.comp textarea')")?
     two.press("document.querySelector('.comp textarea')")?
