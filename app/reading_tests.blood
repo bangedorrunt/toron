@@ -1042,17 +1042,24 @@ test "words are found in the title, your words, an answer, a thought, a step, a 
     m.log("1", 3000, .Answer { by: core.YOU, epoch: 0, ask: 0, ok: true, text: "needle in the answer" })
     m.on(.Hunt); m.on(.Within("needle"))
     assert marks_of(m) == ["on needle"]
-    // A thought: its summary or its words.
+    // A thought in a group that is still folded: find counts it and opens the group.
     let m = at_work([step("s0", "bash", "{}", "ok"), core.Said { at: 5000, id: "t1", kind: "think", name: "", given: "", text: "needle thought", ms: 1 }])?
-    m.on(.Fold("did 1/0"))
     m.on(.Hunt); m.on(.Within("needle"))
+    assert m.open.any({ k => k == "did 1/0" })
     assert view(m).all_of("act").any({ a => a.tag == "details" && read_all(.El(a.clone())).contains("<mark") })
-    // A step: what it was given or said.
+    // A step in the same folded group: its command and its output.
     let m = at_work([step("s1", "bash", "{\"command\":\"needle\"}", "needle output")])?
-    m.on(.Fold("did 1/0"))
     m.on(.Hunt); m.on(.Within("needle"))
+    assert m.open.any({ k => k == "did 1/0" })
     assert view(m).all_of("act").any({ a => a.tag == "details" && read_all(.El(a.clone())).contains("<mark") })
     assert !view(m).all_of("act").any({ a => a.tag == "button" && read_all(.El(a.clone())).contains("<mark") })
+    // A word only in one step of a group of many folded steps opens that group.
+    let m = at_work([step("a", "bash", "{}", "plain"), step("b", "bash", "{}", "plain"), step("c", "bash", "{}", "needle in the third"), step("d", "bash", "{}", "plain")])?
+    m.on(.Fold("did 1/0"))
+    assert view(m).all_of("many").len() == 1
+    m.on(.Hunt); m.on(.Within("needle"))
+    assert m.open.any({ k => k.starts_with("some ") })
+    assert view(m).all_of("act").any({ a => a.tag == "details" && read_all(.El(a.clone())).contains("<mark") })
     // A file name on a chip.
     let m = started("See [needle.txt](</files/1-needle.txt>)")?
     m.on(.Hunt); m.on(.Within("needle"))
