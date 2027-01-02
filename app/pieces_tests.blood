@@ -319,6 +319,7 @@ fn duo_case_two() -> str fails { std.json.Bad } {
     let m = Model { now: d.now }
     m.again(std.json.encode(all))
     d.win[0] = Window { m }
+    d.win[0].m.sends()
     d.collects(0)
     if !d.win[0].up.is_empty() {
         let (id, _) = d.win[0].up.remove(0) ?? return "no post"

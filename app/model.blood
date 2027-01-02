@@ -1021,13 +1021,14 @@ pub fn Model.reply(mut m: Model, id: u64, ok: bool, text: str, status: u64 = 0) 
             for l in text.split("\n") { if l != "" { m.rooms[i].keys.push(l.clone()) } }
         }
         .Left { screen, seq, .. } => {
-            let refused = core.Sentence {}
-            for w in m.left { if w.screen == screen && w.seq == seq { refused = w.words.clone() } }
-            m.left.retain({ (w) -> bool => !(w.screen == screen && w.seq == seq) })
             if ok {
+                m.left.retain({ (w) -> bool => !(w.screen == screen && w.seq == seq) })
                 m.drafted(text)
             } else if status == 413 {
                 // The hub will never take it: put it by here, so it is found again and does not block the place.
+                let refused = core.Sentence {}
+                for w in m.left { if w.screen == screen && w.seq == seq { refused = w.words.clone() } }
+                m.left.retain({ (w) -> bool => !(w.screen == screen && w.seq == seq) })
                 let at = 0u64
                 while at < m.out.len() && m.out[at].id != id { at += 1 }
                 if at < m.out.len() { let _ = try m.out.remove(at) }
