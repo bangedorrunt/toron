@@ -1017,7 +1017,6 @@ pub fn Model.reply(mut m: Model, id: u64, ok: bool, text: str, status: u64 = 0) 
             if at < m.out.len() { let _ = try m.out.remove(at) }
             let i = m.mind_at(key.clone())
             if !m.kept.minds[i].out.is_empty() { let _ = try m.kept.minds[i].out.remove(0) }
-            m.kept.minds[i].was = m.sentence(std.json.decode<To>(key) ?? .New)
         }
         .Mark { hub, key, value, was } => if !ok && m.noted(hub, key) == value { m.put_note(hub, key, was) }
         .Key { room, name, key } => {

@@ -372,6 +372,16 @@ test "your own last screen is not offered to you, and the go-on card stands at t
     assert m.says("Go on from iPhone: Fix the login") && first_card(m).contains("go-on")
 }
 
+test "another window's screen id does not take over this one" {
+    let m = threaded()?
+    let theirs = core.Last { screen: "p", from: "iPhone", at: std.json.encode(Place.Thread { room: "1", ask: 0 }) }
+    m.offer = true
+    m.hub_says([], .Some(theirs))
+    assert m.says("Go on from iPhone: Fix the login")
+    m.beside(Piece { name: "screen", value: .Some("p") })
+    assert m.kept.screen == "me" && m.says("Go on from iPhone: Fix the login")
+}
+
 test "a draft the hub refuses leaves what you wrote on the screen, shows its word, and lets you go on" {
     let m = threaded()?
     let big = "x".repeat(60_001)

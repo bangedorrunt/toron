@@ -74,6 +74,15 @@ function flow(el) {
   if (!move.calm()) walk(el)
 }
 
+/// This window's id, kept by this window alone across a reload.
+export const screen_id = tab => {
+  const had = tab(s => s.getItem('toron screen'))
+  if (had) return had
+  const made = [...crypto.getRandomValues(new Uint32Array(3))].join('-')
+  tab(s => s.setItem('toron screen', made))
+  return made
+}
+
 export function apply(root, changes) {
   for (const [op, place, a, b] of changes) {
     const at = place.reduce((n, i) => n.childNodes[i], root)
@@ -537,8 +546,7 @@ if (typeof document !== 'undefined' && document.body?.dataset.toron !== 'off') {
   const store = use => { try { return use(localStorage) } catch { return null } }
   // Each window is one screen of yours, also when this one is opened again; a window's own id is not shared here.
   const tab = use => { try { return use(sessionStorage) } catch { return null } }
-  const screen = tab(s => s.getItem('toron screen')) ?? [...crypto.getRandomValues(new Uint32Array(3))].join('-')
-  tab(s => s.setItem('toron screen', screen))
+  const screen = screen_id(tab)
   app.kept(store(s => s.getItem('toron') ?? JSON.stringify(pieces(s).filter(p => p.name !== 'screen').concat({ name: 'screen', value: screen }))) ?? '[]')
   app.event('screen', null, screen)
   // It opens with what it had, unless that is of another build.
