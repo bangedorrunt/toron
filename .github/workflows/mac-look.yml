@@ -41,6 +41,11 @@ jobs:
         if: ${{ !cancelled() }}
       - run: /tmp/trials letters /tmp/toron 18 1
         if: ${{ !cancelled() }}
+      - name: No plays left running
+        run: |
+          pat="toron""-trial-"
+          left=$(ps -Awwo pid=,command= | grep "$pat" | grep -v "grep " || true)
+          if [ -n "$left" ]; then echo "$left"; exit 1; fi
       - name: Starts when you sign in, and stays down when it was shut down
         if: ${{ !cancelled() }}
         run: |

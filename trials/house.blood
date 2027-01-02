@@ -132,9 +132,11 @@ pub fn House.kill(h: House) needs { std.sys.Host } {
 /// The same for all that runs there, its agents too: nobody is left who would bring it back.
 pub fn House.dark(h: House) needs { std.sys.Host } { let _ = until(10_000, { => for p in h.pids("") { slay(p) }; h.pids("").is_empty() }) }
 pub fn slay(pid: u64) needs { std.sys.Process } { if pid > 1 { let _ = try std.sys.Process.kill(pid, 9) } }
-/// Shuts it down and takes everything away.
+/// Shuts it down and takes everything away: the project, the app that started it, and its terminal.
 pub fn House.end(h: House) needs { std.sys.Host } {
     let _ = h.cmd(["down"])
+    let _ = h.cmd(["app", "down"])
+    let _ = h.dark()
     clean(h.top)
 }
 

@@ -95,6 +95,8 @@ priv struct Hub {
     turned_at: i64 = 0
     moved_at: i64 = 0
     down: bool = false
+    /// How many looks in a row its own folder has been gone.
+    gone: u64 = 0
 }
 
 /// A reply that goes on.
@@ -308,6 +310,14 @@ priv fn Hub.met(mut h: Hub, id: u64, now: i64) needs { std.sys.Fs } {
 fn Hub.look(mut h: Hub, now: i64) needs { std.sys.Host } {
     if now - h.looked < 300 { return }
     h.looked = now
+    // Somebody threw the app's folder away: end it rather than start projects into nothing.
+    // One look without the folder, while a disk answers slowly, is not the end.
+    if std.sys.Fs.exists(h.home) ?? true {
+        h.gone = 0
+    } else {
+        h.gone += 1
+        if h.gone >= 3 { h.down = true; return }
+    }
     for i in 0..h.projects.len() {
         let path = h.shelf.projects[i].path.clone()
         let was = h.projects[i].stand.clone()
