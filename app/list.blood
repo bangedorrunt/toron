@@ -481,7 +481,6 @@ fn side(m: Model) -> Node {
     if open.is_empty() { open.push(words("div", "faint none", "None yet")) }
     if (m.draft(.New).trim() != "" || !m.files_to(.New).is_empty() || !m.others(.New).is_empty()) && !(m.at is .Home { .. }) { let _ = try open.insert(0, begun(m)) }
     for n in unsent_cards(m) { let _ = try open.insert(0, n.clone()) }
-    if m.goes_on() is .Some(n) { let _ = try open.insert(0, n) }
     for n in fetch_cards(m) { let _ = try open.insert(0, n.clone()) }
     for (hub, key, back) in m.returned() {
         let one = el("div", "card back-again", [
@@ -491,6 +490,7 @@ fn side(m: Model) -> Node {
         ])
         let _ = try open.insert(0, one.keyed(key))
     }
+    if m.goes_on() is .Some(n) { let _ = try open.insert(0, n) }
     let head: Vec<Node> = [words("span", "grow cut", if m.only() == "" { "Threads" } else { m.only_name() })]
     // Where they do not stand on top, or are not all in the list, a press leads through those that need you.
     if asks > 0 && (m.pref("order") != "needs" || out_of_view > 0) { head.push(el("button", "need", [icon("circle-help"), text(if out_of_view > 0 && asks == out_of_view { "$asks elsewhere" } else { "$asks" })]).with("title", "To the next one that needs you").with("aria-label", "${count(asks, "thread needs", "threads need")} you").when("click", .Urgent)) }

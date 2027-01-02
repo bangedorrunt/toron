@@ -1010,7 +1010,15 @@ pub fn Model.reply(mut m: Model, id: u64, ok: bool, text: str, status: u64 = 0) 
             m.rooms[i].keys = []
             for l in text.split("\n") { if l != "" { m.rooms[i].keys.push(l.clone()) } }
         }
-        .Drafted(_) => if ok { m.drafted(text) }
+        .Drafted(key) => if ok { m.drafted(text) } else if status == 413 {
+            // The hub refused it: let what is in the box go another time, once it changes.
+            let at = 0u64
+            while at < m.out.len() && m.out[at].id != id { at += 1 }
+            if at < m.out.len() { let _ = try m.out.remove(at) }
+            let i = m.mind_at(key.clone())
+            if !m.kept.minds[i].out.is_empty() { let _ = try m.kept.minds[i].out.remove(0) }
+            m.kept.minds[i].was = m.sentence(std.json.decode<To>(key) ?? .New)
+        }
         .Mark { hub, key, value, was } => if !ok && m.noted(hub, key) == value { m.put_note(hub, key, was) }
         .Key { room, name, key } => {
             if ok { m.send("${m.room_of(room).base()}/keys", .None, .Keys { room }) } else { m.gives_back(room, name, key) }

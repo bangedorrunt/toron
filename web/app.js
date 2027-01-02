@@ -486,7 +486,7 @@ export async function ask(app, { id, path, body, once }) {
     if (k) await pause(250 * k)
     const stop = new AbortController(), late = once && setTimeout(() => stop.abort(), 8000)
     if (once) under.add(stop)
-    res = await fetch(url, { signal: stop.signal, ...body === null ? {} : { method: 'POST', body, keepalive: path === 'draft' } }).catch(() => null)
+    res = await fetch(url, { signal: stop.signal, ...body === null ? {} : { method: 'POST', body, keepalive: path === 'draft' && body.length < 60_000 } }).catch(() => null)
     clearTimeout(late); under.delete(stop)
   }
   const away = once && (!res || res.status === 503 || res.status === 401)
@@ -535,8 +535,12 @@ if (typeof document !== 'undefined' && document.body?.dataset.toron !== 'off') {
   app = await open(await (await fetch('app.wasm')).arrayBuffer(), root, x => ask(app, x), broken).catch(why => { broken(why, true); throw why })
   // Drafts and how you like it stay in this browser, if it lets them.
   const store = use => { try { return use(localStorage) } catch { return null } }
-  app.kept(store(s => s.getItem('toron') ?? JSON.stringify(pieces(s))) ?? '[]')
-  app.event('screen', null, [...crypto.getRandomValues(new Uint32Array(3))].join('-'))
+  // Each window is one screen of yours, also when this one is opened again; a window's own id is not shared here.
+  const tab = use => { try { return use(sessionStorage) } catch { return null } }
+  const screen = tab(s => s.getItem('toron screen')) ?? [...crypto.getRandomValues(new Uint32Array(3))].join('-')
+  tab(s => s.setItem('toron screen', screen))
+  app.kept(store(s => s.getItem('toron') ?? JSON.stringify(pieces(s).filter(p => p.name !== 'screen').concat({ name: 'screen', value: screen }))) ?? '[]')
+  app.event('screen', null, screen)
   // It opens with what it had, unless that is of another build.
   const build = document.body.dataset.build ?? '', before = build && await had.get()
   app.made(build)

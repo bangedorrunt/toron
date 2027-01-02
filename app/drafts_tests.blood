@@ -232,6 +232,19 @@ test "3000 storms over three screens lose no word" { assert storms(0, 3000, fals
 
 test "1500 storms in which one screen writes put nothing by" { assert storms(3000, 4500, true) == "" }
 
+test "letting a put-by sentence go takes it out of the hub" {
+    let h = core.Held { to: "\"New\"", n: 1, v: 1, words: core.Sentence { text: "mine" }, others: [core.Other { words: core.Sentence { text: "theirs" } }] }
+    h.takes(core.Word { to: "\"New\"", screen: "p", seq: 2, n: 1, words: core.Sentence { text: "mine" }, drop: .Some(core.Sentence { text: "theirs" }) }, "iPhone")
+    assert h.others.is_empty()
+}
+
+test "one screen going on from what another wrote makes no second sentence" {
+    let h = core.Held { to: "\"New\"" }
+    h.takes(core.Word { to: "\"New\"", screen: "p", seq: 1, n: 0, words: core.Sentence { text: "ship" } }, "iPhone")
+    h.takes(core.Word { to: "\"New\"", screen: "q", seq: 1, n: 0, words: core.Sentence { text: "ship it" } }, "iPad")
+    assert h.words.text == "ship it" && h.n == 2 && h.others.is_empty()
+}
+
 test "a word that comes again does not bring back what was sent" {
     let h = core.Held { to: "" }
     let w = core.Word { to: "", screen: "a", seq: 1, words: core.Sentence { text: "ship it" } }
@@ -334,4 +347,60 @@ test "the thread another screen was at is offered until you go anywhere, and aga
     m.sight(true)
     assert m.press("Go on from iPhone: Fix the login")?
     assert m.at == .Thread { room: "1", ask: 0 } && !m.says("Go on from")
+}
+
+/// The class of the first card under the list's head.
+fn first_card(m: Model) -> str {
+    let .El(nav) = side(m) else { return "" }
+    for k in nav.kids { if k is .El(div) && div.attr("class") == .Some("list") {
+        for x in div.kids { if x is .El(l) && l.attr("class") == .Some("thrs") && l.kids.len() > 1 {
+            let .El(first) = l.kids[1].clone() else { return "" }
+            return first.attr("class") ?? ""
+        } }
+    } }
+    ""
+}
+
+test "your own last screen is not offered to you, and the go-on card stands at the top of the list" {
+    let m = threaded()?
+    let mine = core.Last { screen: "me", from: "desk", at: std.json.encode(Place.Thread { room: "1", ask: 0 }) }
+    m.offer = true
+    m.hub_says([], .Some(mine))
+    assert !m.says("Go on from") && !first_card(m).contains("go-on")
+    let theirs = core.Last { screen: "p", from: "iPhone", at: std.json.encode(Place.Thread { room: "1", ask: 0 }) }
+    m.hub_says([], .Some(theirs))
+    assert m.says("Go on from iPhone: Fix the login") && first_card(m).contains("go-on")
+}
+
+test "a draft the hub refuses leaves what you wrote on the screen, shows its word, and lets you go on" {
+    let m = threaded()?
+    let big = "x".repeat(60_001)
+    m.out = []
+    m.asked = []
+    m.on(.Draft { to: .New, text: big.clone() })
+    m.now += 1600
+    m.sends()
+    let id = 0u64
+    for x in m.asked { if x.1 is .Drafted(_) { id = x.0 } }
+    // `daemon/hub.blood` answers a body over `DRAFT_MOST` with 413 and `core.TOO_LONG`.
+    m.reply(id, false, core.TOO_LONG, 413)
+    assert m.says(core.TOO_LONG) && m.draft(.New) == big && m.out.is_empty()
+    m.on(.Draft { to: .New, text: "${big}y" })
+    m.now += 1600
+    m.sends()
+    let said = m.words_said()
+    assert said.len() == 1 && said[0].words.text == "${big}y"
+}
+
+test "files of a draft reach the other screen, and a sentence that only adds files makes no second one" {
+    let m = threaded()?
+    let key = std.json.encode(To.New)
+    let held = core.Held { to: key.clone(), n: 1, v: 1, words: core.Sentence { text: "look at this", files: ["~/shot.png"] } }
+    m.hub_says([held.clone()])
+    assert m.files_to(.New) == ["~/shot.png"] && m.draft(.New) == "look at this"
+    let w = core.Held { to: key.clone() }
+    w.takes(core.Word { to: key.clone(), screen: "p", seq: 1, n: 1, words: core.Sentence { text: "look at this", files: ["~/shot.png", "~/other.png"] } }, "iPhone")
+    assert w.words.text == "look at this" && w.words.files == ["~/shot.png", "~/other.png"] && w.others.is_empty()
+    m.hub_says([w])
+    assert m.files_to(.New) == ["~/shot.png", "~/other.png"]
 }

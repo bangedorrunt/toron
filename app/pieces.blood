@@ -100,7 +100,8 @@ pub fn Model.keeps(mut m: Model) -> Vec<Piece> {
 
 /// Another window here changed a piece. Where you are, and whom a new thread is for, is each window's own.
 pub fn Model.beside(mut m: Model, p: Piece) {
-    if p.name == "last" { return }
+    // Where you are, and which screen you are, are each window's own.
+    if p.name == "last" || p.name == "screen" { return }
     m.stored.retain({ x => x.name != p.name })
     if p.value is .Some(_) { m.stored.push(p.clone()) }
     m.kept.takes(p)
