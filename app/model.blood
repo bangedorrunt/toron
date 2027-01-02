@@ -26,6 +26,8 @@ pub struct Room {
     /// What is over there of what you asked for, and up to when: a log that is told again from further back holds no news
     /// until it is past that.
     told: core.Tidings = core.Tidings {}
+    /// What `told` last said was over, with which ask it was, for the page to call and ring once.
+    heard: Vec<(u64, core.News, str)> = []
     news: i64 = 0
     /// What was asked and answered as it was laid out, for so much of it as somebody looked at.
     laid: Vec<Laid> = []
@@ -443,6 +445,14 @@ fn Model.far(m: Model, label: str) -> Option<core.Reached> {
 // What comes in
 
 /// Takes one line of the feed. False when the app that this page is from is another one by now.
+priv fn Model.overs(mut m: Model, i: u64) {
+    let had = m.dones.len()
+    let news = m.rooms[i].told.over(m.rooms[i].world)
+    m.rooms[i].heard = news.clone()
+    for (_, _, text) in news { m.dones.push([m.rooms[i].name.clone(), text.clone()]) }
+    if m.dones.len() > had { m.look_limits() }
+}
+
 pub fn Model.feed(mut m: Model, line: str) -> bool {
     let gap = std.text.find(line, " ") ?? return true
     let who = line[..gap].clone()
@@ -779,12 +789,6 @@ pub fn Model.polls(mut m: Model) -> Vec<str> {
 }
 
 /// What is over in room `i` since the last line.
-priv fn Model.overs(mut m: Model, i: u64) {
-    let had = m.dones.len()
-    for text in m.rooms[i].told.over(m.rooms[i].world) { m.dones.push([m.rooms[i].name.clone(), text.clone()]) }
-    if m.dones.len() > had { m.look_limits() }
-}
-
 /// Whether `path` was not asked for in a while; it is now.
 priv fn Model.due(mut m: Model, path: str, every: i64 = 10_000) -> bool {
     if m.asked_at.any({ x => x.0 == path && m.now >= x.1 && m.now - x.1 < every }) { return false }
@@ -818,7 +822,7 @@ pub fn Model.polled(mut m: Model, path: str, text: str) {
             let times = if w.asks.len() < m.rooms[i].world.asks.len() { core.Times {} } else { m.rooms[i].times.clone() }
             let over = m.rooms[i].told.over(w)
             m.rooms[i].takes(w, times, m.now)
-            for text in over { m.dones.push(["${m.rooms[i].name}", text.clone()]) }
+            for (_, _, text) in over { m.dones.push(["${m.rooms[i].name}", text.clone()]) }
         }
         m.refile()
         return
@@ -1233,27 +1237,60 @@ fn Model.calls(mut m: Model) {
     let next: u64 = 0
     for r in m.rooms {
         if !r.here { continue }
+        // All that a project brings when it comes is no news.
+        let first = !m.known.contains(r.who.clone())
         let waits = r.waits()
         for t in r.threads() {
-            let how = r.stands(t, waits)
+            let how = r.stands(t, waits.clone())
             let id = "${r.who}/${t[0]}"
             let was: Option<How> = .None
             if next < old.len() && old[next].0 == id { was = .Some(old[next].1); next += 1 } else { for k in 0..old.len() { if old[k].0 == id { was = .Some(old[k].1); next = k + 1 } } }
-            // All that a project brings when it comes is no news.
-            if was == .Some(how) || was is .None && !(how is .Work) || !m.known.contains(r.who) { now.push((id, how)); continue }
-            now.push((id, how))
-            let name = m.title(r, t)
+            now.push((id, how.clone()))
+            if first || was == .Some(how.clone()) || was is .None && !(how is .Work) { continue }
+            let name = m.title(r, t.clone())
             // The open thread's own status is read by the activity machine; don't say it twice.
-            let in_open = match m.at.clone() { .Thread { room: tr, ask: ta } => tr == r.who && t.contains(ta), _ => false }
-            if !in_open {
-                said.push(match how { .Work => if was is .None { "Work began: $name" } else { "It goes on: $name" }, .Ask => "Needs you: $name", .Done => "Done: $name" })
+            let here_thread = match m.at.clone() { .Thread { room, ask } => room == r.who && t.contains(ask), _ => false }
+            if how is .Work {
+                if !here_thread { said.push(if was is .None { "Work began: $name" } else { "It goes on: $name" }) }
+            } else if how is .Ask && was is .Some(_) {
+                if m.pref("tell") != "off" { kind = "needs"; here = here_thread }
+                if !here_thread { said.push("Needs you: $name") }
             }
-            if how is .Ask && m.pref("tell") != "off" || how is .Done && m.pref("tell") == "all" { kind = if how is .Ask { "needs" } else { "done" }; here = m.at == .Thread { room: r.who.clone(), ask: t[0] } }
+        }
+    }
+    // What came from each room's one core.Tidings, for the page to call and ring.
+    let news_of: Vec<str> = []
+    for i in 0..m.rooms.len() { if !m.rooms[i].heard.is_empty() { news_of.push(m.rooms[i].who.clone()) } }
+    for who in news_of {
+        let i = m.room(who.clone()) ?? continue
+        let r = m.rooms[i].clone()
+        let waits = r.waits()
+        let threads = r.threads()
+        let heard = m.rooms[i].heard.clone()
+        m.rooms[i].heard = []
+        for (a, was, text) in heard {
+            // A thread you put away is not called, as t3code settles it silently.
+            if a < r.world.asks.len() && threads.any({ t =>
+                t.contains(a.clone()) && r.stands(t.clone(), waits.clone()) is .Done && m.is_away(r.clone(), t.clone(), app.How.Done)
+            }) { continue }
+            // Only the thread that is open is " here", not another thread of the same project.
+            let here_thread = match m.at.clone() {
+                .Thread { room, ask } => room == who && a < r.world.asks.len() && threads.any({ t => t.contains(a.clone()) && t.contains(ask.clone()) })
+                _ => false
+            }
+            if !here_thread { said.push(text.clone()) }
+            if was is .Vain {
+                if m.pref("tell") != "off" { kind = "needs"; here = here_thread }
+            } else if m.pref("tell") == "all" {
+                kind = "done"; here = here_thread
+            }
         }
     }
     m.stood = .Some(now)
     m.known = [r.who.clone() for r in m.rooms if r.here]
-    if !said.is_empty() { m.call = std.text.join(said, ". ") }
+    let said_once: Vec<str> = []
+    for one in said { if !said_once.contains(one.clone()) { said_once.push(one.clone()) } }
+    if !said_once.is_empty() { m.call = std.text.join(said_once, ". ") }
     if kind != "" { m.rings += 1; m.ring = "${m.rings} $kind${if here { " here" } else { "" }}" }
 }
 

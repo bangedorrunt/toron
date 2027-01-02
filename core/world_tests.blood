@@ -1115,7 +1115,7 @@ priv fn ends(mut w: World, mut t: Tidings, ok: bool, text: str) -> Vec<str> need
     let x = In.Answer { by: CAPTAIN, epoch: w.seats[CAPTAIN].epoch, ask: 0, ok, text: text.clone() }
     t.hear(x)
     does(mut w, x)
-    t.over(w)
+    [text.clone() for (_, _, text) in t.over(w)]
 }
 
 test "what is over is told once, also to whoever is told a log again from further back" {
@@ -1128,7 +1128,7 @@ test "what is over is told once, also to whoever is told a log again from furthe
     // The world from before has no asks yet: that one is neither over nor forgotten.
     assert t.over(early).is_empty() && t.over(w).is_empty()
     replies(mut w, 0, true, "done")
-    assert t.over(w) == ["Done: one"]
+    assert [text.clone() for (_, _, text) in t.over(w)] == ["Done: one"]
     assert t.over(early).is_empty() && t.over(w).is_empty()
 }
 

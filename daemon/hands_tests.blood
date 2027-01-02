@@ -28,3 +28,22 @@ test "a sleep of the machine, or a clock set back, counts against nobody" {
         assert "$looked $now ${d.since[0].1 != 10}" == "$looked $now $moved"
     }
 }
+
+test "the phone is told what could not be done once, and never a second time for the same thing" {
+    let w = core.World.new()
+    assert w.step(.Join { name: "ada", role: .Captain, model: "a:big" }) is .None
+    assert w.step(.Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "Count the lamps", after: [] }) is .None
+    assert w.step(.Called(1)) is .None
+    assert w.step(.TurnStart { seat: 1, epoch: w.seats[1].epoch }) is .None
+    assert w.step(.ToolEnd { seat: 1, epoch: w.seats[1].epoch }) is .None
+    let (first, t) = tidings_of(w.clone(), .None)
+    assert first.is_empty()
+    let failed = core.In.Answer { by: 1, epoch: w.seats[1].epoch, ask: 0, ok: false, text: "It broke" }
+    assert w.step(failed.clone()) is .None
+    t.hear(failed)
+    let (said, t) = tidings_of(w.clone(), .Some(t))
+    assert said.len() == 1
+    match said[0] { .Tell(x) => assert x == "It could not be done: Count the lamps", _ => assert false }
+    let (again, t) = tidings_of(w.clone(), .Some(t))
+    assert again.is_empty()
+}
