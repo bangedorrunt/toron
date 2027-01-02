@@ -453,7 +453,7 @@ async function follow(app, tell, there, gone) {
       if (tries || fresh) { tries = 0; tell(''); anew(); app.event('sends', null) }
       if (fresh) { fresh = false; there() }
       // A line this page cannot follow is of another build: then there is another page too.
-      if (!app.feed(said)) lost ??= setTimeout(give_way, 1500)
+      if (!app.feed(afresh_line(said))) lost ??= setTimeout(give_way, 1500)
     }).catch(() => 0)
     line = null; app.up = false
     // Let in anew it is a device anew, also for whoever rings it.
@@ -539,10 +539,33 @@ function broken(why, ends) {
   at.addEventListener('click', ev => {
     const b = ev.target.closest('button')
     if (!b) return
-    if ('afresh' in b.dataset) store(() => pieces(localStorage).forEach(p => localStorage.removeItem(MINE + p.name)))
+    if ('afresh' in b.dataset) {
+      store(() => pieces(localStorage).forEach(p => localStorage.removeItem(MINE + p.name)))
+      // A new screen id, and a mark for the first state line: what broke the page must not come back from the hub.
+      store(() => sessionStorage.removeItem('toron screen'))
+      store(() => sessionStorage.setItem('toron afresh', 'yes'))
+    }
     location.reload()
   })
   at.querySelector('.main').focus()
+}
+
+// On the first state after opening afresh, tell the hub to drop its drafts and take none of them back.
+export function afresh_line(said) {
+  const store = use => { try { return use(sessionStorage) } catch { return null } }
+  if (!store(s => s.getItem('toron afresh'))) return said
+  store(s => s.removeItem('toron afresh'))
+  const at = said.indexOf('0 ')
+  if (at < 0) return said
+  let state
+  try { state = JSON.parse(said.slice(at + 2)) } catch { return said }
+  const screen = store(s => s.getItem('toron screen')) ?? ''
+  for (const d of state.drafts ?? []) {
+    fetch('draft', { method: 'POST', keepalive: true, body: JSON.stringify({ to: d.to, screen, seq: Date.now(), gone: d.words }) }).catch(() => {})
+  }
+  state.drafts = []
+  state.last = null
+  return said.slice(0, at + 2) + JSON.stringify(state)
 }
 
 // ---- together -----------------------------------------------------------------------------------

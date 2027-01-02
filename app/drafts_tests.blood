@@ -254,6 +254,12 @@ test "a word that comes again does not bring back what was sent" {
     assert h.words.blank() && h.others.is_empty()
 }
 
+test "a fresh screen drops a draft the hub still holds without knowing its count" {
+    let h = core.Held { to: "\"New\"", n: 2, v: 5, words: core.Sentence { text: "Half a thought" } }
+    h.takes(core.Word { to: "\"New\"", screen: "fresh-1", seq: 1_000_000, gone: .Some(core.Sentence { text: "Half a thought" }) }, "iPhone")
+    assert h.words.blank() && h.others.is_empty()
+}
+
 test "an older hearing after a newer one changes no box" {
     let s = Storm.new(0)
     let key = std.json.encode(To.New)
