@@ -1020,10 +1020,23 @@ pub fn Model.reply(mut m: Model, id: u64, ok: bool, text: str, status: u64 = 0) 
             m.rooms[i].keys = []
             for l in text.split("\n") { if l != "" { m.rooms[i].keys.push(l.clone()) } }
         }
-        .Left { screen, seq, .. } => if ok {
-            // The hub took the word of the closed screen; only then does it leave this list, and the next goes.
+        .Left { screen, seq, .. } => {
+            let refused = core.Sentence {}
+            for w in m.left { if w.screen == screen && w.seq == seq { refused = w.words.clone() } }
             m.left.retain({ (w) -> bool => !(w.screen == screen && w.seq == seq) })
-            m.drafted(text)
+            if ok {
+                m.drafted(text)
+            } else if status == 413 {
+                // The hub will never take it: put it by here, so it is found again and does not block the place.
+                let at = 0u64
+                while at < m.out.len() && m.out[at].id != id { at += 1 }
+                if at < m.out.len() { let _ = try m.out.remove(at) }
+                if refused.text.trim() != "" || !refused.files.is_empty() {
+                    let _ = try m.kept.aside.insert(0, Aside { at: m.now, text: refused.text, files: refused.files })
+                    while m.kept.aside.len() > ASIDES { let _ = try m.kept.aside.pop() }
+                }
+                m.drafts_go()
+            }
         }
         .Drafted(key) => if ok { m.drafted(text) } else if status == 413 {
             // The hub refused it: let what is in the box go another time, once it changes.
